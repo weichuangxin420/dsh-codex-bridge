@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { PassThrough, Writable } from 'node:stream';
+import { createInterface } from 'node:readline';
+import test from 'node:test';
+import { JsonlRpc, sshArguments } from '../host/rpc.js';
+
+function pipe() {
+  const closed = Promise.withResolvers();
+  const handle = {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    done: closed.promise,
+    terminate() {
+      this.stdin.end();
+      this.stdout.end();
+      closed.resolve({ exitCode: 0 });
+    },
+    waitForExit: async () => true,
+  };
+  const received = createInterface({ input: handle.stdin })[Symbol.asyncIterator]();
+  return { handle, received };
+}
+
+test('SSH options bind identity to the configured host and reject option injection', () => {
+  assert.throws(() => sshArguments('ssh', '-oProxyCommand=bad'), { code: 'invalid_ssh_alias' });
+  assert.throws(() => sshArguments('ssh', 'user@somewhere'), { code: 'invalid_ssh_alias' });
+  const args = sshArguments('ssh', 'codex-vps');
+  assert.ok(args.includes('BatchMode=yes'));
+  assert.ok(args.includes('StrictHostKeyChecking=yes'));
+  assert.deepEqual(args.slice(-7), ['codex-vps', 'env', 'CODEX_EXEC_SERVER_URL=none', 'codex', 'app-server', '--listen', 'stdio://']);
+});
+
+test('decodes split UTF-8 and replies to a server tool request on the same connection', async t => {
+  const { handle, received } = pipe();
+  const seen = [];
+  const rpc = new JsonlRpc(handle, {
+    close() {},
+    notification: (method, params) => seen.push({ method, params }),
+    request: (method, params) => ({ method, result: params.text }),
+  });
+  t.after(() => rpc.close());
+  const initialize = rpc.request('initialize', { supports: true }, 2000);
+  const outgoing = JSON.parse((await received.next()).value);
+  assert.equal(outgoing.method, 'initialize');
+  const wire = Buffer.from(JSON.stringify({ id: outgoing.id, result: { hello: '中文🦆' } }) + '\n');
+  const boundary = wire.indexOf(Buffer.from('🦆')) + 2;
+  handle.stdout.write(wire.subarray(0, boundary));
+  handle.stdout.write(wire.subarray(boundary));
+  assert.deepEqual(await initialize, { hello: '中文🦆' });
+  handle.stdout.write('{"method":"turn/started","params":{"id":"t"}}\n');
+  handle.stdout.write('{"id":"tool-1","method":"item/tool/call","params":{"text":"desktop"}}\n');
+  assert.deepEqual(JSON.parse((await received.next()).value), {
+    id: 'tool-1', result: { method: 'item/tool/call', result: 'desktop' },
+  });
+  assert.deepEqual(seen, [{ method: 'turn/started', params: { id: 't' } }]);
+});
+
+test('a blocked SSH writer cannot accumulate an unbounded queue', async () => {
+  const { handle } = pipe();
+  handle.stdin.end();
+  handle.stdin = new Writable({
+    write() {
+      // Simulate an SSH peer that has stopped draining input.
+    },
+  });
+  let error;
+  const rpc = new JsonlRpc(handle, { close: closed => { error = closed; } });
+  const params = { data: 'x'.repeat(1_100_000) };
+  const first = rpc.request('first', params);
+  const second = rpc.request('second', params);
+  await Promise.all([
+    assert.rejects(first, { code: 'rpc_backpressure' }),
+    assert.rejects(second, { code: 'rpc_backpressure' }),
+  ]);
+  assert.equal(error.code, 'rpc_backpressure');
+});
+
+test('a malformed stream rejects outstanding requests and ends the transport', async () => {
+  const { handle } = pipe();
+  let closed;
+  const rpc = new JsonlRpc(handle, { close: error => { closed = error; } });
+  const pending = rpc.request('thread/start', {});
+  handle.stdout.write('a shell banner on stdout\n');
+  await assert.rejects(pending, { code: 'invalid_rpc' });
+  assert.equal(closed.code, 'invalid_rpc');
+  assert.equal(rpc.closed, true);
+});

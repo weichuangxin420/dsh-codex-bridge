@@ -1,0 +1,85 @@
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { BridgeError, isRecord } from './errors.js';
+
+export const emptyState = () => ({ version: 2, binding: null, items: [], calls: [] });
+
+function validBinding(binding) {
+  return binding === null || isRecord(binding)
+    && typeof binding.alias === 'string' && typeof binding.workspace === 'string' && typeof binding.threadId === 'string';
+}
+
+export class BridgeStore {
+  #writes = Promise.resolve();
+
+  constructor(directory) {
+    this.directory = directory;
+    this.file = path.join(directory, 'state.json');
+  }
+
+  async load() {
+    let content;
+    try {
+      content = await readFile(this.file, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return emptyState();
+      throw error;
+    }
+    let state;
+    try {
+      state = JSON.parse(content);
+    } catch {
+      throw new BridgeError('state_invalid', 'The saved bridge state is not valid JSON.');
+    }
+    if (!isRecord(state) || ![1, 2].includes(state.version) || !validBinding(state.binding)
+      || (state.version === 2 && state.binding && typeof state.binding.scope !== 'string')
+      || !Array.isArray(state.items) || !state.items.every(item => isRecord(item) && typeof item.id === 'string')
+      || !Array.isArray(state.calls) || !state.calls.every(entry => Array.isArray(entry) && entry.length === 2
+        && typeof entry[0] === 'string' && isRecord(entry[1])
+        && (entry[1].status === 'started' || (entry[1].status === 'done' && isRecord(entry[1].result))))) {
+      throw new BridgeError('state_invalid', 'The saved bridge state has an unsupported format.');
+    }
+    if (state.version === 2) return state;
+    const calls = [];
+    const binding = state.binding ? { ...state.binding, scope: randomUUID() } : null;
+    if (binding) {
+      const { alias, workspace, scope, threadId } = binding;
+      for (const [key] of state.calls) {
+        let ids;
+        try { ids = JSON.parse(key); } catch { continue; }
+        if (!Array.isArray(ids) || ids.length !== 3 || ids[0] !== threadId
+          || !ids.every(id => typeof id === 'string')) continue;
+        // Older receipts didn't identify the workspace. Retain their execution markers without replaying data.
+        calls.push([JSON.stringify([alias, workspace, scope, ...ids]), { status: 'started' }]);
+      }
+    }
+    return { ...state, version: 2, binding, calls };
+  }
+
+  save(state) {
+    const content = JSON.stringify(state) + '\n';
+    const commit = async () => {
+      await mkdir(this.directory, { recursive: true, mode: 0o700 });
+      const temporary = this.file + '.' + randomUUID() + '.tmp';
+      try {
+        await writeFile(temporary, content, { flag: 'wx', mode: 0o600 });
+        await rename(temporary, this.file);
+      } catch (error) {
+        await unlink(temporary).catch(cleanupError => {
+          if (cleanupError.code !== 'ENOENT') throw new AggregateError([error, cleanupError], 'Could not commit bridge state.');
+        });
+        throw error;
+      }
+    };
+    const written = this.#writes.then(commit);
+    this.#writes = written.catch(() => {
+      // The calling operation receives the failure. A later update may retry the write.
+    });
+    return written;
+  }
+
+  async settled() {
+    await this.#writes;
+  }
+}

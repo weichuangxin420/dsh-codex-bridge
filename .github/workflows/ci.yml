@@ -1,0 +1,35 @@
+name: Test and package
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: macos-latest
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm run check
+      - run: npm test
+      - run: npm run bundle -- ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dsh-codex-bridge-${{ matrix.platform }}
+          path: dist/*-${{ matrix.platform }}.tgz
+          if-no-files-found: error

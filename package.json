@@ -1,0 +1,56 @@
+{
+  "name": "dsh-codex-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/weichuangxin420/dsh-codex-bridge.git"
+  },
+  "description": "DeepSeek Harness panel for a remote Codex session with local workspace tools.",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "codex",
+    "ssh"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24"
+  },
+  "exports": {
+    ".": "./host/index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "host",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "bundle": "node scripts/package.mjs"
+  }
+}
