@@ -29,8 +29,10 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run bundle -- ${{ matrix.platform }}
-      - name: Install DSH for the package smoke test
-        run: npm install --prefix "${{ runner.temp }}/dsh-bridge-smoke" --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/dsh@0.2.1-rc.5
+      - name: Install DSH and pnpm for the package smoke test
+        run: npm install --prefix "${{ runner.temp }}/dsh-bridge-smoke" --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/dsh@0.2.1-rc.5 pnpm@12.26.0
+      - name: Add test tools to PATH
+        run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_PATH, require('node:path').join(process.env.RUNNER_TEMP, 'dsh-bridge-smoke', 'node_modules', '.bin') + '\n')"
       - name: Smoke-test the installed package in DSH
         shell: bash
         run: node scripts/smoke.mjs "${{ runner.temp }}/dsh-bridge-smoke/node_modules/@deepseek-ai/dsh/lib/bin.js" dist/*-${{ matrix.platform }}.tgz

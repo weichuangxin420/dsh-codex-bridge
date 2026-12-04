@@ -34,8 +34,8 @@ let origin;
 let cookie;
 let stream;
 
-function run(executable, args) {
-  const result = spawnSync(executable, args, { cwd: scratch, env, encoding: 'utf8', timeout: 180_000 });
+function run(executable, args, input) {
+  const result = spawnSync(executable, args, { cwd: scratch, env, input, encoding: 'utf8', timeout: 180_000 });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, (result.stdout + result.stderr).slice(-4000));
 }
@@ -182,7 +182,7 @@ try {
   await writeFile(path.join(workspace, nativeFile), nativeBefore);
   await writeFile(path.join(scratch, 'outside-smoke.txt'), 'Outside the selected workspace\n');
   await mockSsh();
-  run('tar', ['-xzf', artifact, '-C', scratch]);
+  run('tar', ['-xzf', '-'], await readFile(artifact));
   run(process.execPath, [cli, 'plugin', '--profile', 'web', 'add', path.join(scratch, 'package')]);
 
   const signal = AbortSignal.timeout(90_000);
