@@ -36,6 +36,8 @@ Enter the SSH alias and an absolute local project path, then select **Connect**.
 - Native `apply_patch` uses DSH's workspace filesystem. Text reads and edits are limited to 64 KiB per file, and protected paths and links are excluded. The panel shows a proposed write with the before and after text, or a separate approval for creating a directory or deleting a file. A patch affecting several paths can leave already approved changes applied if a later operation is declined.
 - **Stop turn** cancels pending approvals and running local commands and asks Codex to interrupt the turn. The SSH host can see the text and tool results sent during the conversation. The selected workspace and recent conversation are stored in the local DSH profile.
 
+The panel remembers every host and workspace pair you connect as a saved connection, so reconnecting takes one click. While connected you can switch the Codex model and reasoning effort without starting a new conversation, browse earlier conversations from **History** and reopen them, and follow the plan, reasoning stream, token usage, and account rate-limit windows. The selected model, effort and recent connections are stored in the local DSH profile.
+
 Reconnecting to the same host and project resumes the saved thread in its original mode. To switch modes or enable tools added after that thread started, disconnect and select **New conversation**. Clear **Use native Codex tools** for compatibility mode. That mode uses the existing dynamic tools for Git status, listing files, reading text, running npm or Maven test presets, and running approved local commands. It only needs the App Server SSH connection.
 
 ## Develop and verify
@@ -45,7 +47,7 @@ Use Node.js 24 and run `npm ci`, `npm run check`, and `npm test`. Build with `np
 To exercise a built archive in an isolated DSH profile, use the CLI entry point for DSH 0.2.1-rc.5 and the archive for your platform. This runs the deterministic package smoke test with a mock SSH peer. It exercises native and compatibility modes without a Codex account or VPS.
 
 ```sh
-node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.3.0-windows.tgz
+node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.4.0-windows.tgz
 ```
 
 The CI matrix runs checks, unit tests, and the installed-package smoke test on Windows and macOS, then uploads the matching archives.

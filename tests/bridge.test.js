@@ -23,7 +23,29 @@ function simulatedServer() {
       async request(method, params) {
         calls.push({ method, params });
         if (method === 'initialize') return {};
-        if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 'thread-1' } };
+        if (method === 'thread/start') return { thread: { id: 'thread-1' } };
+        if (method === 'thread/resume') return { thread: { id: params.threadId ?? 'thread-1' }, model: 'gpt-6.2-astra' };
+        if (method === 'model/list') return { data: [
+          { id: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol', isDefault: true, defaultReasoningEffort: 'medium',
+            supportedReasoningEfforts: [{ reasoningEffort: 'low', description: '' }, { reasoningEffort: 'medium', description: '' }] },
+          { id: 'gpt-6.2-astra', displayName: 'GPT-6.2 Astra', defaultReasoningEffort: 'high',
+            supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }] },
+        ] };
+        if (method === 'account/read') return { account: { type: 'chatgpt', email: 'dev@example.com', planType: 'plus' }, requiresOpenaiAuth: true };
+        if (method === 'account/rateLimits/read') return { rateLimits: { limitId: 'codex', planType: 'plus',
+          primary: { usedPercent: 12.5, windowDurationMins: 300, resetsAt: 1000 },
+          secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 2000 } } };
+        if (method === 'thread/list') return { data: [
+          { id: 'thread-older', name: 'Earlier work', preview: 'Fix the build', model: 'gpt-6.2-sol', updatedAt: 1, createdAt: 0, cwd: '/root' },
+        ] };
+        if (method === 'thread/read') return { thread: { id: params.threadId, turns: [
+          { id: 'turn-saved', items: [
+            { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: 'hello' }] },
+            { type: 'reasoning', id: 'r1', content: [{ type: 'text', text: 'thinking' }] },
+            { type: 'agentMessage', id: 'a1', text: 'hi there' },
+            { type: 'commandExecution', id: 'c1', command: 'ls', aggregatedOutput: 'file.txt', status: 'completed' },
+          ] },
+        ] } };
         if (method === 'turn/start') {
           const turn = { id: 'turn-' + ++turnSequence };
           hooks.notification('turn/started', { threadId: 'thread-1', turn });
@@ -43,6 +65,7 @@ function simulatedServer() {
           threadId: 'thread-1', turnId: 'turn-' + turnSequence, callId, tool, arguments: args,
         });
       },
+      event(method, params) { hooks.notification(method, params); },
       reply(text) {
         const threadId = 'thread-1';
         const turnId = 'turn-' + turnSequence;
@@ -334,7 +357,7 @@ test('legacy receipts retain the execution guard without replaying saved output'
     [JSON.stringify(['old-thread', 'turn-1', 'other']), { status: 'started' }],
   ] });
   const migrated = await store.load();
-  assert.equal(migrated.version, 2);
+  assert.equal(migrated.version, 3);
   assert.deepEqual(migrated.calls, [[
     JSON.stringify([binding.alias, binding.workspace, migrated.binding.scope, binding.threadId, 'turn-1', 'old']),
     { status: 'started' },
@@ -378,4 +401,114 @@ test('a failed connection journal write preserves the previous binding and messa
   assert.deepEqual(bridge.snapshot().binding, before.binding);
   assert.deepEqual(bridge.snapshot().items, before.items);
   assert.deepEqual(await store.load(), before);
+});
+
+test('loads the model catalog, account and rate limits on request', async t => {
+  const { bridge } = await setup(t, assert.fail);
+  const snapshot = await bridge.refreshMeta();
+  assert.equal(snapshot.models.length, 2);
+  assert.equal(snapshot.models[1].id, 'gpt-6.2-astra');
+  assert.deepEqual(snapshot.models[0].efforts.map(entry => entry.id), ['low', 'medium']);
+  assert.equal(snapshot.account.planType, 'plus');
+  assert.equal(snapshot.rateLimits.primary.usedPercent, 12.5);
+  assert.equal(snapshot.rateLimits.secondary.windowDurationMins, 10080);
+  assert.equal(snapshot.binding.model, 'gpt-6.2-sol');
+  assert.equal(snapshot.settings.connections.length, 1);
+  assert.equal(snapshot.settings.connections[0].alias, 'codex-vps');
+});
+
+test('a selected model and effort reach the next turn and survive a reload', async t => {
+  const { bridge, server, store } = await setup(t, assert.fail);
+  await bridge.refreshMeta();
+  bridge.setModel({ model: 'gpt-6.2-astra', effort: 'high' });
+  await bridge.send('Use the selected model');
+  const started = server.transports[0].calls.find(call => call.method === 'turn/start');
+  assert.equal(started.params.model, 'gpt-6.2-astra');
+  assert.equal(started.params.effort, 'high');
+  await store.settled();
+  const saved = await store.load();
+  assert.equal(saved.version, 3);
+  assert.equal(saved.binding.model, 'gpt-6.2-astra');
+  assert.equal(saved.settings.connections[0].model, 'gpt-6.2-astra');
+  assert.equal(saved.settings.connections[0].effort, 'high');
+  assert.equal(saved.meta.models.length, 2);
+});
+
+test('rejects a model or effort the catalog does not offer', async t => {
+  const { bridge } = await setup(t, assert.fail);
+  await bridge.refreshMeta();
+  assert.throws(() => bridge.setModel({ model: 'not-a-model' }), { code: 'invalid_model' });
+  assert.throws(() => bridge.setModel({ model: 'gpt-6.2-astra', effort: 'low' }), { code: 'invalid_effort' });
+});
+
+test('lists saved conversations and hydrates the history when resuming', async t => {
+  const { bridge } = await setup(t, assert.fail);
+  await bridge.refreshMeta();
+  const threads = await bridge.listThreads({ limit: 5 });
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0].id, 'thread-older');
+  assert.equal(threads[0].name, 'Earlier work');
+  const snapshot = await bridge.resumeThread('thread-older');
+  assert.equal(snapshot.binding.threadId, 'thread-older');
+  assert.equal(snapshot.thread.model, 'gpt-6.2-astra');
+  assert.deepEqual(snapshot.items.map(item => item.kind), ['user', 'reasoning', 'assistant', 'tool']);
+  assert.equal(snapshot.items[0].text, 'hello');
+  assert.equal(snapshot.items[2].text, 'hi there');
+  assert.equal(snapshot.items[3].command, 'ls');
+});
+
+test('renders reasoning, plans and token usage from live notifications', async t => {
+  const { bridge, server } = await setup(t, assert.fail);
+  await bridge.refreshMeta();
+  await bridge.send('Plan the work');
+  const rpc = server.transports[0];
+  const turn = { threadId: 'thread-1', turnId: 'turn-1' };
+  rpc.event('item/started', { ...turn, item: { type: 'reasoning', id: 'reason-1' } });
+  rpc.event('item/reasoning/textDelta', { ...turn, itemId: 'reason-1', delta: 'checking files' });
+  rpc.event('item/reasoning/textDelta', { ...turn, itemId: 'reason-1', delta: ' and tests' });
+  rpc.event('turn/plan/updated', {
+    ...turn,
+    plan: [{ step: 'Inspect the project', status: 'completed' }, { step: 'Patch the bridge', status: 'in_progress' }],
+    explanation: 'Two steps',
+  });
+  rpc.event('thread/tokenUsage/updated', {
+    ...turn,
+    tokenUsage: {
+      last: { inputTokens: 10, cachedInputTokens: 4, outputTokens: 6, reasoningOutputTokens: 1, totalTokens: 16 },
+      total: { inputTokens: 10, cachedInputTokens: 4, outputTokens: 6, reasoningOutputTokens: 1, totalTokens: 16 },
+      modelContextWindow: 128_000,
+    },
+  });
+  const snapshot = bridge.snapshot();
+  const reasoning = snapshot.items.find(item => item.kind === 'reasoning');
+  assert.equal(reasoning.text, 'checking files and tests');
+  assert.equal(snapshot.plan.steps.length, 2);
+  assert.equal(snapshot.plan.steps[1].status, 'in_progress');
+  assert.equal(snapshot.usage.total.cachedInputTokens, 4);
+  assert.equal(snapshot.usage.contextWindow, 128_000);
+});
+
+test('forgets a saved connection and persists the remaining ones', async t => {
+  const { bridge, store } = await setup(t, assert.fail);
+  await bridge.refreshMeta();
+  await store.settled();
+  const saved = await store.load();
+  assert.equal(saved.settings.connections.length, 1);
+  assert.equal(bridge.forgetConnection({ alias: 'codex-vps', workspace: saved.settings.connections[0].workspace }), true);
+  await store.settled();
+  const after = await store.load();
+  assert.deepEqual(after.settings.connections, []);
+  assert.equal(bridge.forgetConnection({ alias: 'codex-vps', workspace: '/nowhere' }), false);
+});
+
+test('starts a new conversation without losing the selected model', async t => {
+  const { bridge, server } = await setup(t, assert.fail);
+  await bridge.refreshMeta();
+  bridge.setModel({ model: 'gpt-6.2-astra', effort: 'high' });
+  const snapshot = await bridge.newThread();
+  assert.equal(snapshot.binding.threadId, 'thread-1');
+  assert.equal(snapshot.binding.model, 'gpt-6.2-astra');
+  assert.deepEqual(snapshot.items, []);
+  const started = server.transports[0].calls.filter(call => call.method === 'thread/start');
+  assert.equal(started.length, 2);
 });

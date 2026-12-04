@@ -3,13 +3,35 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BridgeError, isRecord } from './errors.js';
 
-export const emptyState = () => ({ version: 2, binding: null, items: [], calls: [] });
+export const MAX_CONNECTIONS = 12;
+
+export const emptyState = () => ({ version: 3, binding: null, items: [], calls: [], settings: { connections: [] }, meta: null });
 
 function validBinding(binding) {
   return binding === null || isRecord(binding)
     && typeof binding.alias === 'string' && typeof binding.workspace === 'string' && typeof binding.threadId === 'string'
     && (binding.commandToolEnabled === undefined || typeof binding.commandToolEnabled === 'boolean')
+    && (binding.model === undefined || typeof binding.model === 'string')
+    && (binding.effort === undefined || typeof binding.effort === 'string')
     && (binding.native === undefined || typeof binding.native === 'boolean');
+}
+
+function validConnection(entry) {
+  return isRecord(entry) && typeof entry.alias === 'string' && entry.alias.length > 0 && entry.alias.length <= 200
+    && typeof entry.workspace === 'string' && entry.workspace.length > 0
+    && (entry.native === undefined || typeof entry.native === 'boolean')
+    && (entry.model === undefined || typeof entry.model === 'string')
+    && (entry.effort === undefined || typeof entry.effort === 'string')
+    && (entry.lastUsedAt === undefined || typeof entry.lastUsedAt === 'number');
+}
+
+function validSettings(settings) {
+  return isRecord(settings) && (settings.connections === undefined || Array.isArray(settings.connections)
+    && settings.connections.every(validConnection));
+}
+
+function validMeta(meta) {
+  return meta === null || isRecord(meta);
 }
 
 export class BridgeStore {
@@ -34,29 +56,48 @@ export class BridgeStore {
     } catch {
       throw new BridgeError('state_invalid', 'The saved bridge state is not valid JSON.');
     }
-    if (!isRecord(state) || ![1, 2].includes(state.version) || !validBinding(state.binding)
-      || (state.version === 2 && state.binding && typeof state.binding.scope !== 'string')
+    if (!isRecord(state) || ![1, 2, 3].includes(state.version) || !validBinding(state.binding)
+      || (state.version >= 2 && state.binding && typeof state.binding.scope !== 'string')
       || !Array.isArray(state.items) || !state.items.every(item => isRecord(item) && typeof item.id === 'string')
       || !Array.isArray(state.calls) || !state.calls.every(entry => Array.isArray(entry) && entry.length === 2
         && typeof entry[0] === 'string' && isRecord(entry[1])
-        && (entry[1].status === 'started' || (entry[1].status === 'done' && isRecord(entry[1].result))))) {
+        && (entry[1].status === 'started' || (entry[1].status === 'done' && isRecord(entry[1].result))))
+      || (state.version === 3 && (!validSettings(state.settings) || !validMeta(state.meta)))) {
       throw new BridgeError('state_invalid', 'The saved bridge state has an unsupported format.');
     }
-    if (state.version === 2) return state;
-    const calls = [];
-    const binding = state.binding ? { ...state.binding, scope: randomUUID() } : null;
-    if (binding) {
-      const { alias, workspace, scope, threadId } = binding;
-      for (const [key] of state.calls) {
-        let ids;
-        try { ids = JSON.parse(key); } catch { continue; }
-        if (!Array.isArray(ids) || ids.length !== 3 || ids[0] !== threadId
-          || !ids.every(id => typeof id === 'string')) continue;
-        // Older receipts didn't identify the workspace. Retain their execution markers without replaying data.
-        calls.push([JSON.stringify([alias, workspace, scope, ...ids]), { status: 'started' }]);
+    if (state.version === 1) {
+      const calls = [];
+      const binding = state.binding ? { ...state.binding, scope: randomUUID() } : null;
+      if (binding) {
+        const { alias, workspace, scope, threadId } = binding;
+        for (const [key] of state.calls) {
+          let ids;
+          try { ids = JSON.parse(key); } catch { continue; }
+          if (!Array.isArray(ids) || ids.length !== 3 || ids[0] !== threadId
+            || !ids.every(id => typeof id === 'string')) continue;
+          // Older receipts didn't identify the workspace. Retain their execution markers without replaying data.
+          calls.push([JSON.stringify([alias, workspace, scope, ...ids]), { status: 'started' }]);
+        }
       }
+      return { version: 3, binding, items: state.items, calls, settings: { connections: [] }, meta: null };
     }
-    return { ...state, version: 2, binding, calls };
+    if (state.version === 2) {
+      const connections = [];
+      if (state.binding) {
+        const { alias, workspace, native, model, effort } = state.binding;
+        connections.push({ alias, workspace, native: native === true, model, effort, lastUsedAt: Date.now() });
+      }
+      return { version: 3, binding: state.binding, items: state.items, calls: state.calls, settings: { connections }, meta: null };
+    }
+    const settings = state.settings ?? { connections: [] };
+    return {
+      version: 3,
+      binding: state.binding,
+      items: state.items,
+      calls: state.calls,
+      settings: { connections: settings.connections ?? [] },
+      meta: state.meta ?? null,
+    };
   }
 
   save(state) {

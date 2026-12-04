@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const route = 'api/dsh-codex-bridge/';
     const en = {
       panel: 'Codex', cloud: 'SSH host', workspace: 'Local workspace', connect: 'Connect',
-      newThread: 'New conversation', disconnect: 'Disconnect', disconnected: 'Disconnected',
+      newThread: 'New conversation', newChat: 'New chat', disconnect: 'Disconnect', disconnected: 'Disconnected',
       connecting: 'Connecting', connected: 'Connected', loading: 'Loading…',
       setup: 'Connect to Codex', setupHelp: 'Choose a host from your OpenSSH configuration and a project folder on this computer.',
       empty: 'Start with the project',
@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
       failed: 'Failed', declined: 'Declined', stopped: 'Stopped', truncated: 'Output shortened',
       stdout: 'Output', stderr: 'Errors', exit: 'Exit code',
       git: 'Git status', list: 'List files', read: 'Read file', test: 'Run tests', command: 'Run command',
+      web: 'Web search', applyPatch: 'Apply patch',
       commandText: 'Command', workdir: 'Working directory', timeLimit: 'Requested time limit', effectiveTimeLimit: 'Effective time limit', seconds: 's',
       commandTimedOut: 'Timed out', commandCanceled: 'Canceled',
       liveOutput: 'Live command output', commandNeedsNewThread: 'To use local commands, choose Disconnect, then New conversation.',
@@ -33,10 +34,19 @@ window.__ModuleLoader__.load({
       outcome_unknown: 'This call already started. Check the previous result before retrying.',
       expired: 'The approval request expired.', denied: 'The command was declined.',
       canceled: 'The turn was stopped.', operation_failed: 'The operation could not complete.',
+      invalid_model: 'Choose a model from the Codex catalog.', invalid_effort: 'Choose an effort level this model supports.',
+      not_connected: 'Connect to Codex first.', turn_busy: 'Wait for the current turn or stop it first.',
+      model: 'Model', effort: 'Reasoning', selectModel: 'Choose a model', noModels: 'Models unavailable',
+      history: 'History', searchHistory: 'Search conversations', noHistory: 'No saved conversations yet.',
+      savedConnections: 'Saved connections', forgetConnection: 'Forget connection', refresh: 'Refresh',
+      plan: 'Plan', reasoning: 'Reasoning', thinking: 'Thinking…', close: 'Close',
+      tokens: 'Tokens', cached: 'cached', context: 'Context', usage: 'Token usage',
+      limitPrimary: '5h limit', limitSecondary: 'Weekly limit', noUsage: 'No usage yet',
+      resume: 'Open conversation', currentConversation: 'Current conversation', started: 'started', youSuffix: '',
     };
     const zh = {
       panel: 'Codex', cloud: 'SSH 主机', workspace: '本地工作区', connect: '连接',
-      newThread: '新会话', disconnect: '断开', disconnected: '未连接', connecting: '连接中',
+      newThread: '新会话', newChat: '新对话', disconnect: '断开', disconnected: '未连接', connecting: '连接中',
       connected: '已连接', loading: '正在加载…', setup: '连接 Codex',
       setupHelp: '输入 OpenSSH 配置中的主机别名，并指定本机的项目目录。',
       empty: '从当前项目开始', emptyHelp: '可以让 Codex 查看项目，或提出要在本机运行的命令。',
@@ -46,6 +56,7 @@ window.__ModuleLoader__.load({
       failed: '失败', declined: '已拒绝', stopped: '已停止', truncated: '输出已截断',
       stdout: '标准输出', stderr: '错误输出', exit: '退出码',
       git: 'Git 状态', list: '列出文件', read: '读取文件', test: '运行测试', command: '运行命令',
+      web: '联网搜索', applyPatch: '应用补丁',
       commandText: '命令', workdir: '工作目录', timeLimit: '请求时限', effectiveTimeLimit: '实际时限', seconds: '秒',
       commandTimedOut: '运行超时', commandCanceled: '已取消',
       liveOutput: '实时命令输出', commandNeedsNewThread: '要使用本机命令，请先点「断开」，再点「新会话」。',
@@ -60,10 +71,19 @@ window.__ModuleLoader__.load({
       outcome_unknown: '这次调用已开始，请先核对上次结果。',
       expired: '审批已超时。', denied: '命令已被拒绝。',
       canceled: '本轮已停止。', operation_failed: '操作未能完成。',
+      invalid_model: '请从 Codex 模型列表中选择。', invalid_effort: '请选择该模型支持的推理档位。',
+      not_connected: '请先连接 Codex。', turn_busy: '请等当前回合结束，或先停止它。',
+      model: '模型', effort: '推理', selectModel: '选择模型', noModels: '模型列表不可用',
+      history: '历史会话', searchHistory: '搜索会话', noHistory: '还没有已保存的会话。',
+      savedConnections: '已保存的连接', forgetConnection: '忘记此连接', refresh: '刷新',
+      plan: '计划', reasoning: '思考过程', thinking: '思考中…', close: '关闭',
+      tokens: 'Token', cached: '缓存', context: '上下文', usage: 'Token 用量',
+      limitPrimary: '5 小时额度', limitSecondary: '本周额度', noUsage: '暂无用量',
+      resume: '打开会话', currentConversation: '当前会话', started: '开始于', youSuffix: '',
     };
     const toolNames = {
       local_git_status: 'git', local_list_files: 'list', local_read_file: 'read', local_run_tests: 'test',
-      local_run_command: 'command', native_command: 'command',
+      local_run_command: 'command', native_command: 'command', web_search: 'web', apply_patch: 'applyPatch',
     };
     const changeNames = { write: 'fileWrite', remove: 'fileRemove', mkdir: 'directoryCreate' };
     const statusKeys = {
@@ -71,34 +91,47 @@ window.__ModuleLoader__.load({
       failed: 'failed', declined: 'declined', stopped: 'stopped',
     };
     const styles = [
-      '.dshcb{height:100%;min-height:0;width:100%;display:flex;flex-direction:column;color:var(--dsw-alias-label-primary);font:inherit;}',
+      '.dshcb{height:100%;min-height:0;width:100%;display:flex;flex-direction:column;color:var(--dsw-alias-label-primary);font:inherit;position:relative;}',
       '.dshcb *{box-sizing:border-box;}',
-      '.dshcb-head{padding:16px 24px;display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 18%,transparent);}',
+      '.dshcb-head{padding:14px 24px;display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 18%,transparent);}',
       '.dshcb-brand{display:flex;align-items:center;gap:12px;min-width:0;}',
       '.dshcb-brand svg{flex:none;color:var(--dsw-alias-state-business-primary);}',
       '.dshcb-head h1,.dshcb-card h2,.dshcb-empty h2{margin:0;font-weight:640;letter-spacing:-.02em;}',
       '.dshcb-head h1{font-size:19px;}',
-      '.dshcb-sub{font-size:12px;color:var(--dsw-alias-label-secondary);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.dshcb-sub{font-size:12px;color:var(--dsw-alias-label-secondary);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(52vw,560px);}',
       '.dshcb-meta{display:flex;align-items:center;gap:10px;font-size:12px;flex:none;}',
       '.dshcb-state{display:flex;align-items:center;gap:6px;color:var(--dsw-alias-label-secondary);}',
       '.dshcb-state::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;}',
       '.dshcb-state[data-connected="true"]{color:var(--dsw-alias-state-business-primary);}',
+      '.dshcb-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 25%,transparent);color:var(--dsw-alias-label-secondary);text-transform:capitalize;}',
+      '.dshcb-toolbar{display:flex;align-items:center;gap:10px;padding:8px 24px;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 12%,transparent);flex-wrap:wrap;}',
+      '.dshcb-field{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-field-label{font-weight:550;}',
+      '.dshcb-select{font:inherit;font-size:12px;color:var(--dsw-alias-label-primary);background:transparent;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 25%,transparent);border-radius:7px;padding:4px 7px;max-width:260px;}',
+      '.dshcb-select:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;}',
+      '.dshcb-toolbar-spacer{flex:1;}',
+      '.dshcb-chip{font-size:11px;color:var(--dsw-alias-label-secondary);padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent);white-space:nowrap;}',
       '.dshcb-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;}',
-      '.dshcb-flow{width:min(100%,820px);margin:0 auto;padding:24px 24px 28px;}',
-      '.dshcb-card{max-width:510px;margin:clamp(18px,7vh,88px) auto 26px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 20%,transparent);border-radius:14px;padding:22px;}',
+      '.dshcb-flow{width:min(100%,820px);margin:0 auto;padding:20px 24px 24px;}',
+      '.dshcb-card{max-width:530px;margin:clamp(18px,6vh,72px) auto 26px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 20%,transparent);border-radius:14px;padding:22px;}',
       '.dshcb-card h2,.dshcb-empty h2{font-size:21px;line-height:1.25;}',
       '.dshcb-card p,.dshcb-empty p{color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.55;margin:8px 0 20px;}',
       '.dshcb-label{display:block;margin-bottom:15px;font-size:13px;font-weight:550;}',
       '.dshcb-check{display:flex;align-items:center;gap:8px;cursor:pointer;}',
+      '.dshcb-hint{font-size:11px;color:var(--dsw-alias-label-secondary);margin:4px 0 0;}',
       '.dshcb-input,.dshcb-text{font:inherit;color:inherit;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 25%,transparent);border-radius:8px;background:transparent;width:100%;}',
       '.dshcb-input{display:block;margin-top:6px;padding:9px 10px;font-size:13px;}',
-      '.dshcb-text{min-height:74px;max-height:220px;resize:vertical;padding:10px 12px;line-height:1.45;}',
-      '.dshcb-input:focus-visible,.dshcb-text:focus-visible,.dshcb-btn:focus-visible,.dshcb details>summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;}',
-      '.dshcb-btn{font:inherit;font-size:12px;font-weight:550;color:inherit;padding:7px 11px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 20%,transparent);border-radius:8px;background:transparent;cursor:pointer;white-space:nowrap;}',
+      '.dshcb-text{min-height:72px;max-height:240px;resize:vertical;padding:10px 12px;line-height:1.45;}',
+      '.dshcb-input:focus-visible,.dshcb-text:focus-visible,.dshcb-btn:focus-visible,.dshcb-select:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;}',
+      '.dshcb-btn{font:inherit;font-size:12px;font-weight:550;color:inherit;padding:6px 11px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 20%,transparent);border-radius:8px;background:transparent;cursor:pointer;white-space:nowrap;}',
       '.dshcb-btn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);}',
       '.dshcb-btn:disabled{opacity:.46;cursor:default;}',
       '.dshcb-primary{color:var(--dsw-alias-state-business-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 37%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 11%,transparent);}',
       '.dshcb-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}',
+      '.dshcb-saved{display:flex;flex-direction:column;gap:6px;margin-bottom:18px;}',
+      '.dshcb-saved-row{display:flex;align-items:center;gap:6px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 16%,transparent);border-radius:9px;padding:6px 8px;}',
+      '.dshcb-saved-main{display:flex;flex-direction:column;align-items:flex-start;gap:2px;flex:1;min-width:0;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;text-align:left;padding:2px;}',
+      '.dshcb-saved-main:hover{color:var(--dsw-alias-state-business-primary);}',
       '.dshcb-empty{margin:clamp(22px,12vh,150px) 0 16px;}',
       '.dshcb-feed{display:flex;flex-direction:column;gap:15px;}',
       '.dshcb-message{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:14px;}',
@@ -113,12 +146,33 @@ window.__ModuleLoader__.load({
       '.dshcb-tool pre.dshcb-command{direction:ltr;unicode-bidi:isolate;tab-size:4;}',
       '.dshcb-tool pre[tabindex]:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;}',
       '.dshcb-tool details>summary{cursor:pointer;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-reasoning{border:1px dashed color-mix(in srgb,var(--dsw-alias-label-secondary) 22%,transparent);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-reasoning>summary{cursor:pointer;font-weight:550;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-reasoning-body{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;max-height:260px;overflow:auto;}',
+      '.dshcb-plan{border:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 24%,transparent);border-radius:10px;padding:10px 12px;margin-bottom:15px;font-size:12px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 5%,transparent);}',
+      '.dshcb-plan-title{font-weight:600;margin-bottom:6px;}',
+      '.dshcb-plan-explain{margin:0 0 6px;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-plan ol{margin:0;padding-inline-start:4px;list-style:none;display:flex;flex-direction:column;gap:3px;}',
+      '.dshcb-plan li{display:flex;gap:7px;line-height:1.35;}',
+      '.dshcb-plan-mark{flex:none;width:1em;color:var(--dsw-alias-state-business-primary);}',
+      '.dshcb-plan li[data-status="completed"]{color:var(--dsw-alias-label-secondary);}',
       '.dshcb-note{margin:0 0 16px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5;}',
-      '.dshcb-footer{padding:10px 24px 15px;border-top:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 16%,transparent);}',
-      '.dshcb-footer form{width:min(100%,772px);margin:0 auto;}',
-      '.dshcb-footer .dshcb-actions{justify-content:flex-end;margin-top:6px;}',
+      '.dshcb-footer{padding:10px 24px 12px;border-top:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 16%,transparent);}',
+      '.dshcb-composer{width:min(100%,772px);margin:0 auto;}',
+      '.dshcb-composer .dshcb-actions{justify-content:flex-end;margin-top:6px;}',
+      '.dshcb-status{width:min(100%,772px);margin:6px auto 0;display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-secondary);}',
       '.dshcb-error{margin:0 auto 11px;max-width:772px;font-size:13px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere;}',
-      '@media(max-width:520px){.dshcb-head,.dshcb-footer{padding-inline:12px}.dshcb-flow{padding:14px 12px}.dshcb-card{margin:10px auto;padding:15px}.dshcb-meta{gap:6px}.dshcb-brand{gap:6px}}',
+      '.dshcb-overlay{position:absolute;inset:0;background:color-mix(in srgb,var(--dsw-alias-label-primary) 26%,transparent);display:flex;justify-content:flex-end;z-index:5;}',
+      '.dshcb-drawer{width:min(420px,92%);height:100%;overflow:auto;background:var(--dsw-alias-surface-primary,#fff);border-inline-start:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 20%,transparent);padding:16px;display:flex;flex-direction:column;gap:8px;}',
+      '.dshcb-drawer-head{display:flex;align-items:center;gap:8px;margin-bottom:4px;}',
+      '.dshcb-drawer-head strong{flex:none;}',
+      '.dshcb-drawer-head .dshcb-input{margin:0;flex:1;}',
+      '.dshcb-thread{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;background:transparent;border:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 16%,transparent);border-radius:9px;padding:8px 10px;font:inherit;color:inherit;cursor:pointer;}',
+      '.dshcb-thread:hover{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 40%,transparent);}',
+      '.dshcb-thread[data-active="true"]{border-color:var(--dsw-alias-state-business-primary);}',
+      '.dshcb-thread-name{font-size:13px;font-weight:550;overflow-wrap:anywhere;}',
+      '.dshcb-thread-meta{font-size:11px;color:var(--dsw-alias-label-secondary);}',
+      '@media(max-width:520px){.dshcb-head,.dshcb-toolbar,.dshcb-footer{padding-inline:12px}.dshcb-flow{padding:14px 12px}.dshcb-card{margin:10px auto;padding:15px}.dshcb-meta{gap:6px}.dshcb-brand{gap:6px}.dshcb-sub{max-width:44vw}}',
     ].join('\n');
 
     function Icon({ className, size = 21 } = {}) {
@@ -143,6 +197,23 @@ window.__ModuleLoader__.load({
     function parseToolOutput(output) {
       if (!output) return null;
       try { return JSON.parse(output); } catch { return null; }
+    }
+
+    function formatCount(value) {
+      if (!Number.isFinite(value)) return '—';
+      if (value >= 1_000_000) return (value / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
+      if (value >= 1_000) return (value / 1_000).toFixed(1).replace(/\.0$/, '') + 'k';
+      return String(value);
+    }
+
+    function relativeTime(seconds) {
+      if (!Number.isFinite(seconds)) return '';
+      const minutes = Math.max(0, Math.round((Date.now() / 1000 - seconds) / 60));
+      if (minutes < 1) return 'just now';
+      if (minutes < 60) return minutes + 'm ago';
+      const hours = Math.round(minutes / 60);
+      if (hours < 24) return hours + 'h ago';
+      return Math.round(hours / 24) + 'd ago';
     }
 
     function ToolOutput({ output, value, t }) {
@@ -209,9 +280,36 @@ window.__ModuleLoader__.load({
         item.status === 'approval' && h('div', { className: 'dshcb-actions' },
           button(t(item.change ? 'applyChange' : 'run'), { disabled, onClick: () => act('approve', { id: item.id, allow: true }) }, true),
           button(t('deny'), { disabled, onClick: () => act('approve', { id: item.id, allow: false }) })),
+        item.progress && h('pre', { className: 'dshcb-tool-label' }, item.progress),
         item.status === 'running' && item.liveOutput?.text && h(LiveOutput, { output: item.liveOutput, t }),
         item.output && h('details', { open: isCommand }, h('summary', null, t('output')),
           h(ToolOutput, { output: item.output, value: result, t })));
+    }
+
+    function MessageRow({ item, t }) {
+      const user = item.kind === 'user';
+      return h('div', { className: 'dshcb-message', 'data-user': user },
+        h('span', { className: 'dshcb-speaker' }, t(user ? 'you' : 'panel')), item.text);
+    }
+
+    function ReasoningRow({ item, t }) {
+      const running = item.status === 'running';
+      const text = item.text || item.summary || '';
+      if (!text) return running ? h('div', { className: 'dshcb-reasoning' }, t('thinking')) : null;
+      return h('details', { className: 'dshcb-reasoning', open: running ? true : undefined },
+        h('summary', null, running ? t('thinking') : t('reasoning')),
+        h('div', { className: 'dshcb-reasoning-body' }, text));
+    }
+
+    function PlanCard({ plan, t }) {
+      const steps = Array.isArray(plan?.steps) ? plan.steps : [];
+      return h('section', { className: 'dshcb-plan', 'aria-label': t('plan') },
+        h('div', { className: 'dshcb-plan-title' }, t('plan')),
+        plan?.explanation && h('p', { className: 'dshcb-plan-explain' }, plan.explanation),
+        h('ol', null, steps.map((step, index) => h('li', { key: index, 'data-status': step.status },
+          h('span', { className: 'dshcb-plan-mark', 'aria-hidden': true },
+            step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '◐' : '○'),
+          step.step))));
     }
 
     function Panel({ t }) {
@@ -220,20 +318,35 @@ window.__ModuleLoader__.load({
       const [workspace, setWorkspace] = useState('');
       const [native, setNative] = useState(true);
       const [draft, setDraft] = useState('');
-      const [request, setRequest] = useState('');
-      const [controlBusy, setControlBusy] = useState(false);
+      const [busyActions, setBusyActions] = useState([]);
       const [error, setError] = useState(null);
       const [streamError, setStreamError] = useState(false);
+      const [drawer, setDrawer] = useState(null);
+      const [historySearch, setHistorySearch] = useState('');
       const seeded = useRef(false);
-      const inFlight = useRef(false);
-      const controlInFlight = useRef(false);
+      const loadedCatalog = useRef(null);
       const pane = useRef(null);
       const stickToEnd = useRef(true);
       const wasConnected = useRef(false);
+      const inFlight = useRef(new Set());
+
       const connected = snapshot?.status === 'connected';
       const connecting = snapshot?.status === 'connecting';
-      const controlDisabled = controlBusy;
-      const disabled = Boolean(request) || controlBusy || streamError;
+      const busy = Boolean(snapshot?.busy);
+      const isBusy = key => busyActions.includes(key);
+      const controlBusy = isBusy('connect') || isBusy('disconnect') || isBusy('resume') || isBusy('new');
+      const notice = streamError ? t('streamError') : errorText(t, error || snapshot?.error);
+      const binding = snapshot?.binding;
+      const models = snapshot?.models ?? [];
+      const saved = snapshot?.settings?.connections ?? [];
+      const account = snapshot?.account;
+      const usage = snapshot?.usage;
+      const limits = snapshot?.rateLimits;
+      const plan = snapshot?.plan;
+      const currentModel = models.find(entry => entry.id === binding?.model) ?? null;
+      const efforts = currentModel?.efforts ?? [];
+      const contextPercent = usage?.contextWindow && usage?.total?.inputTokens
+        ? Math.round((usage.total.inputTokens / usage.contextWindow) * 100) : null;
 
       useEffect(() => {
         const stream = new EventSource(route + 'events');
@@ -256,6 +369,20 @@ window.__ModuleLoader__.load({
         return () => stream.close();
       }, []);
 
+      const threadKey = connected ? binding?.threadId : null;
+      useEffect(() => {
+        if (!threadKey) {
+          loadedCatalog.current = null;
+          setDrawer(null);
+          return;
+        }
+        if (loadedCatalog.current === threadKey) return;
+        loadedCatalog.current = threadKey;
+        if (!snapshot?.models?.length) void request('refresh');
+        // The catalog only needs one refresh per connected thread.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [threadKey]);
+
       useLayoutEffect(() => {
         const view = pane.current;
         if (view && connected && (stickToEnd.current || !wasConnected.current)) {
@@ -265,97 +392,320 @@ window.__ModuleLoader__.load({
         wasConnected.current = connected;
       }, [snapshot, connected]);
 
-      async function act(action, data = {}) {
-        const isControl = action === 'stop' || action === 'disconnect';
-        const gate = isControl ? controlInFlight : inFlight;
-        if (gate.current || (!isControl && (streamError || controlInFlight.current))) return false;
-        gate.current = true;
-        if (isControl) setControlBusy(true);
-        else setRequest(action);
+      async function request(action, data = {}) {
+        if (inFlight.current.has(action)) return null;
+        inFlight.current.add(action);
+        setBusyActions(list => list.includes(action) ? list : [...list, action]);
         setError(null);
         try {
           const response = await fetch(route + action, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
           });
-          const value = await response.json();
+          const value = await response.json().catch(() => ({ code: 'operation_failed' }));
           if (!response.ok) {
             setError(value);
-            return false;
+            return null;
           }
-          return true;
+          return value;
         } catch {
           setError({ code: 'operation_failed' });
-          return false;
+          return null;
         } finally {
-          gate.current = false;
-          if (isControl) setControlBusy(false);
-          else setRequest('');
+          inFlight.current.delete(action);
+          setBusyActions(list => list.filter(entry => entry !== action));
+        }
+      }
+
+      async function connect(overrides = {}) {
+        const host = String(overrides.alias ?? alias).trim();
+        const root = String(overrides.workspace ?? workspace).trim();
+        const mode = typeof overrides.native === 'boolean' ? overrides.native : native;
+        if (!host || !root) return;
+        const value = await request('connect', {
+          alias: host, workspace: root, native: mode, ...(overrides.fresh ? { fresh: true } : {}),
+        });
+        if (value) {
+          setAlias(host);
+          setWorkspace(root);
+          setNative(mode);
+          stickToEnd.current = true;
         }
       }
 
       async function send() {
         const text = draft.trim();
-        if (!connected || snapshot.busy || disabled || !text) return;
+        if (!connected || busy || streamError || !text || isBusy('send')) return;
         stickToEnd.current = true;
-        if (await act('send', { text })) setDraft(current => current.trim() === text ? '' : current);
+        if (await request('send', { text })) setDraft(current => current.trim() === text ? '' : current);
       }
 
-      const notice = streamError ? t('streamError') : errorText(t, error || snapshot?.error);
-      const workspaceHint = snapshot?.binding?.workspace;
-      return h('section', { className: 'dshcb' },
-        h('style', null, styles),
-        h('header', { className: 'dshcb-head' },
-          h('div', { className: 'dshcb-brand' }, h(Icon, { size: 26 }), h('div', { style: { minWidth: 0 } },
-            h('h1', null, t('panel')),
-            workspaceHint && h('span', { className: 'dshcb-sub', title: workspaceHint }, workspaceHint),
-            connected && snapshot.binding?.native && h('span', { className: 'dshcb-sub' }, t('nativeActive')))),
+      async function openHistory() {
+        setDrawer({ threads: [], loading: true });
+        const term = historySearch.trim();
+        const value = await request('threads', { limit: 20, ...(term ? { search: term } : {}) });
+        setDrawer(current => current ? { threads: value?.threads ?? [], loading: false } : current);
+      }
+
+      async function resume(threadId) {
+        if (!threadId) return;
+        const value = await request('resume', { threadId });
+        if (value) {
+          setDrawer(null);
+          stickToEnd.current = true;
+        }
+      }
+
+      async function chooseModel(modelId) {
+        if (!connected || isBusy('model')) return;
+        const model = models.find(entry => entry.id === modelId);
+        const effort = model?.defaultEffort || model?.efforts?.[0]?.id || binding?.effort;
+        await request('model', { model: modelId, ...(effort ? { effort } : {}) });
+      }
+
+      async function chooseEffort(effort) {
+        if (!connected || !binding?.model || isBusy('model')) return;
+        await request('model', { model: binding.model, effort });
+      }
+
+      const surfaceHint = connected && binding
+        ? [binding.alias, binding.workspace].filter(Boolean).join(' \u00b7 ')
+        : t('setup');
+
+      function savedList() {
+        if (!saved.length) return null;
+        return h('div', { className: 'dshcb-saved' },
+          h('div', { className: 'dshcb-tool-label' }, t('savedConnections')),
+          saved.map(entry => h('div', {
+            key: entry.alias + '\u0000' + entry.workspace, className: 'dshcb-saved-row',
+          },
+          h('button', {
+            type: 'button', className: 'dshcb-saved-main', disabled: controlBusy || connecting,
+            onClick: () => {
+              setAlias(entry.alias);
+              setWorkspace(entry.workspace);
+              setNative(entry.native === true);
+            },
+          },
+          h('strong', null, entry.alias),
+          h('span', { className: 'dshcb-tool-path' }, entry.workspace),
+          entry.native && h('span', { className: 'dshcb-badge' }, t('nativeActive'))),
+          button(t('connect'), { disabled: controlBusy || connecting, onClick: () => void connect(entry) }),
+          button('\u00d7', {
+            title: t('forgetConnection'),
+            'aria-label': t('forgetConnection'),
+            disabled: controlBusy || connecting,
+            onClick: () => void request('forget', { alias: entry.alias, workspace: entry.workspace }),
+          }))));
+      }
+
+      function setupCard() {
+        return h('form', {
+          className: 'dshcb-card',
+          onSubmit: event => {
+            event.preventDefault();
+            if (!controlBusy && !streamError && !connecting) void connect();
+          },
+        },
+        h('h2', null, t('setup')),
+        h('p', null, t('setupHelp')),
+        savedList(),
+        h('label', { className: 'dshcb-label' }, t('cloud'), h('input', {
+          className: 'dshcb-input', value: alias, required: true, autoComplete: 'off', spellCheck: false,
+          placeholder: 'codex-vps', maxLength: 128, onChange: e => setAlias(e.target.value),
+        })),
+        h('label', { className: 'dshcb-label' }, t('workspace'), h('input', {
+          className: 'dshcb-input', value: workspace, required: true, autoComplete: 'off', spellCheck: false,
+          placeholder: '/path/to/project', maxLength: 2048, onChange: e => setWorkspace(e.target.value),
+        })),
+        h('label', { className: 'dshcb-label dshcb-check' },
+          h('input', {
+            type: 'checkbox', checked: native, disabled: connecting, onChange: e => setNative(e.target.checked),
+          }),
+          t('nativeMode')),
+        h('div', { className: 'dshcb-actions' },
+          button(t(connecting ? 'connecting' : 'connect'), {
+            type: 'submit',
+            disabled: controlBusy || streamError || connecting || !alias.trim() || !workspace.trim(),
+          }, true),
+          binding && button(t('newThread'), {
+            disabled: controlBusy || streamError || connecting || !alias.trim() || !workspace.trim(),
+            onClick: () => void connect({ fresh: true }),
+          })));
+      }
+
+      function header() {
+        return h('header', { className: 'dshcb-head' },
+          h('div', { className: 'dshcb-brand' },
+            h(Icon, { size: 26 }),
+            h('div', { style: { minWidth: 0 } },
+              h('h1', null, t('panel')),
+              h('span', { className: 'dshcb-sub', title: binding?.workspace || '' }, surfaceHint),
+              connected && binding?.native && h('span', { className: 'dshcb-badge' }, t('nativeActive')))),
           h('div', { className: 'dshcb-meta' },
+            account?.planType && h('span', { className: 'dshcb-badge' }, account.planType),
             h('span', { className: 'dshcb-state', 'data-connected': connected, role: 'status' },
               t(!snapshot ? 'loading' : streamError ? 'disconnected' : snapshot.status)),
-            (connected || connecting) && button(t('disconnect'), { disabled: controlDisabled, onClick: () => act('disconnect') }))),
-        h('div', { className: 'dshcb-scroll', ref: pane, onScroll: event => {
+            (connected || connecting) && button(t('disconnect'), {
+              disabled: controlBusy || isBusy('disconnect'),
+              onClick: () => void request('disconnect'),
+            })));
+      }
+
+      function modelSelect() {
+        return h('select', {
+          className: 'dshcb-select', value: binding?.model ?? '', 'aria-label': t('model'),
+          disabled: isBusy('model') || !models.length,
+          onChange: event => void chooseModel(event.target.value),
+        },
+        !models.length && h('option', { value: binding?.model ?? '' }, binding?.model || t('noModels')),
+        models.length > 0 && !binding?.model && h('option', { value: '' }, t('selectModel')),
+        models.map(model => h('option', { key: model.id, value: model.id },
+          model.displayName + (model.isDefault ? ' \u2605' : ''))));
+      }
+
+      function effortSelect() {
+        return h('select', {
+          className: 'dshcb-select', value: binding?.effort ?? '', 'aria-label': t('effort'),
+          disabled: isBusy('model') || !efforts.length,
+          onChange: event => void chooseEffort(event.target.value),
+        },
+        !efforts.length && h('option', { value: binding?.effort ?? '' }, binding?.effort || '\u2014'),
+        efforts.map(effort => h('option', { key: effort.id, value: effort.id }, effort.id)));
+      }
+
+      function toolbar() {
+        const contextLabel = t('context') + ' ' + (
+          contextPercent !== null ? contextPercent + '%' : formatCount(usage.total.inputTokens));
+        return h('div', { className: 'dshcb-toolbar' },
+          h('label', { className: 'dshcb-field' },
+            h('span', { className: 'dshcb-field-label' }, t('model')), modelSelect()),
+          h('label', { className: 'dshcb-field' },
+            h('span', { className: 'dshcb-field-label' }, t('effort')), effortSelect()),
+          h('div', { className: 'dshcb-toolbar-spacer' }),
+          usage?.total && h('span', { className: 'dshcb-chip', title: t('usage') }, contextLabel),
+          h('div', { className: 'dshcb-actions' },
+            button(t('history'), { disabled: controlBusy, onClick: () => void openHistory() }),
+            button(t('newChat'), { disabled: controlBusy || busy, onClick: () => void request('new') }),
+            button(t('refresh'), {
+              disabled: controlBusy || isBusy('refresh'),
+              onClick: () => void request('refresh'),
+            })));
+      }
+
+      function feed() {
+        return h('div', { className: 'dshcb-feed', 'aria-label': t('panel') },
+          (snapshot?.items ?? []).map(item => {
+            if (item.kind === 'tool') {
+              return h(ToolRow, {
+                key: item.id, item, t,
+                disabled: controlBusy || streamError, act: request,
+              });
+            }
+            if (item.kind === 'reasoning') return h(ReasoningRow, { key: item.id, item, t });
+            return h(MessageRow, { key: item.id, item, t });
+          }));
+      }
+
+      function body() {
+        return h('div', { className: 'dshcb-scroll', ref: pane, onScroll: event => {
           const el = event.currentTarget;
           stickToEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
-        } }, h('div', { className: 'dshcb-flow' },
-          snapshot && !connected && h('form', { className: 'dshcb-card', onSubmit: event => {
-            event.preventDefault();
-            if (!disabled && !connecting) act('connect', { alias: alias.trim(), workspace: workspace.trim(), native });
-          } }, h('h2', null, t('setup')), h('p', null, t('setupHelp')),
-          h('label', { className: 'dshcb-label' }, t('cloud'), h('input', { className: 'dshcb-input', value: alias, required: true,
-            autoComplete: 'off', spellCheck: false, placeholder: 'codex-vps', maxLength: 128, onChange: e => setAlias(e.target.value) })),
-          h('label', { className: 'dshcb-label' }, t('workspace'), h('input', { className: 'dshcb-input', value: workspace, required: true,
-            autoComplete: 'off', spellCheck: false, placeholder: '/path/to/project', maxLength: 2048, onChange: e => setWorkspace(e.target.value) })),
-          h('label', { className: 'dshcb-label dshcb-check' },
-            h('input', { type: 'checkbox', checked: native, disabled: connecting, onChange: e => setNative(e.target.checked) }), t('nativeMode')),
-          h('div', { className: 'dshcb-actions' },
-            button(t(connecting ? 'connecting' : 'connect'), { type: 'submit', disabled: disabled || connecting || !alias.trim() || !workspace.trim() }, true),
-            snapshot.binding && button(t('newThread'), { disabled: disabled || connecting || !alias.trim() || !workspace.trim(),
-              onClick: () => act('connect', { alias: alias.trim(), workspace: workspace.trim(), native, fresh: true }) }))),
-          connected && !snapshot.items.length && h('div', { className: 'dshcb-empty' },
+        } },
+        h('div', { className: 'dshcb-flow' },
+          !connected && setupCard(),
+          connected && !snapshot.items.length && !busy && h('div', { className: 'dshcb-empty' },
             h('h2', null, t('empty')), h('p', null, t('emptyHelp'))),
-          connected && !snapshot.binding?.native && !snapshot.binding?.commandToolEnabled && h('p', { className: 'dshcb-note' }, t('commandNeedsNewThread')),
-          h('div', { className: 'dshcb-feed', 'aria-label': t('panel') },
-            snapshot?.items.map(item => item.kind === 'tool'
-              ? h(ToolRow, { key: item.id, item, t, disabled, act })
-              : h('div', { key: item.id, className: 'dshcb-message', 'data-user': item.kind === 'user' },
-                h('span', { className: 'dshcb-speaker' }, t(item.kind === 'user' ? 'you' : 'panel')), item.text))))),
-        (connected || notice) && h('footer', { className: 'dshcb-footer' },
-          notice && h('div', { className: 'dshcb-error', role: 'alert' }, notice),
-          connected && h('form', { onSubmit: event => { event.preventDefault(); void send(); } },
-            h('textarea', {
-              className: 'dshcb-text', rows: 3, maxLength: 12000, value: draft, 'aria-label': t('placeholder'),
-              placeholder: t('placeholder'), onChange: event => setDraft(event.target.value),
-              onKeyDown: event => {
-                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-                event.preventDefault();
-                void send();
-              },
-            }),
-            h('div', { className: 'dshcb-actions' },
-              snapshot.busy && button(t('stop'), { disabled: controlDisabled, onClick: () => act('stop') }),
-              button(t('send'), { type: 'submit', disabled: disabled || snapshot.busy || !draft.trim() }, true)))));
-    }
+          connected && !binding?.native && !binding?.commandToolEnabled
+            && h('p', { className: 'dshcb-note' }, t('commandNeedsNewThread')),
+          plan && h(PlanCard, { plan, t }),
+          feed()));
+      }
 
+      function composer() {
+        return h('form', {
+          className: 'dshcb-composer',
+          onSubmit: event => {
+            event.preventDefault();
+            void send();
+          },
+        },
+        h('textarea', {
+          className: 'dshcb-text', rows: 3, maxLength: 12000, value: draft, 'aria-label': t('placeholder'),
+          placeholder: t('placeholder'), onChange: event => setDraft(event.target.value),
+          onKeyDown: event => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            void send();
+          },
+        }),
+        h('div', { className: 'dshcb-actions' },
+          busy && button(t('stop'), { disabled: isBusy('stop'), onClick: () => void request('stop') }),
+          button(t('send'), {
+            type: 'submit', disabled: streamError || busy || isBusy('send') || !draft.trim(),
+          }, true)));
+      }
+
+      function statusLine() {
+        const total = usage.total;
+        const tokenText = formatCount(total.totalTokens ?? (total.inputTokens + total.outputTokens))
+          + (total.cachedInputTokens ? ' \u00b7 ' + t('cached') + ' ' + formatCount(total.cachedInputTokens) : '');
+        return h('div', { className: 'dshcb-status' },
+          h('span', null, t('tokens') + ': ' + tokenText),
+          limits?.primary && h('span', null,
+            t('limitPrimary') + ' ' + (limits.primary.usedPercent ?? '\u2014') + '%'),
+          limits?.secondary && h('span', null,
+            t('limitSecondary') + ' ' + (limits.secondary.usedPercent ?? '\u2014') + '%'));
+      }
+
+      function footer() {
+        if (!connected && !notice) return null;
+        return h('footer', { className: 'dshcb-footer' },
+          notice && h('div', { className: 'dshcb-error', role: 'alert' }, notice),
+          connected && composer(),
+          connected && (usage || limits) && statusLine());
+      }
+
+      function drawerOverlay() {
+        const head = h('div', { className: 'dshcb-drawer-head' },
+          h('strong', null, t('history')),
+          h('input', {
+            className: 'dshcb-input', value: historySearch, placeholder: t('searchHistory'),
+            onChange: event => setHistorySearch(event.target.value),
+            onKeyDown: event => {
+              if (event.key !== 'Enter') return;
+              event.preventDefault();
+              void openHistory();
+            },
+          }),
+          button('\u00d7', { 'aria-label': t('close'), onClick: () => setDrawer(null) }));
+        const rows = drawer.threads.map(thread => h('button', {
+          key: thread.id, type: 'button', className: 'dshcb-thread',
+          'data-active': thread.id === binding?.threadId,
+          disabled: controlBusy || busy,
+          onClick: () => void resume(thread.id),
+        },
+        h('span', { className: 'dshcb-thread-name' },
+          thread.name || thread.preview || thread.id),
+        h('span', { className: 'dshcb-thread-meta' },
+          [thread.model, thread.updatedAt ? relativeTime(thread.updatedAt) : null]
+            .filter(Boolean).join(' \u00b7 '))));
+        return h('div', { className: 'dshcb-overlay', role: 'dialog', 'aria-label': t('history') },
+          h('div', { className: 'dshcb-drawer' },
+            head,
+            drawer.loading && h('p', { className: 'dshcb-note' }, t('loading')),
+            !drawer.loading && !drawer.threads.length && h('p', { className: 'dshcb-note' }, t('noHistory')),
+            rows));
+      }
+
+      return h('section', { className: 'dshcb' },
+        h('style', null, styles),
+        header(),
+        connected && toolbar(),
+        body(),
+        footer(),
+        drawer && drawerOverlay());
+
+    }
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {

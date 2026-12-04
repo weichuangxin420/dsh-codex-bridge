@@ -36,6 +36,8 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes codex-vps codex --version
 - 原生 `apply_patch` 使用 DSH 的工作区文件系统。UTF-8 文本文件读写上限为 64 KiB，受保护路径和链接不可访问。面板展示写入前后的完整文本，新建目录和删除文件也需要逐项批准。涉及多个路径的补丁，如果后续操作被拒绝，已经批准并写入的改动会保留。
 - 「停止本轮」会撤销待处理的审批、取消正在运行的本机命令，并请 Codex 中断本轮。会话中的文本和工具结果会发送给 SSH 主机。所选工作区和近期对话保存在本机 DSH profile 中。
 
+面板会把每次连接的主机和工作区保存为「已保存的连接」，下次一键重连。已连接时可以直接切换 Codex 模型和推理档位（无需新建会话），在「历史会话」里浏览并重新打开之前的会话，并查看计划、思考过程、Token 用量和账号额度窗口。所选模型、推理档位和最近的连接都保存在本机 DSH profile 中。
+
 断开后，用同一主机和工作区重连会按原模式恢复会话。切换执行模式或启用升级新增的工具时，先断开，再点「新会话」。取消勾选「启用 Codex 原生工具」可使用兼容模式。该模式通过原有动态工具查看 Git 状态、列目录、读取文本、运行 npm 或 Maven 预设，以及在本机批准后运行命令。兼容模式只需要 App Server 的 SSH 连接。
 
 ## 开发与验证
@@ -45,7 +47,7 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes codex-vps codex --version
 可以用 DSH 0.2.1-rc.5 的 CLI 入口和对应平台的安装包运行冒烟测试。测试使用隔离的 DSH profile 和模拟 SSH 对端，覆盖原生模式与兼容模式，无需 Codex 账号或 VPS。
 
 ```sh
-node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.3.0-windows.tgz
+node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.4.0-windows.tgz
 ```
 
 CI 分别在 Windows 和 macOS 上运行检查、单元测试和安装包冒烟测试，并上传对应安装包。

@@ -60,14 +60,23 @@ async function action(bridge, actionName, request) {
     if (raw.length > 22_000) throw new BridgeError('invalid_request', 'The request is too large.');
     const body = JSON.parse(raw);
     if (!isRecord(body)) throw new BridgeError('invalid_request', 'Expected an object.');
+    let result = null;
     switch (actionName) {
       case 'connect': await bridge.connect(body); break;
       case 'disconnect': await bridge.disconnect(); break;
       case 'send': await bridge.send(body.text); break;
       case 'stop': await bridge.stop(); break;
       case 'approve': bridge.decide(body.id, body.allow); break;
+      case 'refresh': result = await bridge.refreshMeta(); break;
+      case 'threads': result = { threads: await bridge.listThreads(body) }; break;
+      case 'resume': result = await bridge.resumeThread(body.threadId); break;
+      case 'new': result = await bridge.newThread(); break;
+      case 'model': result = bridge.setModel(body); break;
+      case 'forget': result = { removed: bridge.forgetConnection(body) }; break;
     }
-    return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json(isRecord(result) ? { ok: true, ...result } : { ok: true }, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
   } catch (error) {
     const failure = error instanceof SyntaxError ? new BridgeError('invalid_request', 'The request body is not valid JSON.') : error;
     return Response.json(describe(failure), {
@@ -170,7 +179,7 @@ export async function apply(ctx) {
     path: BASE + '/events', methods: ['GET'], requestBody: 'buffered',
     fetch: request => Promise.resolve(stateEvents(bridge, AbortSignal.any([request.signal, lifetime.signal]))),
   }));
-  for (const key of ['connect', 'disconnect', 'send', 'stop', 'approve']) {
+  for (const key of ['connect', 'disconnect', 'send', 'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget']) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: BASE + '/' + key, methods: ['POST'], requestBody: 'buffered',
       fetch: request => action(bridge, key, request),
