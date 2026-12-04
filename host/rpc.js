@@ -1,18 +1,23 @@
 import { StringDecoder } from 'node:string_decoder';
+import { setTimeout as delay } from 'node:timers/promises';
 import { BridgeError, isRecord } from './errors.js';
 
 const MAX_LINE = 2 * 1024 * 1024;
+const APP_SERVER_COMMAND = ['env', 'CODEX_EXEC_SERVER_URL=none', 'codex', 'app-server', '--listen', 'stdio://'];
 
-export function sshArguments(executable, alias) {
+function sshTargetArguments(executable, alias, options) {
   if (typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(alias)) {
     throw new BridgeError('invalid_ssh_alias', 'Use an OpenSSH host alias without a user name, port, or spaces.');
   }
   return [
     executable, '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-    '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'ConnectTimeout=10',
-    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2', alias,
-    'env', 'CODEX_EXEC_SERVER_URL=none', 'codex', 'app-server', '--listen', 'stdio://',
+    '-o', 'ForwardAgent=no', '-o', 'ConnectTimeout=10',
+    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2', ...options, alias,
   ];
+}
+
+export function sshArguments(executable, alias) {
+  return [...sshTargetArguments(executable, alias, ['-o', 'ClearAllForwardings=yes']), ...APP_SERVER_COMMAND];
 }
 
 /** Bidirectional App Server JSON-RPC over one newline-delimited transport. */
@@ -141,8 +146,12 @@ export class JsonlRpc {
 export async function connectSsh(subprocess, alias, cwd, signal, callbacks) {
   const executable = await subprocess.resolveExecutable('ssh');
   signal.throwIfAborted();
+  return spawnSshRpc(subprocess, sshArguments(executable, alias), cwd, signal, callbacks);
+}
+
+async function spawnSshRpc(subprocess, argv, cwd, signal, callbacks) {
   const handle = subprocess.spawn({
-    argv: sshArguments(executable, alias),
+    argv,
     cwd,
     stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 4096 } },
     graceMs: 1000,
@@ -156,6 +165,86 @@ export async function connectSsh(subprocess, alias, cwd, signal, callbacks) {
     });
     handle.terminate();
     await handle.waitForExit(AbortSignal.timeout(3500));
+    throw error;
+  }
+}
+
+async function checkNativeSshConfiguration(subprocess, argv, cwd, signal, localPort) {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+  const probe = subprocess.spawn({
+    argv: [argv[0], '-G', ...argv.slice(1)],
+    cwd,
+    stdio: { stdin: 'ignore', stdout: { maxBytes: 64 * 1024 }, stderr: { maxBytes: 4096 } },
+    graceMs: 1000,
+    signal: deadline,
+  });
+  let result;
+  try {
+    result = await probe.done;
+  } catch {
+    signal.throwIfAborted();
+    throw new BridgeError('native_ssh_config_failed', 'OpenSSH could not inspect the selected host configuration.');
+  }
+  signal.throwIfAborted();
+  const config = probe.collected?.stdout?.readFrom(0);
+  if (result.exitCode !== 0 || deadline.aborted || !config || config.lossy) {
+    throw new BridgeError('native_ssh_config_failed', 'OpenSSH could not inspect the selected host configuration.');
+  }
+  const options = config.text.split(/\r?\n/u).map(line => line.trim().replace(/\s+/gu, ' '));
+  const forwards = options.filter(line => /^(localforward|remoteforward|dynamicforward) /u.test(line));
+  const expected = 'remoteforward 127.0.0.1:0 127.0.0.1:' + localPort;
+  if (forwards.length !== 1 || forwards[0].replaceAll('[127.0.0.1]', '127.0.0.1') !== expected) {
+    throw new BridgeError('native_ssh_forward_conflict',
+      'Choose an SSH host alias that allows forwarding and has no preconfigured local or remote forwards.');
+  }
+}
+
+async function waitForRemotePort(rpc, signal, localPort) {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+  const read = rpc.handle.collected?.stderr;
+  const announcement = new RegExp('^Allocated port (\\d{1,5}) for remote forward to 127\\.0\\.0\\.1:'
+    + localPort + '\\r?(?=\\n)', 'mu');
+  try {
+    while (!rpc.closed) {
+      deadline.throwIfAborted();
+      const diagnostic = read?.readFrom(0);
+      const match = announcement.exec(diagnostic?.text ?? '');
+      if (match && !diagnostic.lossy) {
+        const remotePort = Number(match[1]);
+        if (remotePort >= 1 && remotePort <= 65535) return remotePort;
+        break;
+      }
+      await delay(25, undefined, { signal: deadline });
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!deadline.aborted) throw error;
+  }
+  signal.throwIfAborted();
+  throw new BridgeError('native_ssh_forward_failed', 'SSH did not confirm the temporary loopback reverse tunnel.');
+}
+
+export async function connectNativeSsh(subprocess, alias, cwd, signal, callbacks, localPort) {
+  if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) {
+    throw new BridgeError('invalid_native_port', 'The local executor did not return a valid listening port.');
+  }
+  const executable = await subprocess.resolveExecutable('ssh');
+  signal.throwIfAborted();
+  const target = sshTargetArguments(executable, alias, [
+    '-o', 'ExitOnForwardFailure=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+    '-o', 'ControlPersist=no', '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no',
+    '-o', 'Tunnel=no', '-o', 'ForkAfterAuthentication=no', '-o', 'LogLevel=INFO',
+    '-R', '127.0.0.1:0:127.0.0.1:' + localPort,
+  ]);
+  await checkNativeSshConfiguration(subprocess, target, cwd, signal, localPort);
+  signal.throwIfAborted();
+  const rpc = await spawnSshRpc(subprocess, [...target, ...APP_SERVER_COMMAND], cwd, signal, callbacks);
+  try {
+    const remotePort = await waitForRemotePort(rpc, signal, localPort);
+    return { rpc, remotePort };
+  } catch (error) {
+    rpc.close(error);
+    await rpc.waitForExit();
     throw error;
   }
 }

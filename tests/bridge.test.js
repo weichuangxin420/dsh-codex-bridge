@@ -19,6 +19,7 @@ function simulatedServer() {
     let turnSequence = 0;
     const rpc = {
       calls,
+      approveNative: (op, signal) => hooks.approve(op, signal),
       async request(method, params) {
         calls.push({ method, params });
         if (method === 'initialize') return {};
@@ -57,7 +58,7 @@ function simulatedServer() {
   return { transports, make };
 }
 
-async function setup(t, run) {
+async function setup(t, run, { legacy = false, native = false } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'bridge-state-'));
   const root = path.join(directory, 'project');
   await mkdir(root);
@@ -65,13 +66,26 @@ async function setup(t, run) {
   await writeFile(path.join(root, 'fixture.txt'), 'only in the desktop workspace');
   const server = simulatedServer();
   const store = new BridgeStore(path.join(directory, 'state'));
-  const bridge = new CodexBridge({ connect: server.make, prepare: createLocalTools({ run }), store, saved: await store.load() });
+  if (legacy) {
+    await store.save({
+      ...emptyState(),
+      binding: { alias: 'codex-vps', workspace: await realpath(root), threadId: 'thread-1', scope: 'legacy-scope' },
+      items: [{ id: 'saved-message', kind: 'assistant', text: 'Saved conversation' }],
+    });
+  }
+  const registrations = [];
+  const connectNative = async (...args) => ({
+    rpc: await server.make(...args),
+    async register(id) { registrations.push(id); },
+    async close() {},
+  });
+  const bridge = new CodexBridge({ connect: server.make, connectNative, prepare: createLocalTools({ run }), store, saved: await store.load() });
   t.after(async () => {
     await bridge.dispose();
     await rm(directory, { recursive: true, force: true });
   });
-  await bridge.connect({ alias: 'codex-vps', workspace: root });
-  return { bridge, server, store, root };
+  await bridge.connect({ alias: 'codex-vps', workspace: root, native });
+  return { bridge, server, store, root, registrations };
 }
 
 async function until(bridge, predicate) {
@@ -97,7 +111,8 @@ test('resumes the same thread and preserves the streamed assistant message', asy
   const { bridge, server, store, root } = await setup(t, assert.fail);
   const [rpc] = server.transports;
   assert.equal(rpc.calls[0].params.capabilities.experimentalApi, true);
-  assert.equal(rpc.calls[1].params.dynamicTools.length, 4);
+  assert.ok(rpc.calls[1].params.dynamicTools.some(tool => tool.name === 'local_run_command'));
+  assert.equal(bridge.snapshot().binding.commandToolEnabled, true);
   await bridge.send('Read my fixture');
   const result = await rpc.invoke('read-1', 'local_read_file', { path: 'fixture.txt' });
   assert.equal(unpack(result).text, 'only in the desktop workspace');
@@ -110,6 +125,115 @@ test('resumes the same thread and preserves the streamed assistant message', asy
     method: 'thread/resume', params: { threadId: 'thread-1', excludeTurns: true },
   });
   assert.equal((await store.load()).items.at(-1).text, 'The fixture was read.');
+});
+
+test('preserves a legacy conversation until the user starts a new one with the current tools', async t => {
+  const { bridge, server, store, root } = await setup(t, assert.fail, { legacy: true });
+  const [rpc] = server.transports;
+  assert.deepEqual(rpc.calls.at(-1), {
+    method: 'thread/resume', params: { threadId: 'thread-1', excludeTurns: true },
+  });
+  assert.equal(bridge.snapshot().items[0].text, 'Saved conversation');
+  assert.equal(bridge.snapshot().binding.commandToolEnabled, undefined);
+  await bridge.send('Ask to run a command');
+  const result = await rpc.invoke('legacy-command', 'local_run_command', { command: 'node --version' });
+  assert.equal(unpack(result).code, 'new_conversation_required');
+  await bridge.disconnect();
+  assert.equal((await store.load()).items[0].text, 'Saved conversation');
+  await bridge.connect({ alias: 'codex-vps', workspace: root, fresh: true });
+  assert.equal(server.transports[1].calls.at(-1).method, 'thread/start');
+  assert.equal((await store.load()).binding.commandToolEnabled, true);
+});
+
+test('native connection selects the desktop environment and reuses it after reconnect', async t => {
+  const { bridge, server, root, registrations } = await setup(t, assert.fail, { native: true });
+  const [rpc] = server.transports;
+  const environments = [{ environmentId: registrations[0], cwd: await realpath(root) }];
+  assert.equal(bridge.snapshot().binding.native, true);
+  assert.equal(rpc.calls[1].params.dynamicTools, undefined);
+  assert.deepEqual(rpc.calls[1].params.environments, environments);
+  await bridge.send('Inspect my desktop project');
+  assert.deepEqual(rpc.calls.at(-1).params.environments, environments);
+  rpc.reply('Found the project.');
+  await bridge.disconnect();
+  await assert.rejects(bridge.connect({ alias: 'codex-vps', workspace: root }), { code: 'native_new_conversation' });
+  await bridge.connect({ alias: 'codex-vps', workspace: root, native: true });
+  assert.deepEqual(server.transports.at(-1).calls.at(-1), {
+    method: 'thread/resume',
+    params: { threadId: 'thread-1', excludeTurns: true, sandbox: 'workspace-write', approvalPolicy: 'never' },
+  });
+  assert.deepEqual(registrations, [environments[0].environmentId, environments[0].environmentId]);
+  assert.equal(bridge.snapshot().items.at(-1).text, 'Found the project.');
+});
+
+test('native file mutations are approved only during a live turn and previews remain transient', async t => {
+  const { bridge, server, store } = await setup(t, assert.fail, { native: true });
+  const [rpc] = server.transports;
+  const signal = new AbortController().signal;
+  const change = { action: 'write', before: 'before\n', after: 'after\n' };
+  const op = { name: 'native_file_change', path: 'fixture.txt', change, execute: assert.fail };
+  await assert.rejects(rpc.approveNative(op, signal), { code: 'inactive_turn' });
+  await bridge.send('Edit my local file');
+  const pending = rpc.approveNative(op, signal);
+  const preview = await until(bridge, state => state.items.find(item => item.status === 'approval'));
+  assert.deepEqual(preview.change, change);
+  bridge.decide(preview.id, false);
+  await assert.rejects(pending, { code: 'denied' });
+  const approved = rpc.approveNative({ ...op, execute: async executionSignal => {
+    executionSignal.throwIfAborted();
+    return {};
+  } }, signal);
+  const next = await until(bridge, state => state.items.find(item => item.status === 'approval'));
+  bridge.decide(next.id, true);
+  assert.deepEqual(await approved, {});
+  rpc.reply('The local edit is complete.');
+  await store.settled();
+  assert.equal((await store.load()).items.some(item => Object.hasOwn(item, 'change')), false);
+});
+
+test('approves the exact local command and keeps bounded streaming output out of saved state', async t => {
+  const command = 'node --version\nnpm test';
+  let finish;
+  let calls = 0;
+  const { bridge, server, store, root } = await setup(t, spec => {
+    calls++;
+    assert.equal(spec.command, command);
+    assert.equal(spec.timeoutMs, 75_000);
+    assert.equal(spec.write, true);
+    return new Promise(resolve => {
+      finish = result => {
+        spec.signal.removeEventListener('abort', abort);
+        resolve(result);
+      };
+      const abort = () => finish({ ...ok, aborted: true });
+      spec.signal.addEventListener('abort', abort, { once: true });
+      spec.onOutput({ text: 'x'.repeat(15_000) + '\nworking', truncated: false });
+    });
+  });
+  const [rpc] = server.transports;
+  await bridge.send('Run my local command');
+  const pending = rpc.invoke('command-1', 'local_run_command', { command, timeoutSeconds: 75 });
+  const preview = await until(bridge, state => state.items.find(item => item.status === 'approval'));
+  assert.equal(preview.command, command);
+  assert.equal(preview.workdir, await realpath(root));
+  assert.equal(preview.timeoutSeconds, 75);
+  assert.equal(calls, 0);
+  bridge.decide(preview.id, true);
+  const active = await until(bridge, state => state.items.find(item => item.liveOutput));
+  assert.equal(active.liveOutput.text.length, 12 * 1024);
+  assert.match(active.liveOutput.text, /working$/);
+  assert.equal(active.liveOutput.truncated, true);
+  // A simultaneous read forces another journal write while the command is running.
+  await rpc.invoke('read-during-command', 'local_read_file', { path: 'fixture.txt' });
+  assert.equal((await store.load()).items.some(item => Object.hasOwn(item, 'liveOutput')), false);
+  finish({ ...ok, exitCode: 7, timedOut: true });
+  const result = await pending;
+  assert.equal(unpack(result).timedOut, true);
+  assert.equal(unpack(result).exitCode, 7);
+  assert.equal(preview.status, 'failed');
+  assert.equal(preview.liveOutput, undefined);
+  assert.deepEqual(await rpc.invoke('command-1', 'local_run_command', { command, timeoutSeconds: 75 }), result);
+  assert.equal(calls, 1);
 });
 
 test('approvals precede execution and a repeated call returns the recorded result', async t => {
@@ -138,7 +262,7 @@ test('denial and stop settle pending work without running the command', async t 
   const { bridge, server } = await setup(t, assert.fail);
   const [rpc] = server.transports;
   await bridge.send('Please run a test');
-  const first = rpc.invoke('deny-1', 'local_run_tests', { preset: 'npm-test' });
+  const first = rpc.invoke('deny-1', 'local_run_command', { command: 'node --version' });
   const waiting = await until(bridge, snapshot => snapshot.items.find(item => item.status === 'approval'));
   bridge.decide(waiting.id, false);
   assert.equal(unpack(await first).code, 'denied');
@@ -147,6 +271,29 @@ test('denial and stop settle pending work without running the command', async t 
   await bridge.stop();
   assert.equal(unpack(await second).code, 'canceled');
   assert.equal(bridge.snapshot().busy, false);
+});
+
+test('stopping an approved running command aborts execution and clears its live output', async t => {
+  let aborted = false;
+  const { bridge, server } = await setup(t, spec => new Promise(resolve => {
+    spec.signal.addEventListener('abort', () => {
+      aborted = true;
+      spec.onOutput({ text: 'late output', truncated: false });
+      resolve({ ...ok, aborted: true });
+    }, { once: true });
+    spec.onOutput({ text: 'command in progress', truncated: false });
+  }));
+  const [rpc] = server.transports;
+  await bridge.send('Run a slow command');
+  const pending = rpc.invoke('slow-command', 'local_run_command', { command: 'node --version' });
+  const preview = await until(bridge, state => state.items.find(item => item.status === 'approval'));
+  bridge.decide(preview.id, true);
+  await until(bridge, state => state.items.find(item => item.liveOutput));
+  await bridge.stop();
+  assert.equal(preview.liveOutput, undefined);
+  assert.equal(unpack(await pending).aborted, true);
+  assert.equal(aborted, true);
+  assert.equal(preview.status, 'stopped');
 });
 
 test('tool receipts are isolated by SSH alias and local workspace', async t => {

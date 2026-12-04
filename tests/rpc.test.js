@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
-import { JsonlRpc, sshArguments } from '../host/rpc.js';
+import { connectNativeSsh, JsonlRpc, sshArguments } from '../host/rpc.js';
 
 function pipe() {
   const closed = Promise.withResolvers();
@@ -84,4 +84,71 @@ test('a malformed stream rejects outstanding requests and ends the transport', a
   await assert.rejects(pending, { code: 'invalid_rpc' });
   assert.equal(closed.code, 'invalid_rpc');
   assert.equal(rpc.closed, true);
+});
+
+test('native execution opens only one loopback reverse forward and requires its port announcement', async t => {
+  const signal = new AbortController().signal;
+  const { handle, received } = pipe();
+  let diagnostics = 'Allocated port 45454 for remote forward to 127.0.0.1:30123\r\n';
+  let nativeSpawned;
+  const spawned = Promise.withResolvers();
+  handle.collected = { stderr: { readFrom: () => ({ text: diagnostics, lossy: false }) } };
+  const calls = [];
+  const provider = {
+    resolveExecutable: async () => '/bin/ssh',
+    spawn(spec) {
+      calls.push(spec);
+      if (spec.argv.includes('-G')) {
+        return {
+          done: Promise.resolve({ exitCode: 0 }),
+          collected: { stdout: { readFrom: () => ({
+            text: 'clearallforwardings no\r\nremoteforward [127.0.0.1]:0 [127.0.0.1]:30124\r\n', lossy: false,
+          }) } },
+        };
+      }
+      nativeSpawned = spec;
+      spawned.resolve();
+      return handle;
+    },
+  };
+  const opening = connectNativeSsh(provider, 'codex-vps', '/workspace', signal, { close() {} }, 30124);
+  await spawned.promise;
+  diagnostics += 'Allocated port 45455 for remote forward to 127.0.0.1:30124\r\n';
+  const { rpc, remotePort } = await opening;
+  t.after(() => rpc.close());
+  assert.equal(remotePort, 45455);
+  assert.equal(nativeSpawned.signal, signal);
+  assert.ok(nativeSpawned.argv.includes('ExitOnForwardFailure=yes'));
+  assert.ok(nativeSpawned.argv.includes('ControlPath=none'));
+  assert.ok(nativeSpawned.argv.includes('127.0.0.1:0:127.0.0.1:30124'));
+  assert.deepEqual(nativeSpawned.argv.slice(-7),
+    ['codex-vps', 'env', 'CODEX_EXEC_SERVER_URL=none', 'codex', 'app-server', '--listen', 'stdio://']);
+  assert.deepEqual(calls[0].argv, [nativeSpawned.argv[0], '-G', ...nativeSpawned.argv.slice(1, -6)]);
+  const request = rpc.request('initialize', {});
+  const outgoing = JSON.parse((await received.next()).value);
+  handle.stdout.write(JSON.stringify({ id: outgoing.id, result: {} }) + '\n');
+  assert.deepEqual(await request, {});
+});
+
+test('native execution refuses aliases with inherited or disabled forwards', async () => {
+  const expected = 'remoteforward [127.0.0.1]:0 [127.0.0.1]:30124\n';
+  for (const text of ['clearallforwardings yes\n', expected + 'localforward /tmp/other /tmp/dest\n']) {
+    const calls = [];
+    const provider = {
+      resolveExecutable: async () => 'ssh',
+      spawn(spec) {
+        calls.push(spec);
+        assert.ok(spec.argv.includes('-G'));
+        return {
+          done: Promise.resolve({ exitCode: 0 }),
+          collected: { stdout: { readFrom: () => ({ text, lossy: false }) } },
+        };
+      },
+    };
+    await assert.rejects(
+      connectNativeSsh(provider, 'codex-vps', '/workspace', new AbortController().signal, {}, 30124),
+      { code: 'native_ssh_forward_conflict' },
+    );
+    assert.equal(calls.length, 1);
+  }
 });

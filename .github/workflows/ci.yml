@@ -25,9 +25,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - run: npm ci
       - run: npm run check
       - run: npm test
       - run: npm run bundle -- ${{ matrix.platform }}
+      - name: Install DSH for the package smoke test
+        run: npm install --prefix "${{ runner.temp }}/dsh-bridge-smoke" --no-save --no-package-lock --no-audit --no-fund @deepseek-ai/dsh@0.2.1-rc.5
+      - name: Smoke-test the installed package in DSH
+        shell: bash
+        run: node scripts/smoke.mjs "${{ runner.temp }}/dsh-bridge-smoke/node_modules/@deepseek-ai/dsh/lib/bin.js" dist/*-${{ matrix.platform }}.tgz
       - uses: actions/upload-artifact@v7
         with:
           name: dsh-codex-bridge-${{ matrix.platform }}

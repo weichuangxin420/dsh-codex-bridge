@@ -7,7 +7,9 @@ export const emptyState = () => ({ version: 2, binding: null, items: [], calls: 
 
 function validBinding(binding) {
   return binding === null || isRecord(binding)
-    && typeof binding.alias === 'string' && typeof binding.workspace === 'string' && typeof binding.threadId === 'string';
+    && typeof binding.alias === 'string' && typeof binding.workspace === 'string' && typeof binding.threadId === 'string'
+    && (binding.commandToolEnabled === undefined || typeof binding.commandToolEnabled === 'boolean')
+    && (binding.native === undefined || typeof binding.native === 'boolean');
 }
 
 export class BridgeStore {

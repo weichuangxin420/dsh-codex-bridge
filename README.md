@@ -2,49 +2,52 @@
 
 [简体中文](README.zh-CN.md)
 
-Chat with a Codex App Server over SSH from DeepSeek Harness Desktop. Codex keeps the conversation on the SSH host. The DSH plugin runs registered workspace tools on your computer and reports their results to Codex.
+Use Codex on an SSH host from the **Codex** panel in DeepSeek Harness Desktop. The SSH host runs the model session. DSH handles commands and file changes in a project directory on your computer.
 
 ## Requirements
 
-- DSH Desktop 0.2.1-rc.5 on Windows or macOS and an OpenSSH client visible to DSH.
-- A Linux or macOS SSH host with a signed-in Codex CLI on the non-interactive SSH PATH. The bridge uses App Server experimental dynamic tools.
-- A sandbox-capable DSH shell to run local Git or project tests. Git, npm, and Maven must be visible to that shell when their corresponding tools are used.
+- DSH Desktop 0.2.1-rc.5 for Windows or macOS, with a sandbox-capable shell and your development tools on its `PATH`.
+- OpenSSH available to DSH. Use a host alias in `%USERPROFILE%\.ssh\config` on Windows or `~/.ssh/config` on macOS.
+- A Linux or macOS SSH host with Codex signed in and on the non-interactive SSH `PATH`. Native mode uses the experimental Codex App Server and Exec Server protocol from Codex CLI 0.173.0. Signing in to Codex on the SSH host is sufficient. DSH and OpenSSH provide the desktop runtime.
 
 ## Prepare the SSH host
 
-Install Codex on the SSH host with `npm install -g @openai/codex` and sign in with `codex login` or `codex login --device-auth`. Configure `codex-vps` as a Host alias in OpenSSH. Complete the first host-key check in your own terminal and load the key into your SSH agent if it needs a passphrase. Verify with `ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes codex-vps codex --version`.
+Install Codex CLI on the SSH host with `npm install -g @openai/codex@0.173.0`. Sign in there with `codex login` or `codex login --device-auth`. Verify the SSH server host key in your terminal before connecting from DSH. Load passphrase-protected keys into the SSH agent, then verify the alias from your desktop.
 
-The plugin starts `env CODEX_EXEC_SERVER_URL=none codex app-server --listen stdio://` over SSH. Use a Codex configuration without an overriding `environments.toml` execution environment. Keep model credentials in the Codex account on the SSH host. If that host uses an outbound proxy, expose its HTTPS proxy settings in the non-interactive launch path for `codex`.
+```sh
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes codex-vps codex --version
+```
 
-## Install on Windows
+Use a dedicated alias for native mode. Keep it free of inherited `LocalForward`, `RemoteForward` and `DynamicForward` entries, and allow forwarding on that alias. The SSH server must allow remote forwarding for this account (`AllowTcpForwarding remote` or `yes`) and honor the requested loopback bind (`GatewayPorts no` or `clientspecified`). The plugin opens one temporary reverse tunnel to a loopback-only WebSocket protected by a per-connection bearer token. You do not need to open a public executor port.
 
-Use OpenSSH Client in PowerShell to check `ssh -V` and `ssh codex-vps codex --version`. Your OpenSSH configuration is at `%USERPROFILE%\.ssh\config`. Extract the Windows `.tgz` with `tar -xzf <archive>`. In DSH Desktop, open **Plugins**, add the extracted `package` directory, then open **Codex** in the sidebar.
+The plugin starts `env CODEX_EXEC_SERVER_URL=none codex app-server --listen stdio://` and registers the DSH endpoint for native threads. Keep the cloud Codex configuration free of an overriding `environments.toml`. If the host uses an outbound proxy, make its HTTPS proxy settings available in the non-interactive launch path for Codex. [Upstream Exec Server protocol](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/exec-server/README.md)
 
-## Install on macOS
+## Install on Windows or macOS
 
-Use the system OpenSSH client and add the host to `~/.ssh/config`. Run `ssh codex-vps codex --version` in Terminal. Extract the macOS `.tgz` with `tar -xzf <archive>` and add its `package` directory in DSH Desktop's **Plugins** panel. Open **Codex** from the sidebar. The package is JavaScript and works with the DSH runtime for Apple silicon or Intel.
+Download the package for your platform from [Releases](https://github.com/weichuangxin420/dsh-codex-bridge/releases) and run `tar -xzf <archive>`. In DSH Desktop, open **Plugins** and add the extracted `package` directory. The archive includes its WebSocket dependency. Open **Codex** from the sidebar. The macOS package supports Apple silicon and Intel DSH installations.
 
-A source checkout works as a local plugin directory too. With a standalone DSH CLI, use `dsh plugin --profile web add <absolute-directory>`, then `dsh web`.
+With the standalone DSH CLI, run `dsh plugin --profile web add <absolute-path-to-package>`, then `dsh web`. To use a local source checkout as the package directory, run `npm ci` in it first.
 
 ## Run a conversation
 
-Enter the SSH alias and the absolute path of a project on **this computer**. Select **Connect**, then ask Codex to check Git status or read a file in the project. For tests, review the specific directory and command in DSH before confirming. **Stop turn** cancels local work and asks Codex to stop the turn. After disconnecting, reconnecting with the same project and host resumes the saved Codex thread. **New conversation** starts a new thread.
+Enter the SSH alias and an absolute local project path, then select **Connect**. New profiles start with **Use native Codex tools** selected. Try asking Codex to inspect a project file, apply a small patch, and run the project's tests.
 
-| Tool | Local behavior |
-| --- | --- |
-| `local_git_status` | Runs a fixed Git status command in the selected workspace. |
-| `local_list_files` | Lists one directory with a bounded result. |
-| `local_read_file` | Reads bounded UTF-8 text from one file. |
-| `local_run_tests` | Runs the `npm-test` or `maven-test` preset after approval. The project provides its own dependencies. |
+- Native commands use `exec_command` through the local DSH sandbox. Review the full command and working directory before approval. The panel shows live output, then the output and exit code. Shell execution is non-interactive and uses a 180-second requested limit.
+- Native `apply_patch` uses DSH's workspace filesystem. Text reads and edits are limited to 64 KiB per file, and protected paths and links are excluded. The panel shows a proposed write with the before and after text, or a separate approval for creating a directory or deleting a file. A patch affecting several paths can leave already approved changes applied if a later operation is declined.
+- **Stop turn** cancels pending approvals and running local commands and asks Codex to interrupt the turn. The SSH host can see the text and tool results sent during the conversation. The selected workspace and recent conversation are stored in the local DSH profile.
 
-File tools check both the requested path and its resolved target. The package excludes common credential paths and supports bounded command outputs. Model-visible tool results, including file contents and command output, go to the Codex session. Git and test commands use the DSH sandbox. The SSH host receives your prompts, the registered tool interface, and the results of calls the plugin accepts.
+Reconnecting to the same host and project resumes the saved thread in its original mode. To switch modes or enable tools added after that thread started, disconnect and select **New conversation**. Clear **Use native Codex tools** for compatibility mode. That mode uses the existing dynamic tools for Git status, listing files, reading text, running npm or Maven test presets, and running approved local commands. It only needs the App Server SSH connection.
 
-The plugin stores the selected workspace, thread ID, recent conversation, and tool outcomes in its data directory under the DSH profile. An execution marker is saved before each tool runs. The bridge returns the recorded result on a repeated call and reports an unknown outcome if a recorded execution was interrupted before storing its result.
+## Develop and verify
 
-## Develop and package
+Use Node.js 24 and run `npm ci`, `npm run check`, and `npm test`. Build with `npm run bundle -- windows` or `npm run bundle -- macos`. Each archive is written to `dist/`.
 
-Run `npm run check` and `npm test` with Node.js 24. Use `npm run bundle -- windows` or `npm run bundle -- macos` to build the install archive in `dist/`. Both archives use the same source. CI runs the checks and produces the matching archive on Windows and macOS.
+To exercise a built archive in an isolated DSH profile, use the CLI entry point for DSH 0.2.1-rc.5 and the archive for your platform. This runs the deterministic package smoke test with a mock SSH peer. It exercises native and compatibility modes without a Codex account or VPS.
 
-The local integration uses DSH's Cordis Host and Client plugin APIs. Host code lives in `host/` and the panel in `client.js`. The core protocol and tool tests use a synthetic App Server and a temporary workspace.
+```sh
+node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.3.0-windows.tgz
+```
+
+The CI matrix runs checks, unit tests, and the installed-package smoke test on Windows and macOS, then uploads the matching archives.
 
 MIT licensed.

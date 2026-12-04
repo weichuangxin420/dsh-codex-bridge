@@ -113,3 +113,60 @@ test('selects fixed Windows and macOS test commands with a directory and approva
     await assert.rejects(prepare('local_run_tests', { preset: 'npm-test && ls' }, root), { code: 'unknown_test_preset' });
   }
 });
+
+test('prepares the exact multiline command, timeout and directory for approval', async t => {
+  const { root } = await workspace(t);
+  const project = path.join(root, 'local project');
+  await mkdir(project);
+  const command = '  echo first\r\n\techo second';
+  const abort = signal();
+  const progress = () => {};
+  const runs = [];
+  const prepare = createLocalTools({ run: async task => {
+    runs.push(task);
+    return { exitCode: 7, timedOut: true, timeoutMs: 30_000, stdout: { text: 'local output' }, stderr: { text: 'local error' } };
+  } });
+  const operation = await prepare('local_run_command', { command, path: 'local project', timeoutSeconds: 45 }, root);
+  assert.equal(operation.command, command);
+  assert.equal(operation.workdir, project);
+  assert.equal(operation.timeoutSeconds, 45);
+  assert.equal(operation.approval, true);
+  assert.deepEqual(runs, []);
+  const result = await operation.execute(abort, progress);
+  assert.deepEqual(runs, [{
+    command, workdir: project, root, signal: abort, write: true, timeoutMs: 45_000, trustWorkspaceGit: true, onOutput: progress,
+  }]);
+  assert.equal(result.exitCode, 7);
+  assert.equal(result.stdout, 'local output');
+  assert.equal(result.stderr, 'local error');
+  assert.equal(result.timedOut, true);
+  assert.equal(result.timeoutMs, 30_000);
+});
+
+test('rejects hidden command controls, unbounded timeouts and directories outside the workspace', async t => {
+  const { root } = await workspace(t);
+  await writeFile(path.join(root, 'file.txt'), 'not a directory');
+  const prepare = createLocalTools({ run: assert.fail });
+  for (const command of ['', '   ', '\u001becho hello', 'echo a\recho b', 'echo \u202ehello', '🧪'.repeat(2500)]) {
+    await assert.rejects(prepare('local_run_command', { command }, root), { code: 'invalid_command' });
+  }
+  for (const timeoutSeconds of [0, 601, 1.5, '60']) {
+    await assert.rejects(prepare('local_run_command', { command: 'echo hello', timeoutSeconds }, root), { code: 'invalid_command_timeout' });
+  }
+  await assert.rejects(prepare('local_run_command', { command: 'echo hello', path: '..' }, root), { code: 'invalid_path' });
+  await assert.rejects(prepare('local_run_command', { command: 'echo hello', path: 'file.txt' }, root), { code: 'invalid_command_directory' });
+  const operation = await prepare('local_run_command', { command: 'echo hello' }, root);
+  assert.equal(operation.timeoutSeconds, 180);
+  assert.equal(operation.workdir, root);
+});
+
+test('does not execute an approved command in a directory replaced at the same path', async t => {
+  const { root } = await workspace(t);
+  const project = path.join(root, 'src');
+  await mkdir(project);
+  const prepare = createLocalTools({ run: assert.fail });
+  const operation = await prepare('local_run_command', { command: 'echo hello', path: 'src' }, root);
+  await rename(project, path.join(root, 'before'));
+  await mkdir(project);
+  await assert.rejects(operation.execute(signal()), { code: 'invalid_command_directory' });
+});

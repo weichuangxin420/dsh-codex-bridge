@@ -2,10 +2,13 @@ import path from 'node:path';
 import { CodexBridge } from './bridge.js';
 import { BridgeError, describe, isRecord } from './errors.js';
 import { createLocalTools } from './local-tools.js';
-import { connectSsh } from './rpc.js';
+import { openNativeExecutor } from './native-server.js';
+import { connectSsh, connectNativeSsh } from './rpc.js';
 import { BridgeStore } from './store.js';
 
 const BASE = '/api/dsh-codex-bridge';
+const LIVE_OUTPUT_CHARS = 12 * 1024;
+const LIVE_POLL_MS = 250;
 export const name = 'dsh-codex-bridge';
 export const inject = ['connection', 'profileContext', 'shell', 'subprocess'];
 
@@ -74,34 +77,89 @@ async function action(bridge, actionName, request) {
   }
 }
 
+export async function runLocalShell(shell, { command, workdir, root, write, signal, timeoutMs, trustWorkspaceGit = !write, onOutput, onChunk }) {
+  if (!shell.sandboxMode) {
+    throw new BridgeError('sandbox_unavailable', 'Enable a sandbox-capable shell in this DSH profile.');
+  }
+  signal.throwIfAborted();
+  const spec = shell.resolve({
+    command, workdir, signal,
+    timeoutMs: timeoutMs ?? (write ? 180_000 : 15_000),
+    stdoutMaxBytes: 24 * 1024,
+    // A restricted Windows token can see the selected workspace as owned by another group.
+    env: {
+      GIT_CONFIG_COUNT: trustWorkspaceGit ? '1' : '0',
+      GIT_TERMINAL_PROMPT: '0',
+      ...trustWorkspaceGit ? {
+        GIT_CONFIG_KEY_0: 'safe.directory',
+        GIT_CONFIG_VALUE_0: process.platform === 'win32' ? root.replaceAll('\\', '/') : root,
+      } : {},
+    },
+    sandboxPolicy: { mode: write ? 'workspace-write' : 'read-only', workspaceRoot: root },
+  });
+  const execution = await shell.execute(spec);
+  if (!onOutput && !onChunk) return execution.result();
+
+  let text = '';
+  let truncated = false;
+  let polling = true;
+  const offsets = { stdout: 0, stderr: 0 };
+  const poll = () => {
+    if (!polling || signal.aborted) return;
+    try {
+      if (onChunk && execution.observed) {
+        for (const stream of ['stdout', 'stderr']) {
+          const output = execution.observed[stream].readFrom(offsets[stream]);
+          offsets[stream] = output.nextOffset;
+          if (output.text) onChunk(stream, output.text);
+        }
+      }
+      if (!onOutput || typeof execution.readOutput !== 'function') return;
+      const { delta, lossy } = execution.readOutput();
+      if (!delta && (!lossy || truncated)) return;
+      text += delta;
+      truncated ||= lossy || text.length > LIVE_OUTPUT_CHARS;
+      text = text.slice(-LIVE_OUTPUT_CHARS).replace(/^[\udc00-\udfff]/u, '');
+      onOutput({ text, truncated });
+    } catch {
+      // A failed preview must not change the outcome of the approved command.
+      polling = false;
+    }
+  };
+  const timer = setInterval(poll, LIVE_POLL_MS);
+  try {
+    poll();
+    const result = await execution.result();
+    poll();
+    return result;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 export async function apply(ctx) {
   const store = new BridgeStore(path.join(ctx.profileContext.dir, 'dsh-codex-bridge'));
+  const prepare = createLocalTools({ run: options => runLocalShell(ctx.shell, options) });
   const bridge = new CodexBridge({
     store,
     saved: await store.load(),
     connect: (alias, root, signal, callbacks) => connectSsh(ctx.subprocess, alias, root, signal, callbacks),
-    prepare: createLocalTools({ run: async ({ command, workdir, root, write, signal }) => {
-      if (!ctx.shell.sandboxMode) {
-        throw new BridgeError('sandbox_unavailable', 'Enable a sandbox-capable shell in this DSH profile.');
+    connectNative: async (alias, root, signal, callbacks) => {
+      const executor = await openNativeExecutor({ root, prepare, approve: callbacks.approve, signal });
+      try {
+        const { rpc, remotePort } = await connectNativeSsh(ctx.subprocess, alias, root, signal, callbacks, executor.port);
+        return { rpc, register: async environmentId => {
+          await rpc.request('environment/add', {
+            environmentId, execServerUrl: 'ws://127.0.0.1:' + remotePort, authBearerToken: executor.token,
+          });
+          await rpc.request('environment/info', { environmentId }, 40_000);
+        }, close: executor.close };
+      } catch (error) {
+        await executor.close();
+        throw error;
       }
-      const spec = ctx.shell.resolve({
-        command, workdir, signal,
-        timeoutMs: write ? 180_000 : 15_000,
-        stdoutMaxBytes: 24 * 1024,
-        // DSH drops ambient GIT_CONFIG_KEY_n values during credential scrubbing.
-        env: {
-          GIT_CONFIG_COUNT: write ? '0' : '1',
-          GIT_TERMINAL_PROMPT: '0',
-          // A restricted Windows token can see the selected workspace as owned by another group.
-          ...write ? {} : {
-            GIT_CONFIG_KEY_0: 'safe.directory',
-            GIT_CONFIG_VALUE_0: process.platform === 'win32' ? root.replaceAll('\\', '/') : root,
-          },
-        },
-        sandboxPolicy: { mode: write ? 'workspace-write' : 'read-only', workspaceRoot: root },
-      });
-      return (await ctx.shell.execute(spec)).result();
-    } }),
+    },
+    prepare,
   });
   const lifetime = new AbortController();
   ctx.effect(() => () => {

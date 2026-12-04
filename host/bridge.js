@@ -7,13 +7,24 @@ const MAX_ITEMS = 120;
 const MAX_SAVED_CALLS = 96;
 const MAX_CALLS_PER_TURN = 32;
 const MAX_MESSAGE = 36_000;
+const MAX_LIVE_OUTPUT = 12 * 1024;
 const APPROVAL_MS = 120_000;
+const DESKTOP_OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] ?? process.platform;
 const SERVER_INSTRUCTIONS = [
   'You are connected to a DeepSeek Harness desktop workspace.',
-  'Use local_list_files, local_read_file, local_git_status, and local_run_tests for this project.',
+  'Use local_list_files, local_read_file, local_git_status, local_run_tests, and local_run_command for this project.',
   'The desktop chooses the workspace and executes these tools. Use relative paths in tool arguments.',
-  'A rejected test action requires a new explicit user request before asking to run it again.',
+  'The desktop operating system is ' + DESKTOP_OS + '. Use command syntax suited to its configured shell.',
+  'The desktop user approves each command and its working directory before execution.',
+  'A rejected command requires a new explicit user request before asking to run it again.',
 ].join(' ');
+const NATIVE_INSTRUCTIONS = [
+  'Your selected Codex execution environment is the project on the user’s DeepSeek Harness desktop.',
+  'Use native exec_command for commands and native apply_patch for edits. The local shell runs non-interactively.',
+  'The desktop operating system is ' + DESKTOP_OS + '. Use its shell syntax.',
+  'The desktop user approves commands and file mutations. If an action is rejected, ask the user before retrying or using another tool for it.',
+].join(' ');
+const NATIVE_PERMISSIONS = { sandbox: 'workspace-write', approvalPolicy: 'never' };
 
 const canceled = () => new BridgeError('canceled', 'The turn was stopped.');
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 256;
@@ -40,12 +51,13 @@ export class CodexBridge {
   #disposed = false;
   #shutdown;
 
-  constructor({ connect, prepare, store, saved }) {
+  constructor({ connect, connectNative, prepare, store, saved }) {
     this.openTransport = connect;
+    this.openNativeTransport = connectNative;
     this.prepare = prepare;
     this.store = store;
     this.binding = saved.binding;
-    this.items = saved.items.slice(-MAX_ITEMS).map(item => {
+    this.items = saved.items.slice(-MAX_ITEMS).map(({ liveOutput, change, ...item }) => {
       if (item.kind === 'tool' && ['approval', 'running', 'queued'].includes(item.status)) {
         return { ...item, status: 'stopped' };
       }
@@ -71,12 +83,13 @@ export class CodexBridge {
     return () => this.#listeners.delete(listener);
   }
 
-  async connect({ alias, workspace, fresh = false }) {
+  async connect({ alias, workspace, fresh = false, native = false }) {
     if (this.#disposed) throw new BridgeError('unavailable', 'The plugin is stopping.');
     if (this.#connection) throw new BridgeError('already_connected', 'Disconnect before changing the host or workspace.');
     sshArguments('ssh', alias);
-    if (typeof fresh !== 'boolean') throw new BridgeError('invalid_request', 'fresh must be a boolean.');
-    const connection = { controller: new AbortController(), ready: false };
+    if (typeof fresh !== 'boolean' || typeof native !== 'boolean') throw new BridgeError('invalid_request', 'Connection modes must be boolean.');
+    if (native && !this.openNativeTransport) throw new BridgeError('native_unavailable', 'Native desktop execution is unavailable.');
+    const connection = { controller: new AbortController(), ready: false, nativeActions: new Set() };
     this.#connection = connection;
     this.error = null;
     this.#emit();
@@ -87,28 +100,55 @@ export class CodexBridge {
       connection.controller.signal.throwIfAborted();
       const previous = this.binding;
       const resume = !fresh && previous?.alias === alias && previous.workspace === root;
-      connection.opening = this.openTransport(alias, root, connection.controller.signal, {
+      if (resume && (previous.native === true) !== native) {
+        throw new BridgeError('native_new_conversation', 'Choose New conversation to change the execution mode.');
+      }
+      const scope = resume ? previous.scope : randomUUID();
+      const callbacks = {
         notification: (method, params) => this.#notification(connection, method, params),
         request: (method, params) => this.#serverRequest(connection, method, params),
         close: error => this.#detach(connection, error),
-      });
+        approve: (op, signal) => {
+          const pending = this.#nativeOperation(connection, op, signal);
+          connection.nativeActions.add(pending);
+          const done = () => connection.nativeActions.delete(pending);
+          void pending.then(done, done);
+          return pending;
+        },
+      };
+      connection.opening = native
+        ? this.openNativeTransport(alias, root, connection.controller.signal, callbacks).then(transport => {
+          connection.nativeTransport = transport;
+          return transport.rpc;
+        })
+        : this.openTransport(alias, root, connection.controller.signal, callbacks);
       const rpc = await connection.opening;
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.1.0' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.3.0' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
+      if (native) {
+        const environmentId = 'dsh-' + scope;
+        await connection.nativeTransport.register(environmentId);
+        connection.environment = { environmentId, cwd: root };
+      }
       const response = resume
-        ? await rpc.request('thread/resume', { threadId: previous.threadId, excludeTurns: true })
-        : await rpc.request('thread/start', { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions });
+        ? await rpc.request('thread/resume', {
+          threadId: previous.threadId, excludeTurns: true, ...(native ? NATIVE_PERMISSIONS : {}),
+        })
+        : await rpc.request('thread/start', native
+          ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment],
+            ...NATIVE_PERMISSIONS }
+          : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions });
       const threadId = response?.thread?.id;
       if (!validId(threadId) || (resume && threadId !== previous.threadId)) {
         throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
       }
       connection.controller.signal.throwIfAborted();
-      const binding = { alias, workspace: root, threadId, scope: resume ? previous.scope : randomUUID() };
+      const binding = resume ? previous : { alias, workspace: root, threadId, scope, commandToolEnabled: !native, ...(native ? { native } : {}) };
       const items = resume ? this.items : [];
       connection.saving = this.#persist(binding, items).then(() => {
         this.binding = binding;
@@ -144,6 +184,7 @@ export class CodexBridge {
       const result = await connection.rpc.request('turn/start', {
         threadId: this.binding.threadId,
         input: [{ type: 'text', text: text.trim(), text_elements: [] }],
+        ...(connection.environment ? { environments: [connection.environment] } : {}),
       });
       if (!validId(result?.turn?.id)) throw new BridgeError('invalid_turn', 'Codex did not return a turn ID.');
       if (this.#turn === turn) {
@@ -227,6 +268,8 @@ export class CodexBridge {
           this.#emit();
         }
       } finally {
+        await connection.nativeTransport?.close();
+        await Promise.allSettled([...connection.nativeActions]);
         if (connection.saving) await Promise.allSettled([connection.saving]);
       }
     })();
@@ -279,11 +322,17 @@ export class CodexBridge {
   }
 
   #serverRequest(connection, method, params) {
+    if (connection.environment && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
+      return { decision: 'decline' };
+    }
     if (method !== 'item/tool/call') throw new BridgeError('unsupported_request', 'This client handles registered desktop tools.');
     const turn = this.#turn;
     if (turn?.connection !== connection || !isRecord(params) || params.threadId !== this.binding?.threadId
       || !validId(params.turnId) || params.turnId !== turn.id || !validId(params.callId)) {
       return toolResult(false, { code: 'inactive_turn', detail: 'The desktop has no matching active turn.' });
+    }
+    if (params.tool === 'local_run_command' && this.binding.commandToolEnabled !== true) {
+      return toolResult(false, { code: 'new_conversation_required', detail: 'Start a new conversation to use the desktop command tool.' });
     }
     const { alias, workspace: root, scope } = this.binding;
     const key = JSON.stringify([alias, root, scope, params.threadId, params.turnId, params.callId]);
@@ -309,27 +358,11 @@ export class CodexBridge {
     try {
       signal.throwIfAborted();
       const op = await this.prepare(params.tool, params.arguments, root);
-      Object.assign(item, { command: op.command, workdir: op.workdir, path: op.path });
-      if (op.approval) {
-        signal.throwIfAborted();
-        item.status = 'approval';
-        this.#emit();
-        const decision = await this.#approval(item.id, signal);
-        if (decision !== 'approved') throw new BridgeError(decision, 'The test command did not receive approval.');
-      }
-      signal.throwIfAborted();
-      const execute = async () => {
-        signal.throwIfAborted();
-        item.status = 'running';
+      Object.assign(item, { command: op.command, workdir: op.workdir, path: op.path, timeoutSeconds: op.timeoutSeconds });
+      const output = await this.#executeLocal(item, op, signal, async () => {
         this.#calls.set(key, { status: 'started' });
-        this.#emit();
         await this.#persist();
-        signal.throwIfAborted();
-        return op.execute(signal);
-      };
-      const output = op.command ? await this.#serialProcess(execute) : await execute();
-      const successful = output.exitCode === undefined || output.exitCode === 0;
-      item.status = output.aborted ? 'stopped' : successful ? 'completed' : 'failed';
+      });
       result = toolResult(true, output);
     } catch (error) {
       const code = error instanceof BridgeError ? error.code : '';
@@ -346,6 +379,80 @@ export class CodexBridge {
       return toolResult(false, { code: 'storage_failed', detail: 'The desktop could not save the result. Check the local action before retrying.' });
     }
     return result;
+  }
+
+  async #nativeOperation(connection, op, peerSignal) {
+    const turn = this.#turn;
+    if (!connection.ready || turn?.connection !== connection || turn.controller.signal.aborted) {
+      throw new BridgeError('inactive_turn', 'The desktop has no active Codex turn.');
+    }
+    if (turn.count >= MAX_CALLS_PER_TURN) throw new BridgeError('tool_limit', 'This turn reached the desktop tool limit.');
+    turn.count++;
+    const { name, path, command, workdir, timeoutSeconds, change } = op;
+    const item = { id: randomUUID(), kind: 'tool', status: 'queued', name, path, command, workdir, timeoutSeconds,
+      change, changeAction: change?.action };
+    this.#add(item);
+    const signal = AbortSignal.any([peerSignal, turn.controller.signal]);
+    try {
+      const output = await this.#executeLocal(item, { ...op, approval: true }, signal);
+      if (command) item.output = JSON.stringify(output);
+      return output;
+    } catch (error) {
+      item.output = toolFailure(error).contentItems[0].text;
+      throw error;
+    } finally {
+      delete item.change;
+      this.#emit();
+      void this.#persist().catch(error => this.#storageError(error));
+    }
+  }
+
+  async #executeLocal(item, op, signal, beforeStart) {
+    try {
+      signal.throwIfAborted();
+      if (op.approval) {
+        item.status = 'approval';
+        const approval = this.#approval(item.id, signal);
+        this.#emit();
+        const decision = await approval;
+        if (decision !== 'approved') throw new BridgeError(decision, 'The desktop operation did not receive approval.');
+      }
+      const execute = async () => {
+        signal.throwIfAborted();
+        item.status = 'running';
+        this.#emit();
+        if (beforeStart) await beforeStart();
+        signal.throwIfAborted();
+        if (!op.command) return op.execute(signal);
+        const onOutput = ({ text, truncated } = {}) => {
+          if (signal.aborted || item.status !== 'running' || typeof text !== 'string') return;
+          const clipped = text.slice(-MAX_LIVE_OUTPUT);
+          const limited = truncated === true || clipped.length < text.length;
+          if (clipped === item.liveOutput?.text && limited === item.liveOutput?.truncated) return;
+          item.liveOutput = { text: clipped, truncated: limited };
+          this.#emit();
+        };
+        const clearOutput = () => {
+          if (!item.liveOutput) return;
+          delete item.liveOutput;
+          this.#emit();
+        };
+        signal.addEventListener('abort', clearOutput, { once: true });
+        try {
+          return await op.execute(signal, onOutput);
+        } finally {
+          signal.removeEventListener('abort', clearOutput);
+          delete item.liveOutput;
+        }
+      };
+      const output = op.command || op.change ? await this.#serialProcess(execute) : await execute();
+      const successful = !output.timedOut && (output.exitCode === undefined || output.exitCode === 0);
+      item.status = signal.aborted || output.aborted ? 'stopped' : successful ? 'completed' : 'failed';
+      return output;
+    } catch (error) {
+      item.status = signal.aborted ? 'stopped' : ['denied', 'expired'].includes(error?.code) ? 'declined' : 'failed';
+      throw error;
+    }
   }
 
   #serialProcess(run) {
@@ -387,7 +494,7 @@ export class CodexBridge {
 
   #persist(binding = this.binding, items = this.items) {
     while (this.#calls.size > MAX_SAVED_CALLS) this.#calls.delete(this.#calls.keys().next().value);
-    return this.store.save({ version: 2, binding, items, calls: [...this.#calls] });
+    return this.store.save({ version: 2, binding, items: items.map(({ liveOutput, change, ...item }) => item), calls: [...this.#calls] });
   }
 
   #storageError(error) {

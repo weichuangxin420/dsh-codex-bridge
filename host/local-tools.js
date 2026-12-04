@@ -6,9 +6,13 @@ import { BridgeError, isRecord } from './errors.js';
 const FILE_BYTES = 24 * 1024;
 const LIST_LIMIT = 150;
 const OUTPUT_CHARS = 12 * 1024;
+const COMMAND_BYTES = 8 * 1024;
+const COMMAND_TIMEOUT = 180;
+const MAX_COMMAND_TIMEOUT = 600;
+const COMMAND_DISPLAY_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cf}\u2028\u2029]|\r(?!\n)/u;
 const BLOCKED = new Set(['.git', '.ssh', '.aws', '.codex', '.dsh', '.npmrc', '.netrc', 'node_modules']);
 
-function exposedName(name) {
+export function exposedName(name) {
   const lower = name.toLowerCase();
   return !BLOCKED.has(lower)
     && !(lower === '.env' || (lower.startsWith('.env.') && !/\.(example|sample|template)$/.test(lower)))
@@ -64,6 +68,11 @@ export const toolDefinitions = [
     preset: { type: 'string', enum: ['npm-test', 'maven-test'] },
     path: relativePath,
   }, ['preset']),
+  declaredTool('local_run_command', 'Run a command in the local DSH shell, in the selected desktop workspace. Use syntax for the desktop operating system. The user approves each exact command and directory. Interactive commands are unsupported.', {
+    command: { type: 'string', minLength: 1, maxLength: COMMAND_BYTES, description: 'Exact command to run in the local shell.' },
+    path: relativePath,
+    timeoutSeconds: { type: 'integer', minimum: 1, maximum: MAX_COMMAND_TIMEOUT, description: 'Execution timeout in seconds. Defaults to 180.' },
+  }, ['command']),
 ];
 
 function argumentsOf(name, args) {
@@ -144,6 +153,47 @@ function outputOf(result) {
   };
 }
 
+async function commandDirectory(directory) {
+  const entry = await stat(directory, { bigint: true });
+  if (!entry.isDirectory()) {
+    throw new BridgeError('invalid_command_directory', 'Choose a working directory inside the workspace.');
+  }
+  return entry;
+}
+
+async function prepareCommand(args, root, run) {
+  const { command, path: relative = '.', timeoutSeconds = COMMAND_TIMEOUT } = args;
+  if (typeof command !== 'string' || !command.trim() || !command.isWellFormed() || Buffer.byteLength(command) > COMMAND_BYTES
+    || COMMAND_DISPLAY_CONTROLS.test(command)) {
+    throw new BridgeError('invalid_command', 'Use a visible shell command of at most 8 KiB.');
+  }
+  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_COMMAND_TIMEOUT) {
+    throw new BridgeError('invalid_command_timeout', 'Use a whole-number timeout from 1 to 600 seconds.');
+  }
+  const workdir = await resolveEntry(root, relative);
+  const approvedDirectory = await commandDirectory(workdir);
+  return {
+    command, workdir, timeoutSeconds, approval: true,
+    execute: async (signal, onOutput, onChunk) => {
+      await verifyEntry(root, relative, workdir, signal);
+      const currentDirectory = await commandDirectory(workdir);
+      if (currentDirectory.dev !== approvedDirectory.dev || currentDirectory.ino !== approvedDirectory.ino) {
+        throw new BridgeError('invalid_command_directory', 'The approved working directory was replaced. Request a new approval.');
+      }
+      signal.throwIfAborted();
+      const result = await run({
+        command, workdir, root, signal, write: true, timeoutMs: timeoutSeconds * 1000, trustWorkspaceGit: true, onOutput,
+        ...(onChunk ? { onChunk } : {}),
+      });
+      return {
+        ...outputOf(result),
+        ...(Number.isFinite(result.timeoutMs) ? { timeoutMs: result.timeoutMs } : {}),
+        ...(onChunk && result.sandbox?.denied ? { sandboxDenied: true } : {}),
+      };
+    },
+  };
+}
+
 export function createLocalTools({ run, platform = process.platform }) {
   const testPresets = {
     'npm-test': { marker: 'package.json', command: platform === 'win32' ? 'npm.cmd test' : 'npm test' },
@@ -151,6 +201,7 @@ export function createLocalTools({ run, platform = process.platform }) {
   };
   return async function prepare(name, input, root) {
     const args = argumentsOf(name, input);
+    if (name === 'local_run_command') return prepareCommand(args, root, run);
     if (name === 'local_git_status') {
       const command = 'git --no-optional-locks -c core.fsmonitor=false status --short --branch -- .';
       return {
