@@ -44,11 +44,18 @@ export class JsonlRpc {
     );
   }
 
-  request(method, params, timeout = 25_000) {
+  request(method, params, timeout = 25_000, { fatalTimeout = true } = {}) {
     if (this.#closed) return Promise.reject(new BridgeError('ssh_disconnected', 'The connection is closed.'));
     const id = ++this.#id;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.close(new BridgeError('rpc_timeout', method + ' timed out.')), timeout);
+      const timer = setTimeout(() => {
+        const error = new BridgeError('rpc_timeout', method + ' timed out.');
+        if (fatalTimeout) {
+          this.close(error);
+        } else if (this.#pending.delete(id)) {
+          reject(error);
+        }
+      }, timeout);
       this.#pending.set(id, { resolve, reject, timer });
       this.#send({ id, method, params });
     });
@@ -138,8 +145,13 @@ export class JsonlRpc {
     if (!request) return;
     this.#pending.delete(message.id);
     clearTimeout(request.timer);
-    if (message.error) request.reject(new BridgeError('codex_error', String(message.error.message || 'Codex rejected the request.')));
-    else request.resolve(message.result);
+    if (message.error) {
+      const error = new BridgeError('codex_error', String(message.error.message || 'Codex rejected the request.'));
+      if (Number.isSafeInteger(message.error.code)) error.rpcCode = message.error.code;
+      request.reject(error);
+    } else {
+      request.resolve(message.result);
+    }
   }
 }
 

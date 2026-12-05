@@ -308,7 +308,7 @@ window.__ModuleLoader__.load({
         plan?.explanation && h('p', { className: 'dshcb-plan-explain' }, plan.explanation),
         h('ol', null, steps.map((step, index) => h('li', { key: index, 'data-status': step.status },
           h('span', { className: 'dshcb-plan-mark', 'aria-hidden': true },
-            step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '◐' : '○'),
+            step.status === 'completed' ? '✓' : step.status === 'inProgress' ? '◐' : '○'),
           step.step))));
     }
 
@@ -324,7 +324,7 @@ window.__ModuleLoader__.load({
       const [drawer, setDrawer] = useState(null);
       const [historySearch, setHistorySearch] = useState('');
       const seeded = useRef(false);
-      const loadedCatalog = useRef(null);
+      const refreshedConnection = useRef(null);
       const pane = useRef(null);
       const stickToEnd = useRef(true);
       const wasConnected = useRef(false);
@@ -334,19 +334,21 @@ window.__ModuleLoader__.load({
       const connecting = snapshot?.status === 'connecting';
       const busy = Boolean(snapshot?.busy);
       const isBusy = key => busyActions.includes(key);
-      const controlBusy = isBusy('connect') || isBusy('disconnect') || isBusy('resume') || isBusy('new');
+      const controlBusy = snapshot?.switching || isBusy('connect') || isBusy('disconnect') || isBusy('resume') || isBusy('new');
       const notice = streamError ? t('streamError') : errorText(t, error || snapshot?.error);
       const binding = snapshot?.binding;
       const models = snapshot?.models ?? [];
       const saved = snapshot?.settings?.connections ?? [];
       const account = snapshot?.account;
       const usage = snapshot?.usage;
+      const totalUsage = usage?.total;
+      const contextTokens = usage?.last?.totalTokens;
       const limits = snapshot?.rateLimits;
       const plan = snapshot?.plan;
       const currentModel = models.find(entry => entry.id === binding?.model) ?? null;
       const efforts = currentModel?.efforts ?? [];
-      const contextPercent = usage?.contextWindow && usage?.total?.inputTokens
-        ? Math.round((usage.total.inputTokens / usage.contextWindow) * 100) : null;
+      const contextPercent = Number.isFinite(contextTokens) && usage.contextWindow > 0
+        ? Math.max(0, Math.min(100, Math.round((contextTokens / usage.contextWindow) * 100))) : null;
 
       useEffect(() => {
         const stream = new EventSource(route + 'events');
@@ -369,19 +371,20 @@ window.__ModuleLoader__.load({
         return () => stream.close();
       }, []);
 
-      const threadKey = connected ? binding?.threadId : null;
+      const connectionId = connected ? snapshot.connectionId : null;
+      const refreshing = isBusy('refresh');
       useEffect(() => {
-        if (!threadKey) {
-          loadedCatalog.current = null;
+        if (!connectionId) {
+          refreshedConnection.current = null;
           setDrawer(null);
           return;
         }
-        if (loadedCatalog.current === threadKey) return;
-        loadedCatalog.current = threadKey;
-        if (!snapshot?.models?.length) void request('refresh');
-        // The catalog only needs one refresh per connected thread.
+        if (refreshedConnection.current === connectionId || refreshing) return;
+        refreshedConnection.current = connectionId;
+        void request('refresh');
+        // A new connection needs fresh server data even if it has cached models.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [threadKey]);
+      }, [connectionId, refreshing]);
 
       useLayoutEffect(() => {
         const view = pane.current;
@@ -434,7 +437,7 @@ window.__ModuleLoader__.load({
 
       async function send() {
         const text = draft.trim();
-        if (!connected || busy || streamError || !text || isBusy('send')) return;
+        if (!connected || busy || controlBusy || streamError || !text || isBusy('send')) return;
         stickToEnd.current = true;
         if (await request('send', { text })) setDraft(current => current.trim() === text ? '' : current);
       }
@@ -458,7 +461,7 @@ window.__ModuleLoader__.load({
       async function chooseModel(modelId) {
         if (!connected || isBusy('model')) return;
         const model = models.find(entry => entry.id === modelId);
-        const effort = model?.defaultEffort || model?.efforts?.[0]?.id || binding?.effort;
+        const effort = model?.defaultEffort || model?.efforts?.[0]?.id;
         await request('model', { model: modelId, ...(effort ? { effort } : {}) });
       }
 
@@ -546,7 +549,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dshcb-state', 'data-connected': connected, role: 'status' },
               t(!snapshot ? 'loading' : streamError ? 'disconnected' : snapshot.status)),
             (connected || connecting) && button(t('disconnect'), {
-              disabled: controlBusy || isBusy('disconnect'),
+              disabled: isBusy('disconnect') || (!connecting && controlBusy),
               onClick: () => void request('disconnect'),
             })));
       }
@@ -554,11 +557,12 @@ window.__ModuleLoader__.load({
       function modelSelect() {
         return h('select', {
           className: 'dshcb-select', value: binding?.model ?? '', 'aria-label': t('model'),
-          disabled: isBusy('model') || !models.length,
+          disabled: controlBusy || isBusy('model') || !models.length,
           onChange: event => void chooseModel(event.target.value),
         },
         !models.length && h('option', { value: binding?.model ?? '' }, binding?.model || t('noModels')),
         models.length > 0 && !binding?.model && h('option', { value: '' }, t('selectModel')),
+        models.length > 0 && binding?.model && !currentModel && h('option', { value: binding.model }, binding.model),
         models.map(model => h('option', { key: model.id, value: model.id },
           model.displayName + (model.isDefault ? ' \u2605' : ''))));
       }
@@ -566,7 +570,7 @@ window.__ModuleLoader__.load({
       function effortSelect() {
         return h('select', {
           className: 'dshcb-select', value: binding?.effort ?? '', 'aria-label': t('effort'),
-          disabled: isBusy('model') || !efforts.length,
+          disabled: controlBusy || isBusy('model') || !efforts.length,
           onChange: event => void chooseEffort(event.target.value),
         },
         !efforts.length && h('option', { value: binding?.effort ?? '' }, binding?.effort || '\u2014'),
@@ -574,15 +578,16 @@ window.__ModuleLoader__.load({
       }
 
       function toolbar() {
-        const contextLabel = t('context') + ' ' + (
-          contextPercent !== null ? contextPercent + '%' : formatCount(usage.total.inputTokens));
+        const contextLabel = Number.isFinite(contextTokens)
+          ? t('context') + ' ' + (contextPercent !== null ? contextPercent + '%' : formatCount(contextTokens))
+          : null;
         return h('div', { className: 'dshcb-toolbar' },
           h('label', { className: 'dshcb-field' },
             h('span', { className: 'dshcb-field-label' }, t('model')), modelSelect()),
           h('label', { className: 'dshcb-field' },
             h('span', { className: 'dshcb-field-label' }, t('effort')), effortSelect()),
           h('div', { className: 'dshcb-toolbar-spacer' }),
-          usage?.total && h('span', { className: 'dshcb-chip', title: t('usage') }, contextLabel),
+          contextLabel && h('span', { className: 'dshcb-chip', title: t('usage') }, contextLabel),
           h('div', { className: 'dshcb-actions' },
             button(t('history'), { disabled: controlBusy, onClick: () => void openHistory() }),
             button(t('newChat'), { disabled: controlBusy || busy, onClick: () => void request('new') }),
@@ -641,16 +646,16 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dshcb-actions' },
           busy && button(t('stop'), { disabled: isBusy('stop'), onClick: () => void request('stop') }),
           button(t('send'), {
-            type: 'submit', disabled: streamError || busy || isBusy('send') || !draft.trim(),
+            type: 'submit', disabled: streamError || busy || controlBusy || isBusy('send') || !draft.trim(),
           }, true)));
       }
 
       function statusLine() {
-        const total = usage.total;
-        const tokenText = formatCount(total.totalTokens ?? (total.inputTokens + total.outputTokens))
-          + (total.cachedInputTokens ? ' \u00b7 ' + t('cached') + ' ' + formatCount(total.cachedInputTokens) : '');
+        if (!totalUsage && !limits?.primary && !limits?.secondary) return null;
+        const tokenText = totalUsage && (formatCount(totalUsage.totalTokens ?? (totalUsage.inputTokens + totalUsage.outputTokens))
+          + (totalUsage.cachedInputTokens ? ' \u00b7 ' + t('cached') + ' ' + formatCount(totalUsage.cachedInputTokens) : ''));
         return h('div', { className: 'dshcb-status' },
-          h('span', null, t('tokens') + ': ' + tokenText),
+          totalUsage && h('span', null, t('tokens') + ': ' + tokenText),
           limits?.primary && h('span', null,
             t('limitPrimary') + ' ' + (limits.primary.usedPercent ?? '\u2014') + '%'),
           limits?.secondary && h('span', null,
@@ -662,7 +667,7 @@ window.__ModuleLoader__.load({
         return h('footer', { className: 'dshcb-footer' },
           notice && h('div', { className: 'dshcb-error', role: 'alert' }, notice),
           connected && composer(),
-          connected && (usage || limits) && statusLine());
+          connected && statusLine());
       }
 
       function drawerOverlay() {

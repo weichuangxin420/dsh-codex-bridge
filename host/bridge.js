@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { BridgeError, describe, isRecord } from './errors.js';
 import { resolveWorkspace, toolDefinitions } from './local-tools.js';
 import { sshArguments } from './rpc.js';
-import { MAX_CONNECTIONS } from './store.js';
+import { MAX_CONNECTIONS, MAX_SAVED_THREADS } from './store.js';
+import { readThreadHistory, reasoningText } from './thread-history.js';
 
 const MAX_ITEMS = 120;
 const MAX_SAVED_CALLS = 96;
 const MAX_CALLS_PER_TURN = 32;
 const MAX_MESSAGE = 36_000;
 const MAX_LIVE_OUTPUT = 12 * 1024;
-const MAX_HISTORY_ITEMS = 80;
 const MAX_THREADS = 30;
 const MAX_PLAN_STEPS = 24;
 const MAX_REASONING = 24_000;
@@ -35,7 +35,26 @@ const NATIVE_PERMISSIONS = { sandbox: 'workspace-write', approvalPolicy: 'never'
 const canceled = () => new BridgeError('canceled', 'The turn was stopped.');
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 256;
 
-const emptyMeta = () => ({ models: [], account: null, rateLimits: null, usage: null, thread: null, plan: null });
+function sameWorkspace(left, right) {
+  return left?.alias === right.alias && left.workspace === right.workspace
+    && (left.native === true) === (right.native === true);
+}
+
+function threadBinding({ lastUsedAt, name, preview, ...binding }) {
+  return binding;
+}
+
+const emptyMeta = () => ({ usage: null, thread: null, plan: null });
+const optionalRequest = { fatalTimeout: false };
+
+function selectionFromResponse(response, preferred = {}) {
+  const returnedModel = typeof response?.model === 'string' && response.model ? response.model : undefined;
+  const model = preferred.model ?? returnedModel;
+  const returnedEffort = typeof response?.reasoningEffort === 'string' && /^[\w.-]{1,40}$/u.test(response.reasoningEffort)
+    ? response.reasoningEffort : undefined;
+  const effort = preferred.effort ?? (model === returnedModel ? returnedEffort : undefined);
+  return { model, effort };
+}
 
 function normalizeModels(data) {
   if (!Array.isArray(data)) return [];
@@ -124,64 +143,6 @@ function normalizePlan(params) {
   return { steps, explanation: typeof params.explanation === 'string' ? params.explanation.slice(0, 1200) : null };
 }
 
-function reasoningText(parts) {
-  if (!Array.isArray(parts)) return '';
-  return parts
-    .map(part => isRecord(part) ? (typeof part.text === 'string' ? part.text : typeof part.content === 'string' ? part.content : '') : '')
-    .join('')
-    .trim();
-}
-
-function historyItem(item) {
-  if (!isRecord(item) || !validId(item.id)) return null;
-  if (item.type === 'userMessage') {
-    const text = Array.isArray(item.content)
-      ? item.content.map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('')
-      : '';
-    return text ? { id: item.id, kind: 'user', text: text.slice(0, MAX_MESSAGE) } : null;
-  }
-  if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text) {
-    return { id: item.id, kind: 'assistant', text: item.text.slice(0, MAX_MESSAGE) };
-  }
-  if (item.type === 'reasoning') {
-    const text = reasoningText(item.content) || reasoningText(item.summary);
-    return text ? { id: item.id, kind: 'reasoning', status: 'completed', text: text.slice(0, MAX_REASONING) } : null;
-  }
-  if (item.type === 'commandExecution') {
-    return {
-      id: item.id, kind: 'tool', name: 'native_command', status: item.status === 'failed' ? 'failed' : 'completed',
-      command: typeof item.command === 'string' ? item.command.slice(0, 4096) : '',
-      output: typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput.slice(0, MAX_MESSAGE) : '',
-    };
-  }
-  if (item.type === 'fileChange') {
-    return { id: item.id, kind: 'tool', name: 'apply_patch', status: item.status === 'failed' ? 'failed' : 'completed' };
-  }
-  if (item.type === 'mcpToolCall') {
-    return { id: item.id, kind: 'tool', name: ('mcp:' + String(item.server ?? '') + '.' + String(item.tool ?? '')).slice(0, 120), status: 'completed' };
-  }
-  if (item.type === 'webSearch') {
-    return {
-      id: item.id, kind: 'tool', name: 'web_search', status: 'completed',
-      command: typeof item.query === 'string' ? item.query.slice(0, 2000) : '',
-    };
-  }
-  return null;
-}
-
-function historyItems(thread) {
-  const items = [];
-  const turns = Array.isArray(thread?.turns) ? thread.turns : [];
-  for (const turn of turns) {
-    if (!isRecord(turn) || !Array.isArray(turn.items)) continue;
-    for (const item of turn.items) {
-      const mapped = historyItem(item);
-      if (mapped) items.push(mapped);
-    }
-  }
-  return items.slice(-MAX_HISTORY_ITEMS);
-}
-
 function toolResult(success, value) {
   return { success, contentItems: [{ type: 'inputText', text: JSON.stringify(value) }] };
 }
@@ -196,6 +157,8 @@ export class CodexBridge {
   #listeners = new Set();
   #connection;
   #turn;
+  #switching;
+  #threads;
   #running = new Map();
   #approvals = new Map();
   #calls;
@@ -218,9 +181,16 @@ export class CodexBridge {
     });
     this.#calls = new Map(saved.calls.slice(-MAX_SAVED_CALLS));
     this.settings = Array.isArray(saved.settings?.connections) ? saved.settings.connections.slice(0, MAX_CONNECTIONS) : [];
-    this.meta = { ...emptyMeta(), ...(isRecord(saved.meta) ? saved.meta : {}) };
-    this.meta.models = normalizeModels(this.meta.models);
-    this.meta.thread ??= null;
+    this.#threads = Array.isArray(saved.settings?.threads) ? saved.settings.threads.slice(0, MAX_SAVED_THREADS) : [];
+    if (this.binding && !this.#threads.some(thread => sameWorkspace(thread, this.binding) && thread.threadId === this.binding.threadId)) {
+      this.#threads = this.#rememberThread(this.binding, this.items, saved.meta);
+    }
+    this.meta = {
+      ...emptyMeta(),
+      usage: saved.meta?.usage ?? null,
+      thread: saved.meta?.thread ?? null,
+      plan: saved.meta?.plan ?? null,
+    };
     this.error = null;
   }
 
@@ -228,7 +198,9 @@ export class CodexBridge {
     const connection = this.#connection;
     return {
       status: connection ? (connection.ready ? 'connected' : 'connecting') : 'disconnected',
+      connectionId: connection?.ready ? connection.id : null,
       busy: !!this.#turn,
+      switching: !!this.#switching,
       binding: this.binding,
       error: this.error,
       items: this.items,
@@ -236,9 +208,9 @@ export class CodexBridge {
         connections: this.settings,
         current: this.binding ? { alias: this.binding.alias, workspace: this.binding.workspace, native: this.binding.native === true } : null,
       },
-      models: this.meta.models,
-      account: this.meta.account,
-      rateLimits: this.meta.rateLimits,
+      models: connection?.details.models ?? [],
+      account: connection?.details.account ?? null,
+      rateLimits: connection?.details.rateLimits ?? null,
       usage: this.meta.usage,
       thread: this.meta.thread ?? (this.binding ? { id: this.binding.threadId, name: null, preview: '', model: this.binding.model ?? null } : null),
       plan: this.meta.plan,
@@ -262,7 +234,10 @@ export class CodexBridge {
       throw new BridgeError('invalid_effort', 'Choose a reasoning effort.');
     }
     if (native && !this.openNativeTransport) throw new BridgeError('native_unavailable', 'Native desktop execution is unavailable.');
-    const connection = { controller: new AbortController(), ready: false, nativeActions: new Set() };
+    const connection = {
+      id: randomUUID(), controller: new AbortController(), ready: false, nativeActions: new Set(),
+      details: { models: [], account: null, rateLimits: null },
+    };
     this.#connection = connection;
     this.error = null;
     this.#emit();
@@ -271,9 +246,11 @@ export class CodexBridge {
       connection.controller.signal.throwIfAborted();
       const root = await resolveWorkspace(workspace);
       connection.controller.signal.throwIfAborted();
-      const previous = this.binding;
-      const resume = !fresh && previous?.alias === alias && previous.workspace === root;
-      if (resume && (previous.native === true) !== native) {
+      const prior = this.binding;
+      const saved = this.#threads.find(thread => sameWorkspace(thread, { alias, workspace: root, native }));
+      const previous = saved ? threadBinding(saved) : null;
+      const resume = !fresh && previous !== null;
+      if (!fresh && !resume && prior?.alias === alias && prior.workspace === root && (prior.native === true) !== native) {
         throw new BridgeError('native_new_conversation', 'Choose New conversation to change the execution mode.');
       }
       const scope = resume ? previous.scope : randomUUID();
@@ -321,30 +298,25 @@ export class CodexBridge {
         throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
       }
       connection.controller.signal.throwIfAborted();
-      const selectedModel = typeof model === 'string' && model.trim() ? model.trim() : resume ? previous.model : undefined;
-      const selectedEffort = typeof effort === 'string' && effort.trim() ? effort.trim() : resume ? previous.effort : undefined;
+      const selected = selectionFromResponse(response, {
+        model: model?.trim() ?? (resume ? previous.model : undefined),
+        effort: effort?.trim() ?? (resume && (!model || previous.model === model.trim()) ? previous.effort : undefined),
+      });
       const thread = response?.thread;
       const threadName = typeof thread?.name === 'string' && thread.name ? thread.name.slice(0, MAX_THREAD_NAME) : null;
       const binding = {
         ...(resume ? previous : { alias, workspace: root, threadId, scope, commandToolEnabled: !native, ...(native ? { native } : {}) }),
-        ...(selectedModel ? { model: selectedModel } : {}),
-        ...(selectedEffort ? { effort: selectedEffort } : {}),
+        ...selected,
       };
-      const items = resume ? this.items : [];
+      const sameThread = resume && prior?.threadId === threadId && prior.scope === scope
+        && sameWorkspace(prior, binding);
+      const items = sameThread ? this.items : resume ? await readThreadHistory(rpc, threadId) : [];
+      connection.controller.signal.throwIfAborted();
       const meta = {
         ...emptyMeta(),
-        models: this.meta.models,
-        thread: { id: threadId, name: threadName ?? (resume ? this.meta.thread?.name ?? null : null), preview: '', model: selectedModel ?? null },
+        thread: { id: threadId, name: threadName ?? (resume ? saved.name ?? null : null), preview: '', model: selected.model ?? null },
       };
-      const settings = this.#remember(binding);
-      connection.saving = this.#persist(binding, items, { settings, meta }).then(() => {
-        this.binding = binding;
-        this.items = items;
-        this.meta = meta;
-        this.settings = settings;
-        if (connection.controller.signal.aborted) this.#emit();
-      });
-      await connection.saving;
+      await this.#storeThread(connection, binding, items, meta);
       connection.controller.signal.throwIfAborted();
       connection.ready = true;
       this.#emit();
@@ -361,11 +333,12 @@ export class CodexBridge {
     }
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
-    if (this.#turn) throw new BridgeError('turn_busy', 'Wait for the current turn or stop it first.');
+    if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
     const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false };
     this.#turn = turn;
     this.error = null;
     this.#add({ id: randomUUID(), kind: 'user', text: text.trim() });
+    this.#threads = this.#rememberThread(this.binding, this.items, this.meta);
     try {
       await this.#persist();
       if (this.#connection !== connection) throw canceled();
@@ -421,38 +394,29 @@ export class CodexBridge {
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
     const rpc = connection.rpc;
     const [models, account, limits] = await Promise.allSettled([
-      rpc.request('model/list', { limit: 100 }, 30_000),
-      rpc.request('account/read', {}, 30_000),
-      rpc.request('account/rateLimits/read', {}, 30_000),
+      rpc.request('model/list', { limit: 100 }, 30_000, optionalRequest),
+      rpc.request('account/read', {}, 30_000, optionalRequest),
+      rpc.request('account/rateLimits/read', {}, 30_000, optionalRequest),
     ]);
     if (this.#connection !== connection) throw new BridgeError('not_connected', 'The connection closed while reading the account.');
-    if (models.status === 'fulfilled') this.meta.models = normalizeModels(models.value?.data);
-    if (account.status === 'fulfilled') this.meta.account = normalizeAccount(account.value);
-    else if (account.reason?.code === 'method_not_found') this.meta.account = null;
-    if (limits.status === 'fulfilled') this.meta.rateLimits = normalizeRateLimits(limits.value);
-    if (this.binding && this.meta.models.length) {
-      const selected = this.meta.models.find(model => model.id === this.binding.model);
-      if (!selected) {
-        const fallback = this.meta.models.find(model => model.isDefault) ?? this.meta.models[0];
-        this.binding = { ...this.binding, model: fallback.id, ...(fallback.defaultEffort ? { effort: fallback.defaultEffort } : {}) };
-        this.meta.thread = { ...(this.meta.thread ?? { id: this.binding.threadId }), model: fallback.id };
-      } else if (this.binding.effort && selected.efforts.length
-        && !selected.efforts.some(entry => entry.id === this.binding.effort)) {
-        this.binding = { ...this.binding, effort: selected.defaultEffort ?? selected.efforts[0].id };
-      }
-    }
+    if (models.status === 'fulfilled') connection.details.models = normalizeModels(models.value?.data);
+    if (account.status === 'fulfilled') connection.details.account = normalizeAccount(account.value);
+    else if (account.reason?.rpcCode === -32601) connection.details.account = null;
+    if (limits.status === 'fulfilled') connection.details.rateLimits = normalizeRateLimits(limits.value);
     this.#emit();
-    await this.#persist().catch(error => this.#storageError(error));
     return this.snapshot();
   }
 
   setModel({ model, effort } = {}) {
-    if (!this.binding) throw new BridgeError('not_connected', 'Connect to Codex first.');
+    const connection = this.#connection;
+    if (!connection?.ready || !this.binding) throw new BridgeError('not_connected', 'Connect to Codex first.');
+    if (this.#switching) throw new BridgeError('turn_busy', 'Wait for the current conversation switch.');
     if (typeof model !== 'string' || !model.trim() || model.length > 200) {
       throw new BridgeError('invalid_model', 'Choose a Codex model.');
     }
-    const selected = this.meta.models.find(entry => entry.id === model.trim());
-    if (this.meta.models.length && !selected) throw new BridgeError('invalid_model', 'Choose a model from the current Codex catalog.');
+    const { models } = connection.details;
+    const selected = models.find(entry => entry.id === model.trim());
+    if (models.length && !selected) throw new BridgeError('invalid_model', 'Choose a model from the current Codex catalog.');
     if (effort !== undefined && (typeof effort !== 'string' || !effort.trim() || effort.length > 40)) {
       throw new BridgeError('invalid_effort', 'Choose a reasoning effort.');
     }
@@ -460,13 +424,11 @@ export class CodexBridge {
       && !selected.efforts.some(entry => entry.id === effort)) {
       throw new BridgeError('invalid_effort', 'Choose an effort level this model supports.');
     }
-    this.binding = {
-      ...this.binding,
-      model: model.trim(),
-      ...(typeof effort === 'string' && effort.trim() ? { effort: effort.trim() } : {}),
-    };
+    const modelId = model.trim();
+    const selectedEffort = effort?.trim() ?? (this.binding.model === modelId ? this.binding.effort : selected?.defaultEffort ?? undefined);
+    this.binding = { ...this.binding, model: modelId, effort: selectedEffort };
     this.meta.thread = { ...(this.meta.thread ?? { id: this.binding.threadId }), model: this.binding.model };
-    this.settings = this.#remember(this.binding);
+    this.#rememberBinding(this.binding);
     this.#emit();
     void this.#persist().catch(error => this.#storageError(error));
     return this.snapshot();
@@ -475,114 +437,119 @@ export class CodexBridge {
   async listThreads({ limit = 20, search } = {}) {
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
+    const binding = this.binding;
+    const owned = this.#threads.filter(thread => sameWorkspace(thread, binding));
+    if (!owned.length) return [];
     const count = Number.isInteger(limit) ? Math.min(MAX_THREADS, Math.max(1, limit)) : 20;
     const term = typeof search === 'string' && search.trim() ? search.trim().slice(0, 200) : undefined;
     const response = await connection.rpc.request('thread/list', {
-      limit: count,
+      limit: MAX_THREADS,
       sortKey: 'updated_at',
       sortDirection: 'desc',
       ...(term ? { searchTerm: term } : {}),
-    }, 30_000);
-    const data = Array.isArray(response?.data) ? response.data : [];
-    return data
+    }, 30_000, optionalRequest);
+    if (this.#connection !== connection) throw new BridgeError('not_connected', 'The connection closed while reading conversation history.');
+    const remote = new Map((Array.isArray(response?.data) ? response.data : [])
       .filter(thread => isRecord(thread) && validId(thread.id))
+      .map(thread => [thread.id, thread]));
+    const needle = term?.toLowerCase();
+    return owned.filter(thread => !needle || remote.has(thread.threadId)
+      || [thread.name, thread.preview, thread.threadId].some(value => value?.toLowerCase().includes(needle)))
       .slice(0, count)
-      .map(thread => ({
-        id: thread.id,
-        name: typeof thread.name === 'string' && thread.name ? thread.name.slice(0, MAX_THREAD_NAME) : null,
-        preview: typeof thread.preview === 'string' ? thread.preview.slice(0, 240) : '',
-        model: typeof thread.model === 'string' ? thread.model.slice(0, 200) : null,
-        updatedAt: Number.isFinite(thread.updatedAt) ? thread.updatedAt : null,
-        createdAt: Number.isFinite(thread.createdAt) ? thread.createdAt : null,
-        cwd: typeof thread.cwd === 'string' ? thread.cwd.slice(0, 500) : null,
-      }));
+      .map(thread => {
+        const metadata = remote.get(thread.threadId);
+        return {
+          id: thread.threadId,
+          name: typeof metadata?.name === 'string' && metadata.name ? metadata.name.slice(0, MAX_THREAD_NAME) : thread.name ?? null,
+          preview: typeof metadata?.preview === 'string' ? metadata.preview.slice(0, 240) : thread.preview ?? '',
+          model: thread.model ?? null,
+          updatedAt: Number.isFinite(metadata?.updatedAt) ? metadata.updatedAt : Math.floor(thread.lastUsedAt / 1000),
+        };
+      });
   }
 
   async resumeThread(threadId) {
     if (!validId(threadId)) throw new BridgeError('invalid_request', 'Choose a conversation from the list.');
-    const connection = this.#connection;
-    if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
-    if (this.#turn) throw new BridgeError('turn_busy', 'Wait for the current turn or stop it first.');
-    if (this.binding?.threadId === threadId) return this.snapshot();
-    const native = this.binding?.native === true;
-    const response = await connection.rpc.request('thread/resume', {
-      threadId, excludeTurns: true, ...(native ? NATIVE_PERMISSIONS : {}),
-    }, 60_000);
-    if (this.#connection !== connection) throw new BridgeError('not_connected', 'The connection closed while switching conversations.');
-    let items = [];
+    const switching = this.#startThreadSwitch();
+    const { connection, prior } = switching;
     try {
-      const read = await connection.rpc.request('thread/read', { threadId, includeTurns: true }, 90_000);
-      items = historyItems(read?.thread);
-    } catch {
-      items = [];
+      const owned = this.#threads.find(thread => thread.threadId === threadId && sameWorkspace(thread, prior));
+      if (!owned) throw new BridgeError('invalid_thread', 'Choose a conversation started by this bridge for this workspace and mode.');
+      if (prior.threadId !== threadId) {
+        const response = await connection.rpc.request('thread/resume', {
+          threadId, excludeTurns: true, ...(prior.native === true ? NATIVE_PERMISSIONS : {}),
+        }, 60_000);
+        this.#assertThreadSwitch(switching);
+        if (response?.thread?.id !== threadId) throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
+        const items = await readThreadHistory(connection.rpc, threadId);
+        this.#assertThreadSwitch(switching);
+        const binding = { ...threadBinding(owned), ...selectionFromResponse(response, owned) };
+        const sourceName = response.thread.name;
+        await this.#storeThread(connection, binding, items, this.#threadMeta(binding, sourceName ?? owned.name));
+      }
+    } finally {
+      this.#finishThreadSwitch(switching);
     }
-    const thread = response?.thread;
-    const effort = typeof response?.reasoningEffort === 'string' && /^[\w.-]{1,40}$/u.test(response.reasoningEffort)
-      ? response.reasoningEffort : null;
-    const binding = {
-      ...this.binding,
-      threadId,
-      commandToolEnabled: native ? false : true,
-      ...(typeof response?.model === 'string' && response.model ? { model: response.model } : {}),
-      ...(effort ? { effort } : {}),
-    };
-    this.items = items;
-    this.meta = {
-      ...emptyMeta(),
-      models: this.meta.models,
-      account: this.meta.account,
-      rateLimits: this.meta.rateLimits,
-      thread: { id: threadId, name: typeof thread?.name === 'string' && thread.name ? thread.name.slice(0, MAX_THREAD_NAME) : null, preview: '', model: binding.model ?? null },
-    };
-    this.error = null;
-    this.binding = binding;
-    this.settings = this.#remember(binding);
-    this.#emit();
-    await this.#persist().catch(error => this.#storageError(error));
     return this.snapshot();
   }
 
   async newThread() {
+    const switching = this.#startThreadSwitch();
+    const { connection, prior } = switching;
+    try {
+      const native = prior.native === true;
+      const params = native
+        ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment], ...NATIVE_PERMISSIONS }
+        : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions };
+      if (prior.model) params.model = prior.model;
+      const response = await connection.rpc.request('thread/start', params, 60_000);
+      this.#assertThreadSwitch(switching);
+      const threadId = response?.thread?.id;
+      if (!validId(threadId)) throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
+      const binding = { ...prior, threadId, commandToolEnabled: !native, ...selectionFromResponse(response, prior) };
+      await this.#storeThread(connection, binding, [], this.#threadMeta(binding, response.thread.name));
+    } finally {
+      this.#finishThreadSwitch(switching);
+    }
+    return this.snapshot();
+  }
+
+  #startThreadSwitch() {
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
-    if (this.#turn) throw new BridgeError('turn_busy', 'Wait for the current turn or stop it first.');
-    const native = this.binding?.native === true;
-    const params = native
-      ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment], ...NATIVE_PERMISSIONS }
-      : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions };
-    if (this.binding?.model) params.model = this.binding.model;
-    const response = await connection.rpc.request('thread/start', params, 60_000);
-    if (this.#connection !== connection) throw new BridgeError('not_connected', 'The connection closed while starting a conversation.');
-    const threadId = response?.thread?.id;
-    if (!validId(threadId)) throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
-    const effort = typeof response?.reasoningEffort === 'string' && /^[\w.-]{1,40}$/u.test(response.reasoningEffort)
-      ? response.reasoningEffort : null;
-    const binding = {
-      ...this.binding,
-      threadId,
-      commandToolEnabled: !native,
-      ...(!this.binding?.model && typeof response?.model === 'string' && response.model ? { model: response.model } : {}),
-      ...(!this.binding?.effort && effort ? { effort } : {}),
-    };
-    this.items = [];
-    this.meta = {
-      ...emptyMeta(),
-      models: this.meta.models,
-      account: this.meta.account,
-      rateLimits: this.meta.rateLimits,
-      thread: { id: threadId, name: null, preview: '', model: binding.model ?? null },
-    };
-    this.error = null;
-    this.binding = binding;
-    this.settings = this.#remember(binding);
+    if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
+    const switching = { connection, prior: this.binding };
+    this.#switching = switching;
     this.#emit();
-    await this.#persist().catch(error => this.#storageError(error));
-    return this.snapshot();
+    return switching;
+  }
+
+  #assertThreadSwitch(switching) {
+    if (this.#switching !== switching || this.#connection !== switching.connection || switching.connection.controller.signal.aborted) {
+      throw new BridgeError('not_connected', 'The connection closed while switching conversations.');
+    }
+  }
+
+  #finishThreadSwitch(switching) {
+    if (this.#switching !== switching) return;
+    this.#switching = undefined;
+    this.#emit();
+  }
+
+  #threadMeta(binding, sourceName) {
+    return {
+      ...emptyMeta(),
+      thread: { id: binding.threadId, name: typeof sourceName === 'string' && sourceName ? sourceName.slice(0, MAX_THREAD_NAME) : null,
+        preview: '', model: binding.model ?? null },
+    };
   }
 
   forgetConnection({ alias, workspace } = {}) {
     if (typeof alias !== 'string' || typeof workspace !== 'string' || !alias || !workspace) {
       throw new BridgeError('invalid_request', 'Choose a saved connection.');
+    }
+    if (this.#switching || (this.#connection && !this.#connection.ready)) {
+      throw new BridgeError('turn_busy', 'Wait for the current conversation switch.');
     }
     const settings = this.settings.filter(entry => !(entry.alias === alias && entry.workspace === workspace));
     if (settings.length === this.settings.length) return false;
@@ -615,6 +582,7 @@ export class CodexBridge {
   #detach(connection, error) {
     if (this.#connection !== connection) return;
     this.#connection = undefined;
+    if (this.#switching?.connection === connection) this.#switching = undefined;
     connection.controller.abort(canceled());
     if (this.#turn?.connection === connection) {
       this.#turn.controller.abort(canceled());
@@ -647,7 +615,7 @@ export class CodexBridge {
   }
 
   #notification(connection, method, params) {
-    if (!isRecord(params)) return;
+    if (this.#connection !== connection || !connection.ready || !isRecord(params)) return;
     const binding = this.binding;
     if (method === 'account/updated') {
       void this.#refreshDetails(connection);
@@ -655,10 +623,10 @@ export class CodexBridge {
     }
     if (typeof params.threadId === 'string' && binding && params.threadId !== binding.threadId) return;
     if (method === 'thread/name/updated') {
-      if (typeof params.name === 'string' && params.name) {
+      if (binding && !this.#switching) {
         this.meta.thread = {
           id: binding?.threadId ?? params.threadId ?? null,
-          name: params.name.slice(0, MAX_THREAD_NAME),
+          name: typeof params.threadName === 'string' && params.threadName ? params.threadName.slice(0, MAX_THREAD_NAME) : null,
           preview: this.meta.thread?.preview ?? '',
           model: this.meta.thread?.model ?? binding?.model ?? null,
         };
@@ -669,14 +637,14 @@ export class CodexBridge {
     }
     if (method === 'thread/settings/updated') {
       const threadSettings = params.threadSettings;
-      if (!isRecord(threadSettings) || !binding) return;
+      if (!isRecord(threadSettings) || !binding || this.#switching) return;
       const next = { ...binding };
       if (typeof threadSettings.model === 'string' && threadSettings.model) next.model = threadSettings.model;
       if (typeof threadSettings.effort === 'string' && threadSettings.effort) next.effort = threadSettings.effort;
       if (next.model === binding.model && next.effort === binding.effort) return;
       this.binding = next;
       this.meta.thread = { ...(this.meta.thread ?? { id: binding.threadId }), model: next.model ?? null };
-      this.settings = this.#remember(next);
+      this.#rememberBinding(next);
       this.#emit();
       void this.#persist().catch(error => this.#storageError(error));
       return;
@@ -744,12 +712,12 @@ export class CodexBridge {
   async #refreshDetails(connection) {
     try {
       const [account, limits] = await Promise.allSettled([
-        connection.rpc.request('account/read', {}, 20_000),
-        connection.rpc.request('account/rateLimits/read', {}, 20_000),
+        connection.rpc.request('account/read', {}, 20_000, optionalRequest),
+        connection.rpc.request('account/rateLimits/read', {}, 20_000, optionalRequest),
       ]);
       if (this.#connection !== connection) return;
-      if (account.status === 'fulfilled') this.meta.account = normalizeAccount(account.value);
-      if (limits.status === 'fulfilled') this.meta.rateLimits = normalizeRateLimits(limits.value);
+      if (account.status === 'fulfilled') connection.details.account = normalizeAccount(account.value);
+      if (limits.status === 'fulfilled') connection.details.rateLimits = normalizeRateLimits(limits.value);
       this.#emit();
     } catch {
       // Account details are optional; the conversation keeps working without them.
@@ -1027,14 +995,45 @@ export class CodexBridge {
       .slice(0, MAX_CONNECTIONS);
   }
 
-  #persist(binding = this.binding, items = this.items, { settings = this.settings, meta = this.meta } = {}) {
+  #rememberThread(binding, items, meta) {
+    const sameThread = thread => thread.threadId === binding.threadId && sameWorkspace(thread, binding);
+    const previous = this.#threads.find(sameThread);
+    const firstMessage = items.find(item => item.kind === 'user' && typeof item.text === 'string');
+    const name = typeof meta?.thread?.name === 'string' ? meta.thread.name.slice(0, MAX_THREAD_NAME) : previous?.name;
+    const preview = previous?.preview ?? firstMessage?.text?.slice(0, 240);
+    const entry = { ...binding, lastUsedAt: Date.now(), ...(name ? { name } : {}), ...(preview ? { preview } : {}) };
+    return [entry, ...this.#threads.filter(thread => !sameThread(thread))].slice(0, MAX_SAVED_THREADS);
+  }
+
+  #rememberBinding(binding) {
+    this.settings = this.#remember(binding);
+    this.#threads = this.#rememberThread(binding, this.items, this.meta);
+  }
+
+  async #storeThread(connection, binding, items, meta) {
+    const settings = this.#remember(binding);
+    const threads = this.#rememberThread(binding, items, meta);
+    connection.saving = this.#persist(binding, items, { settings, threads, meta }).then(() => {
+      this.binding = binding;
+      this.items = items;
+      this.meta = meta;
+      this.settings = settings;
+      this.#threads = threads;
+      if (connection.controller.signal.aborted) this.#emit();
+      else this.error = null;
+    });
+    await connection.saving;
+    connection.controller.signal.throwIfAborted();
+  }
+
+  #persist(binding = this.binding, items = this.items, { settings = this.settings, threads = this.#threads, meta = this.meta } = {}) {
     while (this.#calls.size > MAX_SAVED_CALLS) this.#calls.delete(this.#calls.keys().next().value);
     return this.store.save({
-      version: 3,
+      version: 4,
       binding,
       items: items.map(({ liveOutput, change, ...item }) => item),
       calls: [...this.#calls],
-      settings: { connections: settings },
+      settings: { connections: settings, threads },
       meta,
     });
   }

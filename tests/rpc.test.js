@@ -86,6 +86,22 @@ test('a malformed stream rejects outstanding requests and ends the transport', a
   assert.equal(rpc.closed, true);
 });
 
+test('an optional RPC timeout rejects just that request and preserves the connection', async t => {
+  const { handle, received } = pipe();
+  const rpc = new JsonlRpc(handle, { close() {} });
+  t.after(() => rpc.close());
+  const timedOut = assert.rejects(rpc.request('account/read', {}, 10, { fatalTimeout: false }), { code: 'rpc_timeout' });
+  const late = JSON.parse((await received.next()).value);
+  await timedOut;
+  assert.equal(rpc.closed, false);
+
+  const next = rpc.request('turn/start', {});
+  const outgoing = JSON.parse((await received.next()).value);
+  handle.stdout.write(JSON.stringify({ id: late.id, result: { account: null } }) + '\n');
+  handle.stdout.write(JSON.stringify({ id: outgoing.id, result: { turn: { id: 'new-turn' } } }) + '\n');
+  assert.deepEqual(await next, { turn: { id: 'new-turn' } });
+});
+
 test('native execution opens only one loopback reverse forward and requires its port announcement', async t => {
   const signal = new AbortController().signal;
   const { handle, received } = pipe();

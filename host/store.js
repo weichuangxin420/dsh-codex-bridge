@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { BridgeError, isRecord } from './errors.js';
 
 export const MAX_CONNECTIONS = 12;
+export const MAX_SAVED_THREADS = 96;
 
-export const emptyState = () => ({ version: 3, binding: null, items: [], calls: [], settings: { connections: [] }, meta: null });
+export const emptyState = () => ({ version: 4, binding: null, items: [], calls: [], settings: { connections: [], threads: [] }, meta: null });
 
 function validBinding(binding) {
   return binding === null || isRecord(binding)
@@ -28,6 +29,19 @@ function validConnection(entry) {
 function validSettings(settings) {
   return isRecord(settings) && (settings.connections === undefined || Array.isArray(settings.connections)
     && settings.connections.every(validConnection));
+}
+
+function validThread(entry) {
+  return isRecord(entry) && validBinding(entry) && typeof entry.scope === 'string'
+    && Number.isFinite(entry.lastUsedAt) && (entry.name === undefined || typeof entry.name === 'string')
+    && (entry.preview === undefined || typeof entry.preview === 'string');
+}
+
+function currentThread(binding, items, meta) {
+  if (!binding) return [];
+  const name = typeof meta?.thread?.name === 'string' ? meta.thread.name.slice(0, 200) : undefined;
+  const message = items.find(item => item.kind === 'user' && typeof item.text === 'string');
+  return [{ ...binding, lastUsedAt: Date.now(), ...(name ? { name } : {}), ...(message ? { preview: message.text.slice(0, 240) } : {}) }];
 }
 
 function validMeta(meta) {
@@ -56,13 +70,14 @@ export class BridgeStore {
     } catch {
       throw new BridgeError('state_invalid', 'The saved bridge state is not valid JSON.');
     }
-    if (!isRecord(state) || ![1, 2, 3].includes(state.version) || !validBinding(state.binding)
+    if (!isRecord(state) || ![1, 2, 3, 4].includes(state.version) || !validBinding(state.binding)
       || (state.version >= 2 && state.binding && typeof state.binding.scope !== 'string')
       || !Array.isArray(state.items) || !state.items.every(item => isRecord(item) && typeof item.id === 'string')
       || !Array.isArray(state.calls) || !state.calls.every(entry => Array.isArray(entry) && entry.length === 2
         && typeof entry[0] === 'string' && isRecord(entry[1])
         && (entry[1].status === 'started' || (entry[1].status === 'done' && isRecord(entry[1].result))))
-      || (state.version === 3 && (!validSettings(state.settings) || !validMeta(state.meta)))) {
+      || (state.version >= 3 && (!validSettings(state.settings) || !validMeta(state.meta)))
+      || (state.version === 4 && (!Array.isArray(state.settings.threads) || !state.settings.threads.every(validThread)))) {
       throw new BridgeError('state_invalid', 'The saved bridge state has an unsupported format.');
     }
     if (state.version === 1) {
@@ -79,7 +94,10 @@ export class BridgeStore {
           calls.push([JSON.stringify([alias, workspace, scope, ...ids]), { status: 'started' }]);
         }
       }
-      return { version: 3, binding, items: state.items, calls, settings: { connections: [] }, meta: null };
+      return {
+        version: 4, binding, items: state.items, calls,
+        settings: { connections: [], threads: currentThread(binding, state.items, null) }, meta: null,
+      };
     }
     if (state.version === 2) {
       const connections = [];
@@ -87,15 +105,21 @@ export class BridgeStore {
         const { alias, workspace, native, model, effort } = state.binding;
         connections.push({ alias, workspace, native: native === true, model, effort, lastUsedAt: Date.now() });
       }
-      return { version: 3, binding: state.binding, items: state.items, calls: state.calls, settings: { connections }, meta: null };
+      return {
+        version: 4, binding: state.binding, items: state.items, calls: state.calls,
+        settings: { connections, threads: currentThread(state.binding, state.items, null) }, meta: null,
+      };
     }
     const settings = state.settings ?? { connections: [] };
     return {
-      version: 3,
+      version: 4,
       binding: state.binding,
       items: state.items,
       calls: state.calls,
-      settings: { connections: settings.connections ?? [] },
+      settings: {
+        connections: settings.connections ?? [],
+        threads: state.version === 4 ? settings.threads : currentThread(state.binding, state.items, state.meta),
+      },
       meta: state.meta ?? null,
     };
   }

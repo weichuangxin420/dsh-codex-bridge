@@ -19,11 +19,15 @@ function simulatedServer() {
     let turnSequence = 0;
     const rpc = {
       calls,
+      overrides: new Map(),
       approveNative: (op, signal) => hooks.approve(op, signal),
       async request(method, params) {
         calls.push({ method, params });
+        if (rpc.overrides.has(method)) return rpc.overrides.get(method)(params);
         if (method === 'initialize') return {};
-        if (method === 'thread/start') return { thread: { id: 'thread-1' } };
+        if (method === 'thread/start') return {
+          thread: { id: 'thread-1' }, model: params.model ?? 'gpt-6.2-astra', reasoningEffort: 'high',
+        };
         if (method === 'thread/resume') return { thread: { id: params.threadId ?? 'thread-1' }, model: 'gpt-6.2-astra' };
         if (method === 'model/list') return { data: [
           { id: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol', isDefault: true, defaultReasoningEffort: 'medium',
@@ -37,15 +41,14 @@ function simulatedServer() {
           secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 2000 } } };
         if (method === 'thread/list') return { data: [
           { id: 'thread-older', name: 'Earlier work', preview: 'Fix the build', model: 'gpt-6.2-sol', updatedAt: 1, createdAt: 0, cwd: '/root' },
+          { id: 'host-only', name: 'Other project on the server', preview: 'Other data' },
         ] };
-        if (method === 'thread/read') return { thread: { id: params.threadId, turns: [
-          { id: 'turn-saved', items: [
-            { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: 'hello' }] },
-            { type: 'reasoning', id: 'r1', content: [{ type: 'text', text: 'thinking' }] },
-            { type: 'agentMessage', id: 'a1', text: 'hi there' },
-            { type: 'commandExecution', id: 'c1', command: 'ls', aggregatedOutput: 'file.txt', status: 'completed' },
-          ] },
-        ] } };
+        if (method === 'thread/items/list') return { data: [
+          { item: { type: 'commandExecution', id: 'c1', command: 'ls', aggregatedOutput: 'file.txt', status: 'completed' } },
+          { item: { type: 'agentMessage', id: 'a1', text: 'hi there' } },
+          { item: { type: 'reasoning', id: 'r1', content: ['thinking'] } },
+          { item: { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: 'hello' }] } },
+        ] };
         if (method === 'turn/start') {
           const turn = { id: 'turn-' + ++turnSequence };
           hooks.notification('turn/started', { threadId: 'thread-1', turn });
@@ -81,7 +84,7 @@ function simulatedServer() {
   return { transports, make };
 }
 
-async function setup(t, run, { legacy = false, native = false } = {}) {
+async function setup(t, run, { legacy = false, native = false, history = false } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'bridge-state-'));
   const root = path.join(directory, 'project');
   await mkdir(root);
@@ -89,11 +92,18 @@ async function setup(t, run, { legacy = false, native = false } = {}) {
   await writeFile(path.join(root, 'fixture.txt'), 'only in the desktop workspace');
   const server = simulatedServer();
   const store = new BridgeStore(path.join(directory, 'state'));
-  if (legacy) {
+  if (legacy || history) {
+    const binding = { alias: 'codex-vps', workspace: await realpath(root), threadId: 'thread-1', scope: 'legacy-scope' };
     await store.save({
       ...emptyState(),
-      binding: { alias: 'codex-vps', workspace: await realpath(root), threadId: 'thread-1', scope: 'legacy-scope' },
-      items: [{ id: 'saved-message', kind: 'assistant', text: 'Saved conversation' }],
+      binding,
+      items: legacy ? [{ id: 'saved-message', kind: 'assistant', text: 'Saved conversation' }] : [],
+      ...(history ? { settings: { connections: [], threads: [
+        { ...binding, lastUsedAt: 2 },
+        { ...binding, threadId: 'thread-older', scope: 'older-scope', lastUsedAt: 1 },
+        { ...binding, threadId: 'different-mode', scope: 'native-scope', lastUsedAt: 1, native: true },
+        { ...binding, threadId: 'different-root', workspace: directory, lastUsedAt: 1 },
+      ] } } : {}),
     });
   }
   const registrations = [];
@@ -357,7 +367,8 @@ test('legacy receipts retain the execution guard without replaying saved output'
     [JSON.stringify(['old-thread', 'turn-1', 'other']), { status: 'started' }],
   ] });
   const migrated = await store.load();
-  assert.equal(migrated.version, 3);
+  assert.equal(migrated.version, 4);
+  assert.equal(migrated.settings.threads[0].threadId, binding.threadId);
   assert.deepEqual(migrated.calls, [[
     JSON.stringify([binding.alias, binding.workspace, migrated.binding.scope, binding.threadId, 'turn-1', 'old']),
     { status: 'started' },
@@ -412,7 +423,8 @@ test('loads the model catalog, account and rate limits on request', async t => {
   assert.equal(snapshot.account.planType, 'plus');
   assert.equal(snapshot.rateLimits.primary.usedPercent, 12.5);
   assert.equal(snapshot.rateLimits.secondary.windowDurationMins, 10080);
-  assert.equal(snapshot.binding.model, 'gpt-6.2-sol');
+  assert.equal(snapshot.binding.model, 'gpt-6.2-astra');
+  assert.equal(snapshot.binding.effort, 'high');
   assert.equal(snapshot.settings.connections.length, 1);
   assert.equal(snapshot.settings.connections[0].alias, 'codex-vps');
 });
@@ -420,18 +432,36 @@ test('loads the model catalog, account and rate limits on request', async t => {
 test('a selected model and effort reach the next turn and survive a reload', async t => {
   const { bridge, server, store } = await setup(t, assert.fail);
   await bridge.refreshMeta();
-  bridge.setModel({ model: 'gpt-6.2-astra', effort: 'high' });
+  bridge.setModel({ model: 'gpt-6.2-sol', effort: 'low' });
   await bridge.send('Use the selected model');
   const started = server.transports[0].calls.find(call => call.method === 'turn/start');
-  assert.equal(started.params.model, 'gpt-6.2-astra');
-  assert.equal(started.params.effort, 'high');
+  assert.equal(started.params.model, 'gpt-6.2-sol');
+  assert.equal(started.params.effort, 'low');
   await store.settled();
   const saved = await store.load();
-  assert.equal(saved.version, 3);
-  assert.equal(saved.binding.model, 'gpt-6.2-astra');
-  assert.equal(saved.settings.connections[0].model, 'gpt-6.2-astra');
-  assert.equal(saved.settings.connections[0].effort, 'high');
-  assert.equal(saved.meta.models.length, 2);
+  assert.equal(saved.version, 4);
+  assert.equal(saved.binding.model, 'gpt-6.2-sol');
+  assert.equal(saved.settings.connections[0].model, 'gpt-6.2-sol');
+  assert.equal(saved.settings.connections[0].effort, 'low');
+  assert.equal(saved.meta.models, undefined);
+});
+
+test('refreshes a different host with only that connection’s models and account', async t => {
+  const { bridge, root, server } = await setup(t, assert.fail);
+  const first = await bridge.refreshMeta();
+  assert.ok(first.models.length > 0);
+  await bridge.disconnect();
+  await bridge.connect({ alias: 'other-vps', workspace: root });
+  const second = bridge.snapshot();
+  assert.notEqual(second.connectionId, first.connectionId);
+  assert.deepEqual(second.models, []);
+  assert.equal(second.account, null);
+  assert.equal(second.rateLimits, null);
+  server.transports.at(-1).overrides.set('model/list', () => ({ data: [{ id: 'other-model' }] }));
+  server.transports.at(-1).overrides.set('account/read', () => ({ account: { type: 'apiKey' } }));
+  const refreshed = await bridge.refreshMeta();
+  assert.deepEqual(refreshed.models.map(model => model.id), ['other-model']);
+  assert.equal(refreshed.account.type, 'apiKey');
 });
 
 test('rejects a model or effort the catalog does not offer', async t => {
@@ -442,19 +472,94 @@ test('rejects a model or effort the catalog does not offer', async t => {
 });
 
 test('lists saved conversations and hydrates the history when resuming', async t => {
-  const { bridge } = await setup(t, assert.fail);
+  const { bridge, server } = await setup(t, assert.fail, { history: true });
   await bridge.refreshMeta();
   const threads = await bridge.listThreads({ limit: 5 });
-  assert.equal(threads.length, 1);
-  assert.equal(threads[0].id, 'thread-older');
-  assert.equal(threads[0].name, 'Earlier work');
+  assert.deepEqual(threads.map(thread => thread.id), ['thread-1', 'thread-older']);
+  assert.equal(threads[1].name, 'Earlier work');
+  const rpc = server.transports[0];
+  for (const id of ['host-only', 'different-mode', 'different-root']) {
+    await assert.rejects(bridge.resumeThread(id), { code: 'invalid_thread' });
+  }
+  assert.equal(rpc.calls.filter(call => call.method === 'thread/resume').length, 1);
   const snapshot = await bridge.resumeThread('thread-older');
   assert.equal(snapshot.binding.threadId, 'thread-older');
+  assert.equal(snapshot.binding.scope, 'older-scope');
+  assert.equal(snapshot.binding.commandToolEnabled, undefined);
   assert.equal(snapshot.thread.model, 'gpt-6.2-astra');
   assert.deepEqual(snapshot.items.map(item => item.kind), ['user', 'reasoning', 'assistant', 'tool']);
   assert.equal(snapshot.items[0].text, 'hello');
   assert.equal(snapshot.items[2].text, 'hi there');
   assert.equal(snapshot.items[3].command, 'ls');
+});
+
+test('reconnecting to a saved workspace restores its conversation, scope and model preferences', async t => {
+  const { bridge, server, root } = await setup(t, assert.fail);
+  await bridge.refreshMeta();
+  bridge.setModel({ model: 'gpt-6.2-sol', effort: 'low' });
+  const earlier = bridge.snapshot().binding;
+  await bridge.disconnect();
+  const other = path.join(root, 'another-project');
+  await mkdir(other);
+  await bridge.connect({ alias: 'codex-vps', workspace: other });
+  const second = bridge.snapshot().binding;
+  assert.notEqual(second.scope, earlier.scope);
+  await bridge.disconnect();
+  await bridge.connect({ alias: 'codex-vps', workspace: root });
+  const restored = bridge.snapshot().binding;
+  assert.deepEqual(restored, earlier);
+  assert.equal(server.transports[2].calls.some(call => call.method === 'thread/resume' && call.params.threadId === earlier.threadId), true);
+});
+
+test('migrating version three trusts only the active conversation', async t => {
+  const { store } = await setup(t, assert.fail);
+  const current = await store.load();
+  await store.save({
+    ...current,
+    version: 3,
+    settings: { connections: current.settings.connections, threads: [
+      { ...current.settings.threads[0], threadId: 'unowned' },
+    ] },
+  });
+  const upgraded = await store.load();
+  assert.equal(upgraded.version, 4);
+  assert.deepEqual(upgraded.settings.threads.map(thread => thread.threadId), [current.binding.threadId]);
+  assert.equal(upgraded.settings.threads[0].scope, current.binding.scope);
+});
+
+test('a pending conversation switch excludes sends and other switches', async t => {
+  const { bridge, server } = await setup(t, assert.fail);
+  const rpc = server.transports[0];
+  const pending = Promise.withResolvers();
+  rpc.overrides.set('thread/start', () => pending.promise);
+  const opening = bridge.newThread();
+  assert.equal(bridge.snapshot().switching, true);
+  await assert.rejects(bridge.send('Do not send to the previous conversation'), { code: 'turn_busy' });
+  await assert.rejects(bridge.resumeThread('thread-1'), { code: 'turn_busy' });
+  assert.equal(rpc.calls.some(call => call.method === 'turn/start'), false);
+  pending.resolve({ thread: { id: 'thread-new' } });
+  await opening;
+  assert.equal(bridge.snapshot().binding.threadId, 'thread-new');
+  assert.equal(bridge.snapshot().switching, false);
+});
+
+test('disconnecting during history hydration preserves the previously selected thread', async t => {
+  const { bridge, server, store } = await setup(t, assert.fail, { history: true });
+  const rpc = server.transports[0];
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  rpc.overrides.set('thread/items/list', () => {
+    started.resolve();
+    return pending.promise;
+  });
+  const before = await store.load();
+  const result = assert.rejects(bridge.resumeThread('thread-older'), { code: 'not_connected' });
+  await started.promise;
+  await bridge.disconnect();
+  pending.resolve({ data: [] });
+  await result;
+  assert.deepEqual(await store.load(), before);
+  assert.equal(bridge.snapshot().binding.threadId, 'thread-1');
 });
 
 test('renders reasoning, plans and token usage from live notifications', async t => {
