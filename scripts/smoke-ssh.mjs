@@ -10,10 +10,37 @@ export const markerFile = 'dsh-package-smoke.txt';
 export const timeoutSeconds = 20;
 export const nativeMarker = 'DSH_NATIVE_PACKAGE_SMOKE_OK';
 export const nativeMarkerFile = 'dsh-native-command-smoke.txt';
-export const nativeTimeoutSeconds = 180;
+export const nativeTimeoutSeconds = 1800;
 export const nativeFile = 'dsh-native-file-smoke.txt';
 export const nativeBefore = 'Existing file in the isolated workspace\n';
 export const nativeAfter = 'Edited by a locally approved native Codex call\n';
+export const inputTurn = 'Run the pipe input smoke';
+export const terminalTurn = 'Start the recoverable terminal smoke';
+export const serviceCheckTurn = 'Check the running terminal service';
+export const longTurn = 'Run the long command smoke';
+export const pipeReady = 'DSH_PIPE_READY';
+export const terminalReady = 'DSH_TERMINAL_READY';
+export const terminalReceived = 'DSH_TERMINAL_RECEIVED_fixture';
+export const launchFile = 'dsh-terminal-launch-count.txt';
+export const serviceFile = 'dsh-terminal-service.cjs';
+export const serviceCheckFile = 'dsh-terminal-service-check.cjs';
+export const servicePort = 'dsh-terminal-service-port.txt';
+export const serviceChecked = 'DSH_SERVICE_CHECK_OK';
+export const longReady = 'DSH_LONG_READY';
+export const longFinished = 'DSH_LONG_FINISHED';
+export const pipeCommand = process.platform === 'win32'
+  ? "Write-Output '" + pipeReady + "'; Write-Output ('PIPE_ACK_' + [Console]::ReadLine())"
+  : "printf '%s\\n' '" + pipeReady + "'; IFS= read -r value; printf 'PIPE_ACK_%s\\n' \"$value\"";
+function runNodeFixture(file) {
+  const windows = process.platform === 'win32';
+  const escape = value => "'" + value.replaceAll("'", windows ? "''" : "'\"'\"'") + "'";
+  return (windows ? '& ' : '') + escape(process.execPath) + ' ' + escape(file);
+}
+export const recoverableCommand = runNodeFixture(serviceFile);
+export const serviceCheckCommand = runNodeFixture(serviceCheckFile);
+export const longCommand = process.platform === 'win32'
+  ? "Write-Output '" + longReady + "'; Start-Sleep -Seconds 185; Write-Output '" + longFinished + "'"
+  : "printf '%s\\n' '" + longReady + "'; sleep 185; printf '%s\\n' '" + longFinished + "'";
 
 function writeFixture(value, file) {
   return process.platform === 'win32'
@@ -102,6 +129,30 @@ async function nativeTurn({ info, request }) {
   assert.equal(Buffer.concat(stdout).toString().trim(), nativeMarker);
 }
 
+async function smokeProcess({ info, request }, processId, command, { tty = false, pipeStdin = false, until, afterOutput } = {}) {
+  const argv = process.platform === 'win32'
+    ? [info.shell.path, '-NoProfile', '-Command', command]
+    : [info.shell.path, '-lc', command];
+  assert.equal((await request('process/start', { processId, argv, cwd: info.cwd, tty, pipeStdin })).processId, processId);
+  let afterSeq = 0;
+  let output = '';
+  let wrote = false;
+  for (;;) {
+    const result = await request('process/read', { processId, afterSeq, waitMs: 500 });
+    for (const { chunk } of result.chunks) output += Buffer.from(chunk, 'base64').toString();
+    if (until && output.includes(until)) return output;
+    if (!wrote && afterOutput && output.includes(pipeReady)) {
+      wrote = true;
+      await afterOutput();
+    }
+    if (result.closed) {
+      assert.equal(result.exitCode, 0, output);
+      return output;
+    }
+    afterSeq = result.nextSeq - 1;
+  }
+}
+
 async function serve(args) {
   const { stdin, stdout, stderr } = process;
   const forward = args.indexOf('-R');
@@ -113,11 +164,12 @@ async function serve(args) {
   }
   if (localPort) stderr.write('Allocated port ' + localPort + ' for remote forward to 127.0.0.1:' + localPort + '\n');
   const threadId = 'smoke-thread';
-  const turnId = 'smoke-turn';
+  let turnId;
+  let turnSequence = 0;
   const send = frame => stdout.write(JSON.stringify(frame) + '\n');
   const notify = (method, params) => send({ method, params: { threadId, ...params } });
   const finish = text => {
-    notify('item/completed', { turnId, item: { id: 'smoke-response', type: 'agentMessage', text } });
+    notify('item/completed', { turnId, item: { id: 'smoke-response-' + turnId, type: 'agentMessage', text } });
     notify('turn/completed', { turn: { id: turnId, status: 'completed' } });
   };
   let desktop;
@@ -150,13 +202,45 @@ async function serve(args) {
           }
           send({ id, result: { thread: { id: threadId } } });
           break;
+        case 'thread/resume':
+          assert.equal(params.threadId, threadId);
+          send({ id, result: { thread: { id: threadId } } });
+          break;
         case 'turn/start':
+          turnId = 'smoke-turn-' + ++turnSequence;
           send({ id, result: { turn: { id: turnId } } });
           notify('turn/started', { turn: { id: turnId } });
           if (desktop) {
             assert.deepEqual(params.environments, [{ environmentId, cwd: fileURLToPath(desktop.info.cwd) }]);
-            await nativeTurn(desktop);
-            finish(nativeMarker);
+            if (params.input[0].text === inputTurn) {
+              const processId = 'native-pipe';
+              const output = await smokeProcess(desktop, processId, pipeCommand, {
+                pipeStdin: true,
+                afterOutput: async () => {
+                  const input = await desktop.request('process/write', {
+                    processId, writeId: 'fixture-input', chunk: Buffer.from('fixture\n').toString('base64'),
+                  });
+                  assert.equal(input.status, 'accepted');
+                },
+              });
+              assert.match(output, /PIPE_ACK_fixture/u);
+              finish('PIPE_ACK_fixture');
+            } else if (params.input[0].text === terminalTurn) {
+              const output = await smokeProcess(desktop, 'native-recover', recoverableCommand, { tty: true, until: terminalReady });
+              assert.ok(output.includes(terminalReady));
+              finish(terminalReady);
+            } else if (params.input[0].text === serviceCheckTurn) {
+              const output = await smokeProcess(desktop, 'native-service-check', serviceCheckCommand);
+              assert.ok(output.includes(serviceChecked));
+              finish(serviceChecked);
+            } else if (params.input[0].text === longTurn) {
+              const output = await smokeProcess(desktop, 'native-long', longCommand);
+              assert.ok(output.includes(longReady) && output.includes(longFinished));
+              finish(longFinished);
+            } else {
+              await nativeTurn(desktop);
+              finish(nativeMarker);
+            }
           } else {
             send({
               id: 'smoke-call', method: 'item/tool/call',

@@ -26,9 +26,10 @@ const SERVER_INSTRUCTIONS = [
 ].join(' ');
 const NATIVE_INSTRUCTIONS = [
   'Your selected Codex execution environment is the project on the user’s DeepSeek Harness desktop.',
-  'Use native exec_command for commands and native apply_patch for edits. The local shell runs non-interactively.',
+  'Use native exec_command for commands and native apply_patch for edits. Request a terminal only when the command needs one.',
   'The desktop operating system is ' + DESKTOP_OS + '. Use its shell syntax.',
   'The desktop user approves commands and file mutations. If an action is rejected, ask the user before retrying or using another tool for it.',
+  'An approved terminal may outlive this turn or the cloud connection. Check the desktop result before repeating a command after a disconnect.',
 ].join(' ');
 const NATIVE_PERMISSIONS = { sandbox: 'workspace-write', approvalPolicy: 'never' };
 
@@ -160,6 +161,7 @@ export class CodexBridge {
   #switching;
   #threads;
   #running = new Map();
+  #terminalActions = new Set();
   #approvals = new Map();
   #calls;
   #shellTail = Promise.resolve();
@@ -167,13 +169,19 @@ export class CodexBridge {
   #disposed = false;
   #shutdown;
 
-  constructor({ connect, connectNative, prepare, store, saved }) {
+  constructor({ connect, connectNative, prepare, store, saved, terminals }) {
     this.openTransport = connect;
     this.openNativeTransport = connectNative;
     this.prepare = prepare;
     this.store = store;
+    this.terminals = terminals;
     this.binding = saved.binding;
     this.items = saved.items.slice(-MAX_ITEMS).map(({ liveOutput, change, ...item }) => {
+      if (item.kind === 'tool' && item.terminal && item.status === 'running') {
+        return { ...item, status: 'unknown', output: JSON.stringify({
+          code: 'outcome_unknown', detail: 'DSH restarted before recording the terminal result. Check the local outcome before running it again.',
+        }) };
+      }
       if (['tool', 'reasoning'].includes(item.kind) && ['approval', 'running', 'queued'].includes(item.status)) {
         return { ...item, status: 'stopped' };
       }
@@ -214,6 +222,7 @@ export class CodexBridge {
       usage: this.meta.usage,
       thread: this.meta.thread ?? (this.binding ? { id: this.binding.threadId, name: null, preview: '', model: this.binding.model ?? null } : null),
       plan: this.meta.plan,
+      terminals: this.binding?.native === true ? this.terminals?.list(this.binding) ?? [] : [],
     };
   }
 
@@ -260,8 +269,9 @@ export class CodexBridge {
         close: error => this.#detach(connection, error),
         approve: (op, signal) => {
           const pending = this.#nativeOperation(connection, op, signal);
-          connection.nativeActions.add(pending);
-          const done = () => connection.nativeActions.delete(pending);
+          const actions = op.terminal ? this.#terminalActions : connection.nativeActions;
+          actions.add(pending);
+          const done = () => actions.delete(pending);
           void pending.then(done, done);
           return pending;
         },
@@ -334,7 +344,7 @@ export class CodexBridge {
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
     if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
-    const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false };
+    const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false, terminalIds: new Set() };
     this.#turn = turn;
     this.error = null;
     this.#add({ id: randomUUID(), kind: 'user', text: text.trim() });
@@ -374,7 +384,33 @@ export class CodexBridge {
     const turn = this.#turn;
     if (!turn) return;
     turn.controller.abort(canceled());
-    await this.#interrupt(turn);
+    const scope = this.binding;
+    const stopping = Promise.allSettled([...turn.terminalIds].map(async id => this.terminals.stop(scope, id)));
+    await Promise.all([stopping, this.#interrupt(turn)]);
+  }
+
+  terminalChanged() {
+    if (!this.#disposed) this.#emit();
+  }
+
+  async terminalInput(id, text) {
+    const scope = this.#terminalScope(id);
+    if (!(await this.terminals.write(scope, id, text))) {
+      throw new BridgeError('terminal_input_closed', 'This terminal is no longer accepting input.');
+    }
+  }
+
+  async terminalStop(id) {
+    const scope = this.#terminalScope(id);
+    await this.terminals.stop(scope, id);
+  }
+
+  #terminalScope(id) {
+    if (!validId(id)) throw new BridgeError('invalid_request', 'Choose a desktop terminal.');
+    if (this.#disposed || !this.terminals || this.binding?.native !== true) {
+      throw new BridgeError('terminal_not_found', 'The terminal is unavailable in the selected workspace.');
+    }
+    return this.binding;
   }
 
   async disconnect() {
@@ -561,7 +597,8 @@ export class CodexBridge {
 
   async #dispose() {
     await this.disconnect();
-    await Promise.allSettled([...this.#running.values()]);
+    await this.terminals?.dispose();
+    await Promise.allSettled([...this.#running.values(), ...this.#terminalActions]);
     this.#listeners.clear();
     await this.store.settled();
   }
@@ -877,22 +914,36 @@ export class CodexBridge {
     }
     if (turn.count >= MAX_CALLS_PER_TURN) throw new BridgeError('tool_limit', 'This turn reached the desktop tool limit.');
     turn.count++;
-    const { name, path, command, workdir, timeoutSeconds, change } = op;
+    const { name, path, command, workdir, timeoutSeconds, change, terminal, terminalId, interactive } = op;
+    const terminalScope = terminal ? this.binding : null;
+    if (terminal && validId(terminalId) && this.terminals) turn.terminalIds.add(terminalId);
     const item = { id: randomUUID(), kind: 'tool', status: 'queued', name, path, command, workdir, timeoutSeconds,
-      change, changeAction: change?.action };
+      change, changeAction: change?.action, ...(terminal ? { terminal: true, interactive: interactive === true, terminalId } : {}) };
     this.#add(item);
     const signal = AbortSignal.any([peerSignal, turn.controller.signal]);
     try {
-      const output = await this.#executeLocal(item, { ...op, approval: true }, signal);
+      const output = await this.#executeLocal(item, { ...op, approval: true }, signal, terminal ? () => this.#persist() : undefined);
+      if (terminal && output.exitCode === null && !output.aborted && !output.timedOut) item.status = 'unknown';
       if (command) item.output = JSON.stringify(output);
       return output;
     } catch (error) {
-      item.output = toolFailure(error).contentItems[0].text;
+      if (terminalScope && this.terminals?.list(terminalScope).some(
+        entry => entry.id === terminalId && entry.status === 'unknown',
+      )) {
+        item.status = 'unknown';
+        item.output = JSON.stringify({
+          code: 'outcome_unknown', detail: 'Check the local terminal before retrying the command.',
+        });
+      } else {
+        item.output = toolFailure(error).contentItems[0].text;
+      }
       throw error;
     } finally {
       delete item.change;
-      this.#emit();
-      void this.#persist().catch(error => this.#storageError(error));
+      if (this.items.includes(item)) {
+        this.#emit();
+        void this.#persist().catch(error => this.#storageError(error));
+      }
     }
   }
 
@@ -934,9 +985,9 @@ export class CodexBridge {
           delete item.liveOutput;
         }
       };
-      const output = op.command || op.change ? await this.#serialProcess(execute) : await execute();
+      const output = !op.terminal && (op.command || op.change) ? await this.#serialProcess(execute) : await execute();
       const successful = !output.timedOut && (output.exitCode === undefined || output.exitCode === 0);
-      item.status = signal.aborted || output.aborted ? 'stopped' : successful ? 'completed' : 'failed';
+      item.status = (!op.terminal && signal.aborted) || output.aborted ? 'stopped' : successful ? 'completed' : 'failed';
       return output;
     } catch (error) {
       item.status = signal.aborted ? 'stopped' : ['denied', 'expired'].includes(error?.code) ? 'declined' : 'failed';

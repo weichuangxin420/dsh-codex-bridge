@@ -80,6 +80,12 @@ function find(tree, predicate) {
   return predicate(tree) ? tree : find(tree.children, predicate);
 }
 
+function terminalRow(view, id) {
+  const row = find(view, element => element.props.terminal?.id === id);
+  assert.ok(row, 'The snapshot’s terminal should render');
+  return row.type(row.props);
+}
+
 test('a connected panel supports missing usage, limits alone, and current-context usage', () => {
   const panel = createPanel();
   panel.update(connection);
@@ -145,4 +151,82 @@ test('a pending chat switch blocks Send and a pending SSH connection can be canc
   assert.equal(disconnect.props.disabled, false);
   disconnect.props.onClick();
   assert.deepEqual(connecting.requests, ['connect', 'disconnect']);
+});
+
+test('terminal output and status stay visible while SSH is disconnected', () => {
+  const panel = createPanel();
+  const terminals = [{
+    id: 'job-1', command: 'npm run dev', workdir: '/project', status: 'running', inputOpen: true, tty: true,
+    output: '\u001b[32mserver ready\u001b[0m\r\n\u001b]8;;https://example.test\u0007link\u001b]8;;\u001b\\\r<img>',
+    truncated: true,
+  }, {
+    id: 'job-2', command: 'npm test', workdir: '/project', status: 'completed', exitCode: 0, inputOpen: false,
+  }, {
+    id: 'job-3', command: 'npm run build', workdir: '/project', status: 'unknown', inputOpen: false,
+  }];
+  panel.update({ ...connection, status: 'disconnected', terminals });
+  const view = panel.render();
+  assert.ok(find(view, element => element.props['aria-label'] === 'terminals'));
+  const running = terminalRow(view, 'job-1');
+  assert.equal(running.props.open, true);
+  const log = find(running, element => element.props.label === 'terminalLog');
+  assert.equal(log.props.output.text, 'server ready\nlink\n<img>');
+  assert.equal(log.props.output.truncated, true);
+  const stop = find(running, element => element.type === 'button' && element.children.includes('terminalStop'));
+  assert.equal(stop.props.disabled, false);
+  stop.props.onClick();
+  assert.deepEqual(panel.requests, ['terminal_stop']);
+  const completed = terminalRow(view, 'job-2');
+  assert.ok(find(completed, element => element.props.role === 'status' && element.children.includes(' · exit 0')));
+  assert.equal(find(completed, element => element.type === 'form'), undefined);
+  assert.equal(find(completed, element => element.type === 'button'), undefined);
+  const unknown = terminalRow(view, 'job-3');
+  assert.ok(find(unknown, element => element.props.role === 'status' && element.children.includes('terminalUnknown')));
+});
+
+test('input and stop requests target only their terminal, independent of a busy Codex turn', async () => {
+  const terminalRequests = [];
+  const pending = Promise.withResolvers();
+  const panel = createPanel((action, body) => {
+    if (action === 'refresh') return success;
+    terminalRequests.push([action, body]);
+    return action === 'terminal_input' && body.id === 'pty' ? pending.promise : success;
+  });
+  panel.update({
+    ...connection, busy: true, terminals: [
+      { id: 'pty', command: 'repl', status: 'running', inputOpen: true, tty: true },
+      { id: 'pipe', command: 'reader', status: 'running', inputOpen: true, tty: false },
+    ],
+  });
+  const formOf = (view, id) => find(terminalRow(view, id), element => element.type === 'form');
+  const inputEvent = input => ({ currentTarget: { elements: { terminalInput: input } }, preventDefault() {} });
+  const typed = { value: '  preserve spaces  ' };
+  const first = formOf(panel.render(), 'pty').props.onSubmit(inputEvent(typed));
+
+  const busyView = panel.render();
+  assert.equal(find(formOf(busyView, 'pty'), element => element.type === 'input').props.disabled, true);
+  assert.equal(find(formOf(busyView, 'pipe'), element => element.type === 'input').props.disabled, false);
+  const pipeInput = { value: 'pipe input' };
+  await formOf(busyView, 'pipe').props.onSubmit(inputEvent(pipeInput));
+  assert.equal(pipeInput.value, '');
+  find(terminalRow(busyView, 'pipe'), element => element.children.includes('terminalStop')).props.onClick();
+
+  typed.value = 'next line';
+  pending.resolve(success);
+  await first;
+  assert.equal(typed.value, 'next line', 'An earlier response should not delete newly typed input');
+  assert.deepEqual(terminalRequests, [
+    ['terminal_input', { id: 'pty', text: '  preserve spaces  \r' }],
+    ['terminal_input', { id: 'pipe', text: 'pipe input\n' }],
+    ['terminal_stop', { id: 'pipe' }],
+  ]);
+});
+
+test('an approval card describes terminal input access before it runs', () => {
+  const panel = createPanel();
+  const item = { kind: 'tool', id: 'call', name: 'native_command', status: 'approval', terminal: true, interactive: true };
+  panel.update({ ...connection, items: [item] });
+  const tool = find(panel.render(), element => element.props.item?.id === item.id);
+  const renderedTool = tool.type(tool.props);
+  assert.ok(find(renderedTool, element => element.children.includes('terminalInteractiveApproval')));
 });

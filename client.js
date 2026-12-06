@@ -23,6 +23,10 @@ window.__ModuleLoader__.load({
       commandText: 'Command', workdir: 'Working directory', timeLimit: 'Requested time limit', effectiveTimeLimit: 'Effective time limit', seconds: 's',
       commandTimedOut: 'Timed out', commandCanceled: 'Canceled',
       liveOutput: 'Live command output', commandNeedsNewThread: 'To use local commands, choose Disconnect, then New conversation.',
+      terminals: 'Local terminal sessions', terminalLog: 'Terminal output', terminalStop: 'Stop process',
+      terminalInput: 'Terminal input', terminalSend: 'Send line', terminalStopping: 'Stopping',
+      terminalUnknown: 'Result unknown', terminalApproval: 'Starts a local terminal session.',
+      terminalInteractiveApproval: 'Starts a local terminal session that accepts input from you and Codex.',
       nativeMode: 'Use native Codex tools', nativeActive: 'Native Codex tools', native_new_conversation: 'Choose New conversation to change the execution mode.',
       native_unavailable: 'Native desktop execution is unavailable.', fileWrite: 'Write file', fileRemove: 'Delete file', directoryCreate: 'Create directory',
       before: 'Before', after: 'After', applyChange: 'Apply on this computer',
@@ -60,6 +64,10 @@ window.__ModuleLoader__.load({
       commandText: '命令', workdir: '工作目录', timeLimit: '请求时限', effectiveTimeLimit: '实际时限', seconds: '秒',
       commandTimedOut: '运行超时', commandCanceled: '已取消',
       liveOutput: '实时命令输出', commandNeedsNewThread: '要使用本机命令，请先点「断开」，再点「新会话」。',
+      terminals: '本机终端会话', terminalLog: '终端输出', terminalStop: '停止进程',
+      terminalInput: '终端输入', terminalSend: '发送一行', terminalStopping: '正在停止',
+      terminalUnknown: '结果未知', terminalApproval: '将在本机启动终端会话。',
+      terminalInteractiveApproval: '将在本机启动终端会话，你和 Codex 都可以向它输入。',
       nativeMode: '启用 Codex 原生工具', nativeActive: 'Codex 原生工具', native_new_conversation: '请点「新会话」切换执行模式。',
       native_unavailable: '当前无法使用本机原生工具。', fileWrite: '写入文件', fileRemove: '删除文件', directoryCreate: '创建目录',
       before: '修改前', after: '修改后', applyChange: '在本机应用',
@@ -88,7 +96,11 @@ window.__ModuleLoader__.load({
     const changeNames = { write: 'fileWrite', remove: 'fileRemove', mkdir: 'directoryCreate' };
     const statusKeys = {
       approval: 'waiting', queued: 'queued', running: 'running', completed: 'completed',
-      failed: 'failed', declined: 'declined', stopped: 'stopped',
+      failed: 'failed', declined: 'declined', stopped: 'stopped', unknown: 'terminalUnknown',
+    };
+    const terminalStatusKeys = {
+      ...statusKeys, waiting: 'waiting', starting: 'queued', stopping: 'terminalStopping',
+      timedOut: 'commandTimedOut', timed_out: 'commandTimedOut',
     };
     const styles = [
       '.dshcb{height:100%;min-height:0;width:100%;display:flex;flex-direction:column;color:var(--dsw-alias-label-primary);font:inherit;position:relative;}',
@@ -146,6 +158,13 @@ window.__ModuleLoader__.load({
       '.dshcb-tool pre.dshcb-command{direction:ltr;unicode-bidi:isolate;tab-size:4;}',
       '.dshcb-tool pre[tabindex]:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;}',
       '.dshcb-tool details>summary{cursor:pointer;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-terminals{display:grid;gap:7px;margin-top:16px;}',
+      '.dshcb-terminals h2{margin:0;font-size:13px;font-weight:600;}',
+      '.dshcb-terminal>summary{cursor:pointer;overflow-wrap:anywhere;}',
+      '.dshcb-terminal>summary strong{margin-inline-end:8px;white-space:pre-wrap;unicode-bidi:isolate;}',
+      '.dshcb-terminal .dshcb-tool-path{margin-top:6px;}',
+      '.dshcb-terminal-form{display:flex;align-items:center;gap:6px;margin-top:8px;}',
+      '.dshcb-terminal-form .dshcb-input{flex:1;min-width:0;margin:0;padding:5px 8px;font-family:ui-monospace,monospace;}',
       '.dshcb-reasoning{border:1px dashed color-mix(in srgb,var(--dsw-alias-label-secondary) 22%,transparent);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--dsw-alias-label-secondary);}',
       '.dshcb-reasoning>summary{cursor:pointer;font-weight:550;color:var(--dsw-alias-label-secondary);}',
       '.dshcb-reasoning-body{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;max-height:260px;overflow:auto;}',
@@ -235,7 +254,7 @@ window.__ModuleLoader__.load({
         value?.truncated && h('span', { className: 'dshcb-tool-label' }, t('truncated')));
     }
 
-    function LiveOutput({ output, t }) {
+    function LiveOutput({ output, t, label = t('liveOutput') }) {
       const pane = useRef(null);
       const stickToEnd = useRef(true);
       useLayoutEffect(() => {
@@ -243,12 +262,64 @@ window.__ModuleLoader__.load({
         if (view && stickToEnd.current) view.scrollTop = view.scrollHeight;
       }, [output.text]);
       return h('div', null,
-        h('div', { className: 'dshcb-tool-label' }, t('liveOutput')),
-        h('pre', { ref: pane, tabIndex: 0, 'aria-label': t('liveOutput'), onScroll: event => {
+        h('div', { className: 'dshcb-tool-label' }, label),
+        h('pre', { ref: pane, tabIndex: 0, 'aria-label': label, onScroll: event => {
           const view = event.currentTarget;
           stickToEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 24;
         } }, output.text),
         output.truncated && h('span', { className: 'dshcb-tool-label' }, t('truncated')));
+    }
+
+    function terminalText(output) {
+      if (typeof output !== 'string') return '';
+      // Keep terminal output as text. Drop escape sequences, including OSC hyperlinks.
+      return output
+        .replace(/(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|$)/g, '')
+        .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+        .replace(/\x1b[ -/]*[@-~]/g, '')
+        .replace(/\r\n?/g, '\n')
+        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+    }
+
+    function TerminalRow({ terminal, t, disabled, isBusy, act }) {
+      const { id, status } = terminal;
+      const running = status === 'running';
+      const active = running || status === 'starting' || status === 'waiting';
+      const stopKey = 'terminal_stop:' + id;
+      const inputKey = 'terminal_input:' + id;
+      const stopping = isBusy(stopKey) || status === 'stopping';
+      const blockInput = disabled || stopping || isBusy(inputKey);
+      const output = terminalText(terminal.output);
+      return h('details', { className: 'dshcb-tool dshcb-terminal', open: active ? true : undefined },
+        h('summary', null,
+          h('strong', null, terminal.command || t('command')),
+          h('span', { className: 'dshcb-tool-label', role: 'status' },
+            t(terminalStatusKeys[status] ?? 'terminalUnknown'),
+            Number.isInteger(terminal.exitCode) && ' · ' + t('exit') + ' ' + terminal.exitCode)),
+        terminal.workdir && h('div', { className: 'dshcb-tool-path' }, terminal.workdir),
+        (output || terminal.truncated) && h(LiveOutput, {
+          t, label: t('terminalLog'), output: { text: output, truncated: terminal.truncated },
+        }),
+        running && terminal.inputOpen === true && h('form', {
+          className: 'dshcb-terminal-form',
+          onSubmit: async event => {
+            event.preventDefault();
+            if (blockInput) return;
+            const input = event.currentTarget.elements.terminalInput;
+            const value = input.value;
+            const result = await act('terminal_input', { id, text: value + (terminal.tty === true ? '\r' : '\n') }, inputKey);
+            if (result?.ok === true && input.value === value) input.value = '';
+          },
+        },
+        h('input', { className: 'dshcb-input', name: 'terminalInput', type: 'text',
+          'aria-label': t('terminalInput'), placeholder: t('terminalInput'),
+          autoComplete: 'off', spellCheck: false, maxLength: 2048, disabled: blockInput }),
+        button(t('terminalSend'), { type: 'submit', disabled: blockInput })),
+        active && h('div', { className: 'dshcb-actions' },
+          button(t('terminalStop'), {
+            disabled: disabled || stopping,
+            onClick: () => void act('terminal_stop', { id }, stopKey),
+          })));
     }
 
     function ToolRow({ item, t, disabled, act }) {
@@ -272,6 +343,8 @@ window.__ModuleLoader__.load({
           ? h(React.Fragment, null, h('div', { className: 'dshcb-tool-label' }, t('commandText')),
             h('pre', { className: 'dshcb-command', tabIndex: 0, 'aria-label': t('commandText') }, item.command))
           : h('code', null, item.command)),
+        item.status === 'approval' && item.terminal === true && h('p', { className: 'dshcb-hint' },
+          t(item.interactive === true ? 'terminalInteractiveApproval' : 'terminalApproval')),
         item.change && ['before', 'after'].map(side => typeof item.change[side] === 'string'
           && h('section', { key: side }, h('div', { className: 'dshcb-tool-label' }, t(side)),
             h('pre', { className: 'dshcb-command', tabIndex: 0, 'aria-label': t(side) },
@@ -395,10 +468,10 @@ window.__ModuleLoader__.load({
         wasConnected.current = connected;
       }, [snapshot, connected]);
 
-      async function request(action, data = {}) {
-        if (inFlight.current.has(action)) return null;
-        inFlight.current.add(action);
-        setBusyActions(list => list.includes(action) ? list : [...list, action]);
+      async function request(action, data = {}, key = action) {
+        if (inFlight.current.has(key)) return null;
+        inFlight.current.add(key);
+        setBusyActions(list => list.includes(key) ? list : [...list, key]);
         setError(null);
         try {
           const response = await fetch(route + action, {
@@ -414,8 +487,8 @@ window.__ModuleLoader__.load({
           setError({ code: 'operation_failed' });
           return null;
         } finally {
-          inFlight.current.delete(action);
-          setBusyActions(list => list.filter(entry => entry !== action));
+          inFlight.current.delete(key);
+          setBusyActions(list => list.filter(entry => entry !== key));
         }
       }
 
@@ -611,6 +684,15 @@ window.__ModuleLoader__.load({
           }));
       }
 
+      function terminalPanel() {
+        if (!snapshot?.terminals?.length) return null;
+        return h('section', { className: 'dshcb-terminals', 'aria-label': t('terminals') },
+          h('h2', null, t('terminals')),
+          snapshot.terminals.map(terminal => h(TerminalRow, {
+            key: terminal.id, terminal, t, isBusy, act: request, disabled: streamError,
+          })));
+      }
+
       function body() {
         return h('div', { className: 'dshcb-scroll', ref: pane, onScroll: event => {
           const el = event.currentTarget;
@@ -623,7 +705,8 @@ window.__ModuleLoader__.load({
           connected && !binding?.native && !binding?.commandToolEnabled
             && h('p', { className: 'dshcb-note' }, t('commandNeedsNewThread')),
           plan && h(PlanCard, { plan, t }),
-          feed()));
+          feed(),
+          terminalPanel()));
       }
 
       function composer() {

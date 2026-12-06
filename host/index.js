@@ -5,12 +5,14 @@ import { createLocalTools } from './local-tools.js';
 import { openNativeExecutor } from './native-server.js';
 import { connectSsh, connectNativeSsh } from './rpc.js';
 import { BridgeStore } from './store.js';
+import { createTerminalDriver } from './terminal-driver.js';
+import { createTerminalSessions } from './terminal-sessions.js';
 
 const BASE = '/api/dsh-codex-bridge';
 const LIVE_OUTPUT_CHARS = 12 * 1024;
 const LIVE_POLL_MS = 250;
 export const name = 'dsh-codex-bridge';
-export const inject = ['connection', 'profileContext', 'shell', 'subprocess'];
+export const inject = ['connection', 'profileContext', 'shell', 'subprocess', 'sandbox'];
 
 function stateEvents(bridge, signal) {
   const encoder = new TextEncoder();
@@ -73,6 +75,8 @@ async function action(bridge, actionName, request) {
       case 'new': result = await bridge.newThread(); break;
       case 'model': result = bridge.setModel(body); break;
       case 'forget': result = { removed: bridge.forgetConnection(body) }; break;
+      case 'terminal_input': await bridge.terminalInput(body.id, body.text); break;
+      case 'terminal_stop': await bridge.terminalStop(body.id); break;
     }
     return Response.json(isRecord(result) ? { ok: true, ...result } : { ok: true }, {
       headers: { 'Cache-Control': 'no-store' },
@@ -149,12 +153,21 @@ export async function runLocalShell(shell, { command, workdir, root, write, sign
 export async function apply(ctx) {
   const store = new BridgeStore(path.join(ctx.profileContext.dir, 'dsh-codex-bridge'));
   const prepare = createLocalTools({ run: options => runLocalShell(ctx.shell, options) });
-  const bridge = new CodexBridge({
+  const driver = createTerminalDriver(ctx);
+  let bridge;
+  const terminals = createTerminalSessions({
+    start: options => driver.start(options),
+    onChange: () => bridge?.terminalChanged(),
+  });
+  bridge = new CodexBridge({
     store,
+    terminals,
     saved: await store.load(),
     connect: (alias, root, signal, callbacks) => connectSsh(ctx.subprocess, alias, root, signal, callbacks),
     connectNative: async (alias, root, signal, callbacks) => {
-      const executor = await openNativeExecutor({ root, prepare, approve: callbacks.approve, signal });
+      const executor = await openNativeExecutor({
+        root, scope: { alias, workspace: root }, sessions: terminals, approve: callbacks.approve, signal,
+      });
       try {
         const { rpc, remotePort } = await connectNativeSsh(ctx.subprocess, alias, root, signal, callbacks, executor.port);
         return { rpc, register: async environmentId => {
@@ -179,7 +192,10 @@ export async function apply(ctx) {
     path: BASE + '/events', methods: ['GET'], requestBody: 'buffered',
     fetch: request => Promise.resolve(stateEvents(bridge, AbortSignal.any([request.signal, lifetime.signal]))),
   }));
-  for (const key of ['connect', 'disconnect', 'send', 'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget']) {
+  for (const key of [
+    'connect', 'disconnect', 'send', 'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget',
+    'terminal_input', 'terminal_stop',
+  ]) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: BASE + '/' + key, methods: ['POST'], requestBody: 'buffered',
       fetch: request => action(bridge, key, request),

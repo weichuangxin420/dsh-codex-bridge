@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      long_terminal:
+        description: Run the extra 185-second terminal probe
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +40,8 @@ jobs:
         run: node -e "require('node:fs').appendFileSync(process.env.GITHUB_PATH, require('node:path').join(process.env.RUNNER_TEMP, 'dsh-bridge-smoke', 'node_modules', '.bin') + '\n')"
       - name: Smoke-test the installed package in DSH
         shell: bash
+        env:
+          BRIDGE_SMOKE_LONG: ${{ inputs.long_terminal && '1' || '0' }}
         run: node scripts/smoke.mjs "${{ runner.temp }}/dsh-bridge-smoke/node_modules/@deepseek-ai/dsh/lib/bin.js" dist/*-${{ matrix.platform }}.tgz
       - uses: actions/upload-artifact@v7
         with:

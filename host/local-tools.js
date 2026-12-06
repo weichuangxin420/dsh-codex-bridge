@@ -9,6 +9,7 @@ const OUTPUT_CHARS = 12 * 1024;
 const COMMAND_BYTES = 8 * 1024;
 const COMMAND_TIMEOUT = 180;
 const MAX_COMMAND_TIMEOUT = 600;
+export const TERMINAL_TIMEOUT_SECONDS = 1800;
 const COMMAND_DISPLAY_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cf}\u2028\u2029]|\r(?!\n)/u;
 const BLOCKED = new Set(['.git', '.ssh', '.aws', '.codex', '.dsh', '.npmrc', '.netrc', 'node_modules']);
 
@@ -161,26 +162,41 @@ async function commandDirectory(directory) {
   return entry;
 }
 
-async function prepareCommand(args, root, run) {
-  const { command, path: relative = '.', timeoutSeconds = COMMAND_TIMEOUT } = args;
+async function prepareCommandSpec({ command, path: relative = '.', timeoutSeconds }, root, maxTimeout) {
   if (typeof command !== 'string' || !command.trim() || !command.isWellFormed() || Buffer.byteLength(command) > COMMAND_BYTES
     || COMMAND_DISPLAY_CONTROLS.test(command)) {
     throw new BridgeError('invalid_command', 'Use a visible shell command of at most 8 KiB.');
   }
-  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_COMMAND_TIMEOUT) {
-    throw new BridgeError('invalid_command_timeout', 'Use a whole-number timeout from 1 to 600 seconds.');
+  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > maxTimeout) {
+    throw new BridgeError('invalid_command_timeout', 'Use a whole-number timeout from 1 to ' + maxTimeout + ' seconds.');
   }
   const workdir = await resolveEntry(root, relative);
   const approvedDirectory = await commandDirectory(workdir);
   return {
-    command, workdir, timeoutSeconds, approval: true,
-    execute: async (signal, onOutput, onChunk) => {
+    command, workdir, timeoutSeconds,
+    verify: async signal => {
       await verifyEntry(root, relative, workdir, signal);
       const currentDirectory = await commandDirectory(workdir);
       if (currentDirectory.dev !== approvedDirectory.dev || currentDirectory.ino !== approvedDirectory.ino) {
         throw new BridgeError('invalid_command_directory', 'The approved working directory was replaced. Request a new approval.');
       }
       signal.throwIfAborted();
+    },
+  };
+}
+
+export function prepareTerminalCommand({ command, path, timeoutSeconds = TERMINAL_TIMEOUT_SECONDS }, root) {
+  return prepareCommandSpec({ command, path, timeoutSeconds }, root, TERMINAL_TIMEOUT_SECONDS);
+}
+
+async function prepareCommand(args, root, run) {
+  const { command, workdir, timeoutSeconds, verify } = await prepareCommandSpec(
+    { timeoutSeconds: COMMAND_TIMEOUT, ...args }, root, MAX_COMMAND_TIMEOUT,
+  );
+  return {
+    command, workdir, timeoutSeconds, approval: true,
+    execute: async (signal, onOutput, onChunk) => {
+      await verify(signal);
       const result = await run({
         command, workdir, root, signal, write: true, timeoutMs: timeoutSeconds * 1000, trustWorkspaceGit: true, onOutput,
         ...(onChunk ? { onChunk } : {}),

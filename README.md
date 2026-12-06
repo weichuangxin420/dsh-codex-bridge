@@ -32,9 +32,9 @@ With the standalone DSH CLI, run `dsh plugin --profile web add <absolute-path-to
 
 Enter the SSH alias and an absolute local project path, then select **Connect**. New profiles start with **Use native Codex tools** selected. Try asking Codex to inspect a project file, apply a small patch, and run the project's tests.
 
-- Native commands use `exec_command` through the local DSH sandbox. Review the full command and working directory before approval. The panel shows live output, then the output and exit code. Shell execution is non-interactive and uses a 180-second requested limit.
+- Native commands use `exec_command` through the local DSH sandbox with a 30-minute limit. Review the full command, working directory, and input access before approval. **Local terminal sessions** shows recent output and exit status and lets you stop a single process. When Codex requests input, you and Codex can send text to the approved process. The panel displays a plain-text log and sends input one line at a time.
 - Native `apply_patch` uses DSH's workspace filesystem. Text reads and edits are limited to 64 KiB per file, and protected paths and links are excluded. The panel shows a proposed write with the before and after text, or a separate approval for creating a directory or deleting a file. A patch affecting several paths can leave already approved changes applied if a later operation is declined.
-- **Stop turn** cancels pending approvals and running local commands and asks Codex to interrupt the turn. The SSH host can see the text and tool results sent during the conversation. The selected workspace and recent conversation are stored in the local DSH profile.
+- **Stop turn** cancels pending approvals and the commands started by that turn and asks Codex to interrupt it. A running terminal can carry on while you send another message. It stays available for that host and workspace after SSH disconnects as long as DSH is running. On reconnection, inspect the original process in **Local terminal sessions** before retrying. If DSH restarts before recording a result, the conversation marks the result as unknown. The SSH host receives the text and tool results sent during the conversation.
 
 The panel remembers recent host and workspace pairs so you can reconnect in one click. While connected you can switch the Codex model and reasoning effort, and follow the plan, reasoning stream, token usage, and account rate-limit windows. **History** shows conversations recorded by this bridge for the current SSH host, workspace, and execution mode. On upgrade, the previous active conversation is retained when available. The selected model, effort, and saved connections live in the local DSH profile.
 
@@ -50,6 +50,6 @@ To exercise a built archive in an isolated DSH profile, use the CLI entry point 
 node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.4.0-windows.tgz
 ```
 
-The CI matrix runs checks, unit tests, and the installed-package smoke test on Windows and macOS, then uploads the matching archives.
+The CI matrix runs checks, unit tests, and the installed-package smoke test on Windows and macOS, then uploads the matching archives. The smoke test sends native pipe input, checks a loopback development server from a second turn, then reconnects to the same PTY and stops it. Set `BRIDGE_SMOKE_LONG=1` to also run the 185-second command probe.
 
 MIT licensed.
