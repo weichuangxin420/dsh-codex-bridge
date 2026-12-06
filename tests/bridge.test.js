@@ -191,10 +191,11 @@ test('native connection selects the desktop environment and reuses it after reco
   await bridge.disconnect();
   await assert.rejects(bridge.connect({ alias: 'codex-vps', workspace: root }), { code: 'native_new_conversation' });
   await bridge.connect({ alias: 'codex-vps', workspace: root, native: true });
-  assert.deepEqual(server.transports.at(-1).calls.at(-1), {
-    method: 'thread/resume',
-    params: { threadId: 'thread-1', excludeTurns: true, sandbox: 'workspace-write', approvalPolicy: 'never' },
-  });
+  const { method, params } = server.transports.at(-1).calls.at(-1);
+  const { developerInstructions, ...resume } = params;
+  assert.equal(method, 'thread/resume');
+  assert.deepEqual(resume, { threadId: 'thread-1', excludeTurns: true, sandbox: 'workspace-write', approvalPolicy: 'never' });
+  assert.equal(developerInstructions, rpc.calls[1].params.developerInstructions);
   assert.deepEqual(registrations, [environments[0].environmentId, environments[0].environmentId]);
   assert.equal(bridge.snapshot().items.at(-1).text, 'Found the project.');
 });

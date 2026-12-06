@@ -31,7 +31,9 @@ const NATIVE_INSTRUCTIONS = [
   'The desktop user approves commands and file mutations. If an action is rejected, ask the user before retrying or using another tool for it.',
   'An approved terminal may outlive this turn or the cloud connection. Check the desktop result before repeating a command after a disconnect.',
 ].join(' ');
-const NATIVE_PERMISSIONS = { sandbox: 'workspace-write', approvalPolicy: 'never' };
+const NATIVE_THREAD_SETTINGS = {
+  sandbox: 'workspace-write', approvalPolicy: 'never', developerInstructions: NATIVE_INSTRUCTIONS,
+};
 
 const canceled = () => new BridgeError('canceled', 'The turn was stopped.');
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 256;
@@ -297,11 +299,10 @@ export class CodexBridge {
       }
       const response = resume
         ? await rpc.request('thread/resume', {
-          threadId: previous.threadId, excludeTurns: true, ...(native ? NATIVE_PERMISSIONS : {}),
+          threadId: previous.threadId, excludeTurns: true, ...(native ? NATIVE_THREAD_SETTINGS : {}),
         })
         : await rpc.request('thread/start', native
-          ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment],
-            ...NATIVE_PERMISSIONS }
+          ? { ...NATIVE_THREAD_SETTINGS, environments: [connection.environment] }
           : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions });
       const threadId = response?.thread?.id;
       if (!validId(threadId) || (resume && threadId !== previous.threadId)) {
@@ -513,7 +514,7 @@ export class CodexBridge {
       if (!owned) throw new BridgeError('invalid_thread', 'Choose a conversation started by this bridge for this workspace and mode.');
       if (prior.threadId !== threadId) {
         const response = await connection.rpc.request('thread/resume', {
-          threadId, excludeTurns: true, ...(prior.native === true ? NATIVE_PERMISSIONS : {}),
+          threadId, excludeTurns: true, ...(prior.native === true ? NATIVE_THREAD_SETTINGS : {}),
         }, 60_000);
         this.#assertThreadSwitch(switching);
         if (response?.thread?.id !== threadId) throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
@@ -535,7 +536,7 @@ export class CodexBridge {
     try {
       const native = prior.native === true;
       const params = native
-        ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment], ...NATIVE_PERMISSIONS }
+        ? { ...NATIVE_THREAD_SETTINGS, environments: [connection.environment] }
         : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions };
       if (prior.model) params.model = prior.model;
       const response = await connection.rpc.request('thread/start', params, 60_000);
