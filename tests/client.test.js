@@ -537,8 +537,9 @@ test('saved connections carry their policy summary into connect', async () => {
   assert.ok(containsText(view, 'On request \u00b7 Read only'));
   byText(view, 'Connect').props.onClick();
   await setImmediate();
-  const call = panel.calls.find(entry => entry.action === 'connect');
-  assert.ok(call);
+  const calls = panel.calls.filter(entry => entry.action === 'connect');
+  assert.ok(calls.length >= 2, 'the panel connects automatically and again on click');
+  const call = calls.at(-1);
   assert.equal(call.body.approvalPolicy, 'on-request');
   assert.equal(call.body.sandbox, 'read-only');
 });
@@ -961,4 +962,59 @@ test('image and notice feed items render without touching the host', () => {
   const noticeElement = find(view, element => element.props?.item?.kind === 'notice');
   assert.ok(noticeElement);
   assert.ok(containsText(noticeElement.type(noticeElement.props), 'The context has been compacted.'));
+});
+
+test('connects the last configuration automatically when the panel opens', async () => {
+  const panel = createPanel(() => success);
+  panel.update({
+    status: 'disconnected', connectionId: null, items: [],
+    binding: { alias: 'codex-vps', workspace: '/project', native: false },
+    settings: {
+      connections: [{
+        alias: 'codex-vps', workspace: '/project', native: false,
+        approvalPolicy: 'on-request', sandbox: 'read-only', model: 'gpt-6.2-astra', effort: 'high',
+      }],
+    },
+  });
+  await settle(panel, 2);
+  const calls = panel.calls.filter(entry => entry.action === 'connect');
+  assert.equal(calls.length, 1, 'only one automatic attempt per panel mount');
+  assert.equal(calls[0].body.alias, 'codex-vps');
+  assert.equal(calls[0].body.workspace, '/project');
+  assert.equal(calls[0].body.native, false);
+  assert.equal(calls[0].body.approvalPolicy, 'on-request');
+  assert.equal(calls[0].body.sandbox, 'read-only');
+  assert.equal(calls[0].body.model, 'gpt-6.2-astra');
+  assert.equal(calls[0].body.effort, 'high');
+  // Further snapshots must not start another connection attempt.
+  panel.update(connection);
+  await settle(panel, 1);
+  assert.equal(panel.calls.filter(entry => entry.action === 'connect').length, 1);
+});
+
+test('falls back to the most recent saved connection when no binding is restored', async () => {
+  const panel = createPanel(() => success);
+  panel.update({
+    status: 'disconnected', connectionId: null, binding: null, items: [],
+    settings: {
+      connections: [
+        { alias: 'mini', workspace: '/srv/mini', native: true, approvalPolicy: 'never', sandbox: 'workspace-write' },
+        { alias: 'codex-vps', workspace: '/project', native: false },
+      ],
+    },
+  });
+  await settle(panel, 2);
+  const calls = panel.calls.filter(entry => entry.action === 'connect');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.alias, 'mini');
+  assert.equal(calls[0].body.workspace, '/srv/mini');
+  assert.equal(calls[0].body.native, true);
+});
+
+test('keeps the setup card when there is no saved configuration', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({ status: 'disconnected', connectionId: null, binding: null, items: [], settings: { connections: [] } });
+  const view = await settle(panel, 2);
+  assert.equal(panel.calls.filter(entry => entry.action === 'connect').length, 0);
+  assert.ok(byText(view, 'Connect'));
 });

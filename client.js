@@ -798,6 +798,7 @@ window.__ModuleLoader__.load({
       const [threadMenu, setThreadMenu] = useState(null);
       const [mcpState, setMcpState] = useState(null);
       const seeded = useRef(false);
+      const autoConnect = useRef(null);
       const refreshedConnection = useRef(null);
       const mcpAutoLoaded = useRef(false);
       const pane = useRef(null);
@@ -897,12 +898,16 @@ window.__ModuleLoader__.load({
             const state = JSON.parse(event.data);
             if (!seeded.current) {
               seeded.current = true;
-              const mode = !state.binding || state.binding.native === true;
-              setAlias(state.binding?.alias || '');
-              setWorkspace(state.binding?.workspace || '');
+              const savedConnections = state?.settings?.connections;
+              const lastConnection = Array.isArray(savedConnections) && savedConnections.length
+                ? savedConnections[0] : null;
+              const seed = state.binding || lastConnection;
+              const mode = !seed || seed.native === true;
+              setAlias(seed?.alias || '');
+              setWorkspace(seed?.workspace || '');
               setNative(mode);
-              setApproval(state.binding?.approvalPolicy || (mode ? 'never' : 'untrusted'));
-              setSandbox(state.binding?.sandbox || 'workspace-write');
+              setApproval(seed?.approvalPolicy || (mode ? 'never' : 'untrusted'));
+              setSandbox(seed?.sandbox || 'workspace-write');
             }
             setSnapshot(state);
             setStreamError(false);
@@ -948,6 +953,36 @@ window.__ModuleLoader__.load({
         setImagePreviews([]);
         setLightbox(null);
       }, [connectionId]);
+      useEffect(() => {
+        // Opening the panel should restore the last configuration by itself instead of
+        // asking the user to press Connect again. One attempt per panel mount only, and
+        // never while a connection, reconnect, or stream failure is in flight.
+        if (autoConnect.current || !snapshot || streamError) return;
+        if (snapshot.status !== 'disconnected') return;
+        const lastSaved = Array.isArray(snapshot?.settings?.connections) && snapshot.settings.connections.length
+          ? snapshot.settings.connections[0] : null;
+        const seed = snapshot.binding || lastSaved;
+        if (!seed || !seed.alias || !seed.workspace) {
+          autoConnect.current = 'done';
+          return;
+        }
+        // The restored binding carries the conversation, but policies, model, and effort
+        // may only be recorded on the saved connection that produced it.
+        const matching = seed === lastSaved ? null
+          : (snapshot.settings?.connections ?? []).find(entry => entry
+            && entry.alias === seed.alias && entry.workspace === seed.workspace) ?? null;
+        autoConnect.current = 'attempting';
+        void connect({
+          alias: seed.alias, workspace: seed.workspace, native: seed.native === true,
+          approvalPolicy: seed.approvalPolicy ?? matching?.approvalPolicy,
+          sandbox: seed.sandbox ?? matching?.sandbox,
+          model: seed.model ?? matching?.model, effort: seed.effort ?? matching?.effort, fresh: false,
+        }).finally(() => {
+          autoConnect.current = 'done';
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [snapshot, streamError]);
+
       useEffect(() => {
         if (!connectionId) {
           refreshedConnection.current = null;
