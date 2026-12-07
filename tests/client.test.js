@@ -88,7 +88,8 @@ test('a connected panel supports missing usage, limits alone, and current-contex
   const rateLimits = { primary: { usedPercent: 12 } };
   panel.update({ ...connection, rateLimits });
   const limitsOnly = panel.render();
-  assert.ok(find(limitsOnly, element => element.children.includes('limitPrimary 12%')));
+  assert.ok(find(limitsOnly, element => element.props.className === 'dshcb-meter'));
+  assert.ok(find(limitsOnly, element => element.children.includes('12%')));
   assert.equal(find(limitsOnly, element => element.props.className === 'dshcb-chip'), undefined);
 
   const usage = {
