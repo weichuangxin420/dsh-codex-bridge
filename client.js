@@ -578,7 +578,18 @@ window.__ModuleLoader__.load({
     function errorText(t, error) {
       if (!error) return '';
       const code = error.code;
-      if (typeof code === 'string' && Object.hasOwn(en, code) && code !== 'operation_failed') return t(code);
+      if (typeof code === 'string' && Object.hasOwn(en, code) && code !== 'operation_failed') {
+        const text = t(code);
+        // Codex errors carry the actionable reason (missing rollout, expired login, ...);
+        // keep the friendly summary but never hide the host detail.
+        // Codex/SSH failures carry the actionable reason (missing rollout, expired login,
+        // unreachable host); keep the localized summary but never hide that detail.
+        const detailCodes = ['codex_error', 'codex_warning', 'turn_failed', 'connect_failed',
+          'ssh_failed', 'ssh_disconnected', 'probe_failed'];
+        const detail = typeof error.detail === 'string' ? error.detail.trim() : '';
+        if (detail && detailCodes.includes(code) && detail !== text) return text + ' ' + detail;
+        return text;
+      }
       return error.detail || t('operation_failed');
     }
 

@@ -1018,3 +1018,22 @@ test('keeps the setup card when there is no saved configuration', async () => {
   assert.equal(panel.calls.filter(entry => entry.action === 'connect').length, 0);
   assert.ok(byText(view, 'Connect'));
 });
+
+test('shows the Codex error detail next to the friendly summary', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    status: 'disconnected', connectionId: null, binding: null, items: [], settings: { connections: [] },
+    error: { code: 'codex_error', detail: 'no rollout found for thread id 01a24f4b' },
+  });
+  const view = await settle(panel, 1);
+  const text = [];
+  const walk = tree => {
+    if (typeof tree === 'string') { text.push(tree); return; }
+    if (Array.isArray(tree)) { tree.forEach(walk); return; }
+    if (tree && typeof tree === 'object') walk(tree.children);
+  };
+  walk(view);
+  const joined = text.join(' ');
+  assert.ok(joined.includes('Codex reported an error.'), 'keeps the friendly summary');
+  assert.ok(joined.includes('no rollout found for thread id 01a24f4b'), 'surfaces the host detail');
+});

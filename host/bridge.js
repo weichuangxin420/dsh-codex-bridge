@@ -119,6 +119,14 @@ function normalizeMcpServers(data) {
 }
 
 const canceled = () => new BridgeError('canceled', 'The turn was stopped.');
+function isMissingThreadError(error) {
+  if (!error || typeof error !== 'object') return false;
+  const detail = typeof error.detail === 'string' ? error.detail
+    : (typeof error.message === 'string' ? error.message : '');
+  return error.code === 'codex_error'
+    && /no rollout found|not found for thread|thread\b[^\n]*not found|unknown thread/i.test(detail);
+}
+
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 256;
 
 function sameWorkspace(left, right) {
@@ -420,37 +428,53 @@ export class CodexBridge {
         connection.environment = { environmentId, cwd: root };
       }
       const permissions = threadPermissions({ native, ...policy });
-      const response = resume
-        ? await rpc.request('thread/resume', {
-          threadId: previous.threadId, excludeTurns: true, ...permissions,
-        })
-        : await rpc.request('thread/start', native
-          ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment], ...permissions }
-          : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions, ...permissions });
+      const started = native
+        ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment], ...permissions }
+        : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions, ...permissions };
+      let response;
+      let resumed = resume;
+      if (resume) {
+        try {
+          response = await rpc.request('thread/resume', {
+            threadId: previous.threadId, excludeTurns: true, ...permissions,
+          });
+        } catch (error) {
+          if (!isMissingThreadError(error)) throw error;
+          // The saved rollout may be gone (cleaned sessions, a different Codex home, or a
+          // replaced host): start a fresh conversation instead of failing the whole connect.
+          resumed = false;
+          this.#threads = this.#threads.filter(thread => thread.threadId !== previous.threadId);
+          response = await rpc.request('thread/start', started);
+        }
+      } else {
+        response = await rpc.request('thread/start', started);
+      }
       const threadId = response?.thread?.id;
-      if (!validId(threadId) || (resume && threadId !== previous.threadId)) {
+      if (!validId(threadId) || (resumed && threadId !== previous.threadId)) {
         throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
       }
       connection.controller.signal.throwIfAborted();
+      const carried = resumed ? previous
+        : (prior?.alias === alias && prior.workspace === root ? prior : null);
       const selected = selectionFromResponse(response, {
-        model: model?.trim() ?? (resume ? previous.model : undefined),
-        effort: effort?.trim() ?? (resume && (!model || previous.model === model.trim()) ? previous.effort : undefined),
+        model: model?.trim() ?? carried?.model,
+        effort: effort?.trim() ?? ((!model || carried?.model === model.trim()) ? carried?.effort : undefined),
       });
       const thread = response?.thread;
       const threadName = typeof thread?.name === 'string' && thread.name ? thread.name.slice(0, MAX_THREAD_NAME) : null;
       const binding = {
-        ...(resume ? previous : { alias, workspace: root, threadId, scope, commandToolEnabled: !native, ...(native ? { native } : {}) }),
+        ...(resumed ? previous : { alias, workspace: root, threadId, scope, commandToolEnabled: !native, ...(native ? { native } : {}) }),
         ...selected,
         ...(policy.approvalPolicy ? { approvalPolicy: policy.approvalPolicy } : {}),
         ...(policy.sandbox ? { sandbox: policy.sandbox } : {}),
       };
-      const sameThread = resume && prior?.threadId === threadId && prior.scope === scope
+      const sameThread = resumed && prior?.threadId === threadId && prior.scope === scope
         && sameWorkspace(prior, binding);
-      const items = sameThread ? this.items : resume ? await readThreadHistory(rpc, threadId) : [];
+      const items = sameThread ? this.items : resumed ? await readThreadHistory(rpc, threadId) : [];
       connection.controller.signal.throwIfAborted();
       const meta = {
         ...emptyMeta(),
-        thread: { id: threadId, name: threadName ?? (resume ? saved.name ?? null : null), preview: '', model: selected.model ?? null,
+        thread: { id: threadId, name: threadName ?? (resumed ? saved.name ?? null : null), preview: '', model: selected.model ?? null,
           approvalPolicy: policy.approvalPolicy ?? null, sandbox: policy.sandbox ?? null },
       };
       await this.#storeThread(connection, binding, items, meta);
@@ -833,9 +857,17 @@ export class CodexBridge {
       const owned = this.#threads.find(thread => thread.threadId === threadId && sameWorkspace(thread, prior));
       if (!owned) throw new BridgeError('invalid_thread', 'Choose a conversation started by this bridge for this workspace and mode.');
       if (prior.threadId !== threadId) {
-        const response = await connection.rpc.request('thread/resume', {
-          threadId, excludeTurns: true, ...threadPermissions(prior),
-        }, 60_000);
+        let response;
+        try {
+          response = await connection.rpc.request('thread/resume', {
+            threadId, excludeTurns: true, ...threadPermissions(prior),
+          }, 60_000);
+        } catch (error) {
+          if (!isMissingThreadError(error)) throw error;
+          this.#threads = this.#threads.filter(thread => thread.threadId !== threadId);
+          await this.#persist();
+          throw new BridgeError('invalid_thread', 'This conversation no longer exists on the Codex host. Start a new conversation.');
+        }
         this.#assertThreadSwitch(switching);
         if (response?.thread?.id !== threadId) throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
         const items = await readThreadHistory(connection.rpc, threadId);

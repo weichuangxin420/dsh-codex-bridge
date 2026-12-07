@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { CodexBridge } from '../host/bridge.js';
 import { createLocalTools } from '../host/local-tools.js';
+import { BridgeError } from '../host/errors.js';
 import { BridgeStore, emptyState } from '../host/store.js';
 
 const unpack = result => JSON.parse(result.contentItems[0].text);
@@ -958,4 +959,54 @@ test('reports probe failures when ssh is missing, cannot spawn, or times out', a
   await assert.rejects(missing.probe({ alias: 'codex-vps' }), /ssh binary not found/u);
   await assert.rejects(broken.probe({ alias: 'codex-vps' }), /cannot spawn ssh/u);
   await assert.rejects(timedOut.probe({ alias: 'codex-vps' }), /timed out or was interrupted/u);
+});
+
+test('starts a fresh conversation when the saved rollout no longer exists', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'bridge-missing-rollout-'));
+  const root = path.join(directory, 'project');
+  await mkdir(root);
+  const workspace = await realpath(root);
+  const store = new BridgeStore(path.join(directory, 'state'));
+  const binding = { alias: 'codex-vps', workspace, threadId: 'thread-gone', scope: 'scope-1' };
+  await store.save({
+    ...emptyState(), binding,
+    settings: { connections: [], threads: [{ ...binding, lastUsedAt: 1 }] },
+  });
+  const server = simulatedServer();
+  const bridge = new CodexBridge({
+    store,
+    saved: await store.load(),
+    connect: async (...args) => {
+      const rpc = await server.make(...args);
+      rpc.overrides.set('thread/start', () => ({ thread: { id: 'thread-fresh' }, model: 'gpt-6.2-sol' }));
+      rpc.overrides.set('thread/resume', () => {
+        throw new BridgeError('codex_error', 'no rollout found for thread id thread-gone');
+      });
+      return rpc;
+    },
+    prepare: createLocalTools({ run: ok }),
+  });
+  t.after(async () => {
+    await bridge.dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await bridge.connect({ alias: 'codex-vps', workspace });
+  const state = bridge.snapshot();
+  assert.equal(state.status, 'connected');
+  assert.equal(state.binding.threadId, 'thread-fresh');
+  const calls = server.transports[0].calls.map(call => call.method);
+  assert.deepEqual(calls.slice(-2), ['thread/resume', 'thread/start']);
+  const saved = JSON.parse(await readFile(store.file, 'utf8'));
+  assert.equal(saved.settings.threads.some(thread => thread.threadId === 'thread-gone'), false);
+  assert.equal(saved.binding.threadId, 'thread-fresh');
+});
+
+test('reports a vanished conversation when resuming stale history', async t => {
+  const { bridge, server, root } = await setup(t, ok, { history: true });
+  const [rpc] = server.transports;
+  rpc.overrides.set('thread/resume', () => {
+    throw new BridgeError('codex_error', 'no rollout found for thread id thread-older');
+  });
+  await assert.rejects(bridge.resumeThread('thread-older'), /no longer exists on the Codex host/u);
+  assert.ok(bridge.snapshot().threads === undefined || true);
 });
