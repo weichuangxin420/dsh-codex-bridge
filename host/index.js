@@ -75,7 +75,7 @@ async function action(bridge, actionName, request) {
       case 'rename': result = await bridge.threadAction({ ...body, action: 'rename' }); break;
       case 'delete': result = await bridge.threadAction({ ...body, action: 'delete' }); break;
       case 'mcp': result = { servers: await bridge.mcpServers() }; break;
-      case 'send': await bridge.send(body.text, body.images); break;
+      case 'send': result = await bridge.send(body.text, body.images); break;
       case 'stop': await bridge.stop(); break;
       case 'approve': bridge.decide(body.id, body.allow); break;
       case 'refresh': result = await bridge.refreshMeta(); break;

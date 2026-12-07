@@ -60,6 +60,14 @@ function validSandbox(value) {
   return value === undefined || (typeof value === 'string' && SANDBOXES.includes(value));
 }
 
+function sandboxModeFromPolicy(policy) {
+  if (!isRecord(policy)) return undefined;
+  if (policy.type === 'readOnly') return 'read-only';
+  if (policy.type === 'workspaceWrite') return 'workspace-write';
+  if (policy.type === 'dangerFullAccess') return 'danger-full-access';
+  return undefined;
+}
+
 function sandboxPolicyFor(sandbox) {
   if (sandbox === 'read-only') return { type: 'readOnly' };
   if (sandbox === 'danger-full-access') return { type: 'dangerFullAccess' };
@@ -105,7 +113,8 @@ function normalizeMcpServers(data) {
       name: entry.name.slice(0, 120),
       runtimeStatus: typeof entry.runtimeStatus === 'string' ? entry.runtimeStatus.slice(0, 40) : 'notStarted',
       authStatus: typeof entry.authStatus === 'string' ? entry.authStatus.slice(0, 40) : null,
-      toolCount: Array.isArray(entry.tools) ? entry.tools.length : 0,
+      toolCount: Array.isArray(entry.tools) ? entry.tools.length
+        : isRecord(entry.tools) ? Object.keys(entry.tools).length : 0,
     }));
 }
 
@@ -237,6 +246,8 @@ export class CodexBridge {
   #switching;
   #threads;
   #reconnect;
+  #reconnectDelays;
+  #reconnectMax;
   #manualDisconnect = false;
   #archived = new Set();
   #running = new Map();
@@ -247,7 +258,11 @@ export class CodexBridge {
   #disposed = false;
   #shutdown;
 
-  constructor({ connect, connectNative, prepare, store, saved, subprocess }) {
+  constructor({ connect, connectNative, prepare, store, saved, subprocess,
+    reconnectDelays = RECONNECT_DELAYS, reconnectMax = RECONNECT_MAX }) {
+    this.#reconnectDelays = Array.isArray(reconnectDelays) && reconnectDelays.length
+      ? reconnectDelays.filter(delay => Number.isFinite(delay) && delay >= 0) : [...RECONNECT_DELAYS];
+    this.#reconnectMax = Number.isInteger(reconnectMax) && reconnectMax > 0 ? reconnectMax : RECONNECT_MAX;
     this.openTransport = connect;
     this.subprocess = subprocess ?? null;
     this.openNativeTransport = connectNative;
@@ -290,7 +305,7 @@ export class CodexBridge {
       busy: !!this.#turn,
       switching: !!this.#switching,
       reconnect: this.#reconnect
-        ? { attempt: this.#reconnect.attempt, maxAttempts: RECONNECT_MAX, delayMs: this.#reconnect.delayMs ?? 0 }
+        ? { attempt: this.#reconnect.attempt, maxAttempts: this.#reconnectMax, delayMs: this.#reconnect.delayMs ?? 0 }
         : null,
       binding,
       error: this.error,
@@ -460,10 +475,11 @@ export class CodexBridge {
     const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false };
     this.#turn = turn;
     this.error = null;
-    for (const attachment of attachments) {
-      this.#add({ id: randomUUID(), kind: 'image', name: attachment.name, mime: attachment.mime,
-        size: attachment.size, url: attachment.dataUrl });
-    }
+    const imageItems = attachments.map(attachment => {
+      const item = { id: randomUUID(), kind: 'image', name: attachment.name, mime: attachment.mime, size: attachment.size };
+      this.#add(item);
+      return item;
+    });
     this.#add({ id: randomUUID(), kind: 'user', text: message });
     this.#threads = this.#rememberThread(this.binding, this.items, this.meta);
     try {
@@ -488,6 +504,11 @@ export class CodexBridge {
         turn.id ??= result.turn.id;
         if (turn.controller.signal.aborted) await this.#interrupt(turn);
       }
+      return {
+        images: imageItems.map((item, index) => ({
+          id: item.id, name: item.name, mime: item.mime, size: item.size, preview: attachments[index].dataUrl,
+        })),
+      };
     } catch (error) {
       if (this.#turn === turn) {
         this.#endTurn(turn, { status: turn.controller.signal.aborted ? 'interrupted' : 'failed', error: error.message });
@@ -606,15 +627,25 @@ export class CodexBridge {
     sshArguments('ssh', alias.trim());
     const subprocess = this.subprocess;
     if (!subprocess) throw new BridgeError('probe_unavailable', 'Connection probing is unavailable in this profile.');
-    const executable = await subprocess.resolveExecutable('ssh');
-    const handle = subprocess.spawn({
-      argv: [executable, '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no',
-        '-o', 'ConnectTimeout=10', '-o', 'ClearAllForwardings=yes', alias.trim(), SSH_PROBE],
-      cwd: process.cwd(),
-      stdio: { stdin: 'ignore', stdout: { maxBytes: 64 * 1024 }, stderr: { maxBytes: 8 * 1024 } },
-      graceMs: 1000,
-      signal: AbortSignal.timeout(PROBE_TIMEOUT),
-    });
+    let executable;
+    try {
+      executable = await subprocess.resolveExecutable('ssh');
+    } catch (error) {
+      throw new BridgeError('probe_failed', (error?.message || 'OpenSSH is unavailable.').slice(0, 600));
+    }
+    let handle;
+    try {
+      handle = subprocess.spawn({
+        argv: [executable, '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no',
+          '-o', 'ConnectTimeout=10', '-o', 'ClearAllForwardings=yes', alias.trim(), SSH_PROBE],
+        cwd: process.cwd(),
+        stdio: { stdin: 'ignore', stdout: { maxBytes: 64 * 1024 }, stderr: { maxBytes: 8 * 1024 } },
+        graceMs: 1000,
+        signal: AbortSignal.timeout(PROBE_TIMEOUT),
+      });
+    } catch (error) {
+      throw new BridgeError('probe_failed', (error?.message || 'The SSH probe could not start.').slice(0, 600));
+    }
     let outcome;
     try {
       outcome = await handle.done;
@@ -624,8 +655,9 @@ export class CodexBridge {
     const stdout = handle.collected?.stdout?.readFrom(0)?.text ?? '';
     const stderr = handle.collected?.stderr?.readFrom(0)?.text ?? '';
     if (outcome.exitCode !== 0) {
-      throw new BridgeError('probe_failed',
-        (stderr.trim() || 'SSH exited with code ' + outcome.exitCode + '.').slice(0, 600));
+      const fallback = outcome.exitCode === null || outcome.exitCode === undefined
+        ? 'The SSH probe timed out or was interrupted.' : 'SSH exited with code ' + outcome.exitCode + '.';
+      throw new BridgeError('probe_failed', (stderr.trim() || fallback).slice(0, 600));
     }
     const read = key => new RegExp('__(?:' + key + ')__=([^\\n]*)', 'u').exec(stdout)?.[1]?.trim() ?? '';
     const version = read('VERSION');
@@ -709,6 +741,9 @@ export class CodexBridge {
       return {};
     }
     if (action === 'archive' || action === 'unarchive') {
+      if (action === 'archive' && this.binding.threadId === threadId) {
+        throw new BridgeError('invalid_thread', 'Start another conversation before archiving this one.');
+      }
       try {
         await connection.rpc.request(action === 'archive' ? 'thread/archive' : 'thread/unarchive', { threadId }, 30_000);
       } catch (error) {
@@ -953,7 +988,7 @@ export class CodexBridge {
   #reconnectStep() {
     const state = this.#reconnect;
     if (!state) return;
-    if (state.attempt >= RECONNECT_MAX) {
+    if (state.attempt >= this.#reconnectMax) {
       this.#reconnect = null;
       this.error = { code: 'reconnect_failed', detail: 'The SSH connection could not be restored.',
         hint: 'Check the host alias and the network, then connect again.' };
@@ -961,7 +996,7 @@ export class CodexBridge {
       return;
     }
     state.attempt += 1;
-    state.delayMs = RECONNECT_DELAYS[Math.min(state.attempt - 1, RECONNECT_DELAYS.length - 1)];
+    state.delayMs = this.#reconnectDelays[Math.min(state.attempt - 1, this.#reconnectDelays.length - 1)];
     this.#emit();
     state.timer = setTimeout(() => { void this.#reconnectAttempt(state); }, state.delayMs);
     state.timer.unref?.();
@@ -982,10 +1017,20 @@ export class CodexBridge {
         this.#emit();
       }
     } catch (error) {
-      if (this.#reconnect !== state) return;
-      if (state.attempt >= RECONNECT_MAX) {
+      if (this.#disposed || this.#manualDisconnect) return;
+      // connect() cancels any scheduled retry; this attempt owns the loop, so restore it.
+      if (this.#reconnect !== state) {
+        if (this.#connection) return;
+        this.#reconnect = state;
+      }
+      if (state.attempt >= this.#reconnectMax) {
         this.#reconnect = null;
-        this.error = describe(error, 'reconnect_failed');
+        this.error = {
+          code: 'reconnect_failed',
+          detail: typeof error?.message === 'string' && error.message
+            ? error.message.slice(0, 600) : 'The connection could not be restored.',
+          hint: 'Check the SSH host and the network, then connect again.',
+        };
         this.#emit();
       } else {
         this.#reconnectStep();
@@ -1028,9 +1073,8 @@ export class CodexBridge {
       if (typeof threadSettings.approvalPolicy === 'string' && validApproval(threadSettings.approvalPolicy)) {
         next.approvalPolicy = threadSettings.approvalPolicy;
       }
-      if (typeof threadSettings.sandbox === 'string' && validSandbox(threadSettings.sandbox)) {
-        next.sandbox = threadSettings.sandbox;
-      }
+      const sandboxMode = sandboxModeFromPolicy(threadSettings.sandboxPolicy);
+      if (sandboxMode) next.sandbox = sandboxMode;
       if (next.model === binding.model && next.effort === binding.effort
         && next.approvalPolicy === binding.approvalPolicy && next.sandbox === binding.sandbox) return;
       this.binding = next;

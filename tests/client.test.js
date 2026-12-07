@@ -262,7 +262,12 @@ test('a failed connection test shows the host message and hint', async () => {
 });
 
 test('pasted images become removable chips and are sent with the message payload', async () => {
-  const panel = createPanel(() => success, { translations: true });
+  const panel = createPanel(action => action === 'send'
+    ? jsonResponse({
+      ok: true,
+      images: [{ id: 'img-1', name: 'shot.png', mime: 'image/png', size: 2048, preview: 'data:image/png;base64,SENT' }],
+    })
+    : success, { translations: true });
   panel.update(connection);
   let view = panel.render();
   const textarea = find(view, element => element.type === 'textarea');
@@ -286,6 +291,20 @@ test('pasted images become removable chips and are sent with the message payload
   });
   assert.equal(find(view, element => element.props?.className === 'dshcb-attachment-thumb'), undefined);
   assert.match(find(view, element => element.type === 'textarea').props.value, /^\s*$/);
+
+  // The send response carries the preview data URL; the SSE snapshot only has the id.
+  panel.update({
+    ...connection,
+    items: [{ id: 'img-1', kind: 'image', name: 'shot.png', mime: 'image/png', size: 2048 }],
+  });
+  view = panel.render();
+  const feedImage = find(view, element => element.props?.item?.id === 'img-1');
+  assert.equal(feedImage.props.preview, 'data:image/png;base64,SENT');
+  const rendered = feedImage.type(feedImage.props);
+  const img = find(rendered, element => element.type === 'img');
+  assert.ok(img);
+  assert.equal(img.props.src, 'data:image/png;base64,SENT');
+  assert.equal(find(rendered, element => element.props?.className === 'dshcb-image-placeholder'), undefined);
 });
 
 test('dropped files and the file picker attach images, and a chip can be removed', async () => {
@@ -726,6 +745,8 @@ test('history rows fork conversations and only allow deleting other sessions', a
   byAria(currentRow, 'More actions').props.onClick();
   view = panel.render();
   assert.equal(containsText(byClass(view, 'dshcb-thread-menu'), 'Delete'), false);
+  // The host rejects archiving the open conversation, so the action is hidden too.
+  assert.equal(containsText(byClass(view, 'dshcb-thread-menu'), 'Archive'), false);
 
   byText(view, 'Fork conversation').props.onClick();
   view = await settle(panel, 1);
@@ -739,6 +760,7 @@ test('history rows fork conversations and only allow deleting other sessions', a
     .find(row => containsText(row, 'Older conversation'));
   byAria(secondRow, 'More actions').props.onClick();
   view = panel.render();
+  assert.ok(containsText(byClass(view, 'dshcb-thread-menu'), 'Archive'));
   byText(view, 'Delete').props.onClick();
   view = panel.render();
   assert.ok(containsText(view, 'Delete this conversation?'));
@@ -806,6 +828,89 @@ test('persisted image items without a data URL render a labelled placeholder', (
   assert.ok(containsText(rendered, 'history.png'));
   assert.ok(containsText(rendered, '2 KB'));
   assert.ok(containsText(rendered, 'no-size.png'));
+});
+
+test('clicking an image opens an inline lightbox that closes on button, backdrop, and reconnect', async () => {
+  const panel = createPanel(action => action === 'send'
+    ? jsonResponse({
+      ok: true,
+      images: [{ id: 'img-1', name: 'shot.png', mime: 'image/png', size: 2048, preview: 'data:image/png;base64,SENT' }],
+    })
+    : success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  find(view, element => element.type === 'textarea').props.onChange({ target: { value: 'with image' } });
+  view = panel.render();
+  find(view, element => element.type === 'form' && element.props.className === 'dshcb-composer')
+    .props.onSubmit({ preventDefault() {} });
+  view = await settle(panel, 1);
+  panel.update({
+    ...connection,
+    items: [{ id: 'img-1', kind: 'image', name: 'shot.png', mime: 'image/png', size: 2048 }],
+  });
+  view = panel.render();
+
+  const openImageButton = current => {
+    const imageElement = find(current, element => element.props?.item?.id === 'img-1');
+    const imageTree = imageElement.type(imageElement.props);
+    return find(imageTree, element => element.type === 'button'
+      && element.props.className === 'dshcb-image-open');
+  };
+  openImageButton(view).props.onClick();
+  view = panel.render();
+  const lightbox = byClass(view, 'dshcb-lightbox');
+  assert.ok(lightbox);
+  const big = find(lightbox, element => element.type === 'img' && element.props.className === 'dshcb-lightbox-image');
+  assert.equal(big.props.src, 'data:image/png;base64,SENT');
+
+  byAria(view, 'Close').props.onClick();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-lightbox'), undefined);
+
+  openImageButton(view).props.onClick();
+  view = panel.render();
+  byClass(view, 'dshcb-lightbox').props.onClick();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-lightbox'), undefined);
+
+  // Dropping the link closes the lightbox instead of floating over the reconnect banner.
+  openImageButton(view).props.onClick();
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-lightbox'));
+  panel.update({
+    status: 'reconnecting', connectionId: null, items: [], reconnect: { attempt: 1, maxAttempts: 5, delayMs: 1000 },
+    binding: connection.binding,
+  });
+  view = await settle(panel, 1);
+  assert.equal(byClass(view, 'dshcb-lightbox'), undefined);
+});
+
+test('image previews keep only the latest eight entries', async () => {
+  const images = Array.from({ length: 9 }, (_, index) => ({
+    id: 'p' + (index + 1), name: 'img-' + (index + 1) + '.png', mime: 'image/png', size: 1024,
+    preview: 'data:image/png;base64,P' + (index + 1),
+  }));
+  const panel = createPanel(action => action === 'send' ? jsonResponse({ ok: true, images }) : success,
+    { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  find(view, element => element.type === 'textarea').props.onChange({ target: { value: 'nine images' } });
+  view = panel.render();
+  find(view, element => element.type === 'form' && element.props.className === 'dshcb-composer')
+    .props.onSubmit({ preventDefault() {} });
+  view = await settle(panel, 1);
+  panel.update({
+    ...connection,
+    items: images.map(entry => ({ id: entry.id, kind: 'image', name: entry.name, mime: 'image/png', size: entry.size })),
+  });
+  view = panel.render();
+  const rendered = findAll(view, element => element.props?.item?.kind === 'image')
+    .map(element => element.type(element.props));
+  assert.equal(findAll(rendered, element => element.type === 'img').length, 8);
+  assert.equal(findAll(rendered, element => element.props?.className === 'dshcb-image-placeholder').length, 1);
+  // The oldest preview is the one that was dropped.
+  assert.ok(containsText(rendered, 'img-1.png'));
+  assert.equal(containsText(rendered, 'img-2.png'), false);
 });
 
 test('host error codes have localized copy and unknown codes fall back to the host detail', async () => {

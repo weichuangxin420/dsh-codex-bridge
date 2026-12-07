@@ -48,7 +48,7 @@ Reconnecting to the same host and project resumes the saved thread in its origin
 
 ### Attach images
 
-Attach images to a message in any of three ways: paste from the clipboard (Ctrl+V, or Cmd+V on macOS), drag files onto the composer, or use the **Attach image** button. PNG, JPEG, WebP, and GIF images are supported. A message can carry up to four images, each 4 MB or smaller, and 10 MB in total; the panel explains when a file is not an image, an image is too large, or more than four are attached. Selected images appear as chips with the file name and size, and each can be removed before sending. Images can be sent without text. In the conversation, images render as thumbnails that open in a new tab when clicked.
+Attach images to a message in any of three ways: paste from the clipboard (Ctrl+V, or Cmd+V on macOS), drag files onto the composer, or use the **Attach image** button. PNG, JPEG, WebP, and GIF images are supported. A message can carry up to four images, each 4 MB or smaller, and 10 MB in total; the panel explains when a file is not an image, an image is too large, or more than four are attached. Selected images appear as chips with the file name and size, and each can be removed before sending. Images can be sent without text. In the conversation, images you send in the current session render as thumbnails; click one to enlarge it inside the panel, and click again (or press Esc) to close it. After a restart the thumbnail becomes a labeled placeholder, as image data is not stored on disk.
 
 ### Approval and sandbox policies
 
@@ -57,7 +57,7 @@ The **Approval** and **Sandbox** controls in the toolbar set the Codex approval 
 - Approval: **Untrusted**, **On request**, or **Never**.
 - Sandbox: **Read only**, **Workspace write**, or **Full access**.
 
-Changes take effect immediately and show a **Policy updated** confirmation; an unsupported or invalid change shows an error. **Full access** asks for confirmation first, because it allows Codex to write anywhere on this computer when it runs local tools. In native mode the approval control is disabled and fixed to **Never**, because DSH handles tool approvals itself, and **Workspace write** is the only sandbox option. Compatibility mode supports every approval policy and sandbox policy. Saved connections record the policies in use and show a summary such as `Never · Workspace write`.
+Changes take effect immediately and show a **Policy updated** confirmation; an unsupported or invalid change shows an error. **Full access** asks for confirmation first; it relaxes Codex's own sandbox policy for the conversation, while local tools still execute inside the DSH shell sandbox for this profile. In native mode the approval control is disabled and fixed to **Never**, because DSH handles tool approvals itself, and **Workspace write** is the only sandbox option. Compatibility mode supports every approval policy and sandbox policy. Saved connections record the policies in use and show a summary such as `Never · Workspace write`.
 
 ### Slash commands
 

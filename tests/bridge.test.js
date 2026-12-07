@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -66,7 +66,8 @@ function simulatedServer() {
         if (method === 'thread/compact/start') return {};
         if (method === 'mcpServerStatus/list') {
           return { data: [
-            { name: 'github', runtimeStatus: 'connected', authStatus: 'oAuth', tools: [{ name: 'search' }] },
+            { name: 'github', runtimeStatus: 'connected', authStatus: 'oAuth',
+              tools: { search: {}, issues: {} } },
             { name: 'docs', runtimeStatus: 'failed', authStatus: 'unknown' },
           ] };
         }
@@ -655,13 +656,17 @@ test('attaches images to a turn and rejects invalid or oversized attachments', a
   const dataUrl = 'data:image/png;base64,' + pixel;
   const sending = bridge.send('look at this', [{ name: 'pixel.png', mime: 'image/png', dataUrl }]);
   await until(bridge, state => state.items.some(item => item.kind === 'image'));
-  await sending;
+  const sent = await sending;
+  assert.equal(sent.images.length, 1);
+  assert.equal(sent.images[0].preview, dataUrl);
   const turn = rpc.calls.find(call => call.method === 'turn/start');
   assert.deepEqual(turn.params.input, [
     { type: 'text', text: 'look at this', text_elements: [] },
     { type: 'image', url: dataUrl, detail: 'auto' },
   ]);
-  assert.ok(bridge.snapshot().items.some(item => item.kind === 'image' && item.name === 'pixel.png'));
+  const imageItem = bridge.snapshot().items.find(item => item.kind === 'image' && item.name === 'pixel.png');
+  assert.ok(imageItem);
+  assert.equal(imageItem.url, undefined);
   rpc.reply('ok');
   await until(bridge, state => !state.busy);
   await assert.rejects(bridge.send('x', [{ dataUrl: 'data:image/png;base64,@@' }]), /PNG, JPEG/u);
@@ -712,7 +717,7 @@ test('lists MCP servers and exposes them in the snapshot', async t => {
   const { bridge } = await setup(t, ok);
   const servers = await bridge.mcpServers();
   assert.deepEqual(servers, [
-    { name: 'github', runtimeStatus: 'connected', authStatus: 'oAuth', toolCount: 1 },
+    { name: 'github', runtimeStatus: 'connected', authStatus: 'oAuth', toolCount: 2 },
     { name: 'docs', runtimeStatus: 'failed', authStatus: 'unknown', toolCount: 0 },
   ]);
   assert.deepEqual(bridge.snapshot().mcp, servers);
@@ -777,4 +782,180 @@ test('probes the remote host for the Codex version and login state', async t => 
   fail = true;
   await assert.rejects(bridge.probe({ alias: 'codex-vps' }), /Connection refused/u);
   await assert.rejects(bridge.probe({ alias: 'bad alias' }), /SSH host alias/u);
+});
+
+test('keeps retrying after a failed reconnect attempt', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'bridge-retry-'));
+  const root = path.join(directory, 'project');
+  await mkdir(root);
+  const store = new BridgeStore(path.join(directory, 'state'));
+  await store.save({
+    ...emptyState(),
+    binding: { alias: 'codex-vps', workspace: await realpath(root), threadId: 'thread-1', scope: 'scope-1' },
+  });
+  const transports = [];
+  let attempts = 0;
+  const bridge = new CodexBridge({
+    store,
+    saved: await store.load(),
+    reconnectDelays: [50],
+    reconnectMax: 10,
+    connect: async (_alias, _workspace, _signal, hooks) => {
+      attempts += 1;
+      if (attempts > 1) throw new Error('ssh is down');
+      const rpc = {
+        calls: [],
+        async request(method) {
+          if (method === 'initialize') return {};
+          if (method === 'thread/resume') return { thread: { id: 'thread-1' }, model: 'gpt-6.2-sol' };
+          return {};
+        },
+        notify() {},
+        close(error) { hooks.close?.(error); },
+        async waitForExit() {},
+      };
+      transports.push(rpc);
+      return rpc;
+    },
+    prepare: createLocalTools({ run: ok }),
+  });
+  t.after(async () => {
+    await bridge.dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await bridge.connect({ alias: 'codex-vps', workspace: root });
+  transports[0].close(new Error('ssh reset'));
+  await new Promise(resolve => setTimeout(resolve, 120));
+  const state = bridge.snapshot();
+  assert.ok(attempts >= 2, 'a reconnect attempt was made');
+  assert.equal(state.status, 'reconnecting');
+  assert.ok(state.reconnect && state.reconnect.attempt >= 2);
+});
+
+test('keeps snapshots free of image data URLs and returns previews from send', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const rpc = server.transports[0];
+  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const dataUrl = 'data:image/png;base64,' + pixel;
+  const sending = bridge.send('', [{ name: 'p.png', mime: 'image/png', dataUrl }]);
+  await until(bridge, state => state.items.filter(item => item.kind === 'image').length >= 1);
+  const sent = await sending;
+  rpc.reply('ok');
+  await until(bridge, state => !state.busy);
+  const serialized = JSON.stringify(bridge.snapshot());
+  assert.equal(serialized.includes('data:image/png;base64'), false);
+  assert.equal(sent.images[0].preview, dataUrl);
+  const persisted = JSON.stringify(await storeSnapshot(bridge));
+  assert.equal(persisted.includes('data:image'), false);
+});
+
+async function storeSnapshot(bridge) {
+  await bridge.store.settled();
+  const file = await readFile(bridge.store.file, 'utf8');
+  return JSON.parse(file);
+}
+
+
+test('reports reconnect_failed after exhausting every attempt', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'bridge-giveup-'));
+  const root = path.join(directory, 'project');
+  await mkdir(root);
+  const store = new BridgeStore(path.join(directory, 'state'));
+  await store.save({
+    ...emptyState(),
+    binding: { alias: 'codex-vps', workspace: await realpath(root), threadId: 'thread-1', scope: 'scope-1' },
+  });
+  const transports = [];
+  let attempts = 0;
+  const bridge = new CodexBridge({
+    store,
+    saved: await store.load(),
+    reconnectDelays: [5],
+    reconnectMax: 3,
+    connect: async (_alias, _workspace, _signal, hooks) => {
+      attempts += 1;
+      if (attempts > 1) throw new Error('ssh is down');
+      const rpc = {
+        calls: [],
+        async request(method) {
+          if (method === 'initialize') return {};
+          if (method === 'thread/resume') return { thread: { id: 'thread-1' }, model: 'gpt-6.2-sol' };
+          return {};
+        },
+        notify() {},
+        close(error) { hooks.close?.(error); },
+        async waitForExit() {},
+      };
+      transports.push(rpc);
+      return rpc;
+    },
+    prepare: createLocalTools({ run: ok }),
+  });
+  t.after(async () => {
+    await bridge.dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await bridge.connect({ alias: 'codex-vps', workspace: root });
+  transports[0].close(new Error('ssh reset'));
+  await new Promise(resolve => setTimeout(resolve, 250));
+  const state = bridge.snapshot();
+  assert.equal(state.status, 'disconnected');
+  assert.equal(state.reconnect, null);
+  assert.equal(state.error?.code, 'reconnect_failed');
+  assert.ok(attempts >= 3);
+});
+
+test('adopts the sandbox mode echoed by thread settings', async t => {
+  const { bridge, server } = await setup(t, ok);
+  server.transports[0].event('thread/settings/updated', {
+    threadId: 'thread-1',
+    threadSettings: { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'untrusted' },
+  });
+  const state = bridge.snapshot();
+  assert.equal(state.binding.sandbox, 'read-only');
+  assert.equal(state.binding.approvalPolicy, 'untrusted');
+});
+
+test('refuses to archive the active conversation', async t => {
+  const { bridge } = await setup(t, ok);
+  await assert.rejects(bridge.threadAction({ threadId: 'thread-1', action: 'archive' }), /another conversation/u);
+});
+
+test('reports probe failures when ssh is missing, cannot spawn, or times out', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'bridge-probe-fail-'));
+  const store = new BridgeStore(path.join(directory, 'state'));
+  const saved = await store.load();
+  const make = subprocess => new CodexBridge({
+    connect: async () => { throw new Error('unused'); },
+    prepare: createLocalTools({ run: ok }),
+    store,
+    saved,
+    subprocess,
+  });
+  const missing = make({
+    resolveExecutable: async () => { throw new Error('ssh binary not found'); },
+    spawn: () => { throw new Error('should not spawn'); },
+  });
+  const broken = make({
+    resolveExecutable: async () => 'ssh',
+    spawn: () => { throw new Error('cannot spawn ssh'); },
+  });
+  const timedOut = make({
+    resolveExecutable: async () => 'ssh',
+    spawn: () => ({
+      collected: { stdout: { readFrom: () => ({ text: '' }) }, stderr: { readFrom: () => ({ text: '' }) } },
+      done: Promise.resolve({ exitCode: null, signal: null }),
+      terminate() {},
+      waitForExit: async () => true,
+    }),
+  });
+  t.after(async () => {
+    await missing.dispose();
+    await broken.dispose();
+    await timedOut.dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await assert.rejects(missing.probe({ alias: 'codex-vps' }), /ssh binary not found/u);
+  await assert.rejects(broken.probe({ alias: 'codex-vps' }), /cannot spawn ssh/u);
+  await assert.rejects(timedOut.probe({ alias: 'codex-vps' }), /timed out or was interrupted/u);
 });

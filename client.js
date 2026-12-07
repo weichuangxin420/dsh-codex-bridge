@@ -58,7 +58,7 @@ window.__ModuleLoader__.load({
       sandboxReadOnly: 'Read only', sandboxWorkspaceWrite: 'Workspace write', sandboxDangerFullAccess: 'Full access',
       approvalNativeLocked: 'Native mode delegates tool approvals to DSH.',
       dangerConfirmTitle: 'Allow full disk writes?',
-      dangerConfirmBody: 'Codex will be allowed to write anywhere on this computer when it runs local tools. Continue?',
+      dangerConfirmBody: 'Codex will relax its own sandbox policy for this conversation. Local tools still run inside the DSH shell sandbox. Continue?',
       confirm: 'Allow', cancel: 'Cancel', policySaved: 'Policy updated',
       attachImage: 'Attach image', image: 'Image', imageRemove: 'Remove image',
       imageTooLarge: 'Each image must be 4 MB or smaller (10 MB total).',
@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
       sandboxReadOnly: '只读', sandboxWorkspaceWrite: '工作区写入', sandboxDangerFullAccess: '完全访问',
       approvalNativeLocked: '原生模式下由 DSH 工具审批接管。',
       dangerConfirmTitle: '允许全盘写入？',
-      dangerConfirmBody: '允许 Codex 在本机全盘写。继续？',
+      dangerConfirmBody: 'Codex 将在本会话内放宽自身沙箱策略；本机命令仍受 DSH shell 沙箱约束。继续？',
       confirm: '允许', cancel: '取消', policySaved: '策略已更新',
       attachImage: '添加图片', image: '图片', imageRemove: '移除图片',
       imageTooLarge: '每张图片不能超过 4 MB（总计 10 MB）。',
@@ -446,6 +446,10 @@ window.__ModuleLoader__.load({
       '.dshcb-image-placeholder svg{flex:none;color:var(--cb-accent);}',
       '.dshcb-image-placeholder-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
       '.dshcb-image-placeholder-size{flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-lightbox{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;padding:28px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 68%,transparent);backdrop-filter:blur(3px);animation:dshcb-fade .16s ease;cursor:zoom-out;}',
+      '.dshcb-lightbox-image{max-width:min(94%,1100px);max-height:88%;border-radius:10px;box-shadow:0 24px 64px rgba(0,0,0,.45);cursor:zoom-out;animation:dshcb-in .16s ease;}',
+      '.dshcb-lightbox-close{position:absolute;top:14px;right:16px;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cb-line-strong) 70%,transparent);background:color-mix(in srgb,var(--dsw-alias-bg-base,Canvas) 82%,transparent);color:var(--dsw-alias-label-primary);font-size:18px;line-height:1;cursor:pointer;}',
+      '.dshcb-lightbox-close:hover{border-color:var(--cb-accent);color:var(--cb-accent);}',
       '.dshcb-compose-area{position:relative;width:min(100%,800px);margin:0 auto;}',
       '.dshcb-compose-area .dshcb-composer{width:100%;}',
       '.dshcb-compose-box[data-dragging="true"]{border-color:var(--cb-accent);background:var(--cb-soft);box-shadow:0 0 0 3px color-mix(in srgb,var(--cb-accent) 18%,transparent);}',
@@ -602,19 +606,13 @@ window.__ModuleLoader__.load({
       return labels[value] ? t(labels[value]) : (value || '\u2014');
     }
 
-    function openImage(url) {
-      if (typeof url !== 'string' || !url) return;
-      if (typeof window !== 'undefined' && typeof window.open === 'function') {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      }
-    }
-
-    function FeedImage({ item, t }) {
+    function FeedImage({ item, t, preview, onOpen }) {
       const caption = item.name || t('image');
-      const url = typeof item.url === 'string' ? item.url : '';
+      // The host persists image items without their data URL; live previews come from the
+      // send response and are looked up by item id.
+      const url = (typeof item.url === 'string' && item.url) || (typeof preview === 'string' ? preview : '');
       if (!url) {
-        // Persisted history drops the data URL so state.json stays small; show a labelled
-        // chip instead of an <img> with an undefined source.
+        // Restored history shows a labelled chip instead of an <img> with an undefined source.
         const size = formatBytes(Number(item.size));
         return h('div', { className: 'dshcb-image-row' },
           h('span', { className: 'dshcb-image-placeholder', title: caption },
@@ -625,7 +623,8 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dshcb-image-row' },
         h('button', {
           type: 'button', className: 'dshcb-image-open', title: caption,
-          'aria-label': t('image') + ': ' + caption, onClick: () => openImage(url),
+          'aria-label': t('image') + ': ' + caption,
+          onClick: typeof onOpen === 'function' ? () => onOpen(url) : undefined,
         }, h('img', { className: 'dshcb-image-thumb', src: url, alt: caption })));
     }
 
@@ -794,6 +793,8 @@ window.__ModuleLoader__.load({
       const [paletteIndex, setPaletteIndex] = useState(0);
       const [paletteDismissed, setPaletteDismissed] = useState(false);
       const [statusOpen, setStatusOpen] = useState(false);
+      const [imagePreviews, setImagePreviews] = useState([]);
+      const [lightbox, setLightbox] = useState(null);
       const [threadMenu, setThreadMenu] = useState(null);
       const [mcpState, setMcpState] = useState(null);
       const seeded = useRef(false);
@@ -914,15 +915,16 @@ window.__ModuleLoader__.load({
       }, []);
 
       useEffect(() => {
-        if ((!statusOpen && !confirm) || typeof document === 'undefined') return;
+        if ((!statusOpen && !confirm && !lightbox) || typeof document === 'undefined') return;
         const dismiss = event => {
           if (event.key !== 'Escape') return;
           setStatusOpen(false);
           setConfirm(null);
+          setLightbox(null);
         };
         document.addEventListener('keydown', dismiss);
         return () => document.removeEventListener('keydown', dismiss);
-      }, [statusOpen, confirm]);
+      }, [statusOpen, confirm, lightbox]);
 
       useEffect(() => {
         if (!drawer || !connected || mcpAutoLoaded.current || snapshot?.mcp != null) return;
@@ -933,6 +935,19 @@ window.__ModuleLoader__.load({
 
       const connectionId = connected ? snapshot.connectionId : null;
       const refreshing = isBusy('refresh');
+      const previewConnection = useRef(null);
+      useEffect(() => {
+        // A dropped live link must not leave a lightbox floating over the reconnect banner.
+        if (!connected) setLightbox(null);
+      }, [connected]);
+      useEffect(() => {
+        if (!connectionId) return;
+        if (previewConnection.current === connectionId) return;
+        previewConnection.current = connectionId;
+        // Previews are only valid for the connection that received them.
+        setImagePreviews([]);
+        setLightbox(null);
+      }, [connectionId]);
       useEffect(() => {
         if (!connectionId) {
           refreshedConnection.current = null;
@@ -1079,9 +1094,24 @@ window.__ModuleLoader__.load({
           ...(text ? { text } : {}), ...(images.length ? { images } : {}),
         });
         if (value) {
+          mergeImagePreviews(value.images);
           if (text) setDraft(current => current.trim() === text ? '' : current);
           setAttachments(list => list.filter(entry => !sentIds.has(entry.id)));
         }
+      }
+
+      function mergeImagePreviews(images) {
+        if (!Array.isArray(images)) return;
+        const fresh = images
+          .filter(entry => entry && typeof entry.id === 'string' && entry.id
+            && typeof entry.preview === 'string' && entry.preview)
+          .map(entry => ({ id: entry.id, preview: entry.preview }));
+        if (!fresh.length) return;
+        setImagePreviews(current => {
+          const freshIds = new Set(fresh.map(entry => entry.id));
+          // Keep the most recent 8 previews; older data URLs are dropped to bound memory.
+          return [...current.filter(entry => !freshIds.has(entry.id)), ...fresh].slice(-8);
+        });
       }
 
       async function probeAlias(value = alias) {
@@ -1577,6 +1607,8 @@ window.__ModuleLoader__.load({
 
       function feed() {
         const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
+        const previews = new Map((Array.isArray(imagePreviews) ? imagePreviews : [])
+          .map(entry => [entry.id, entry.preview]));
         return h('div', { className: 'dshcb-feed', 'aria-label': t('panel') },
           items.map(item => {
             if (!item || typeof item !== 'object') return null;
@@ -1588,7 +1620,9 @@ window.__ModuleLoader__.load({
             }
             if (item.kind === 'reasoning') return h(ReasoningRow, { key: item.id, item, t });
             if (item.kind === 'user' && !String(item.text ?? '').trim()) return null;
-            if (item.kind === 'image') return h(FeedImage, { key: item.id, item, t });
+            if (item.kind === 'image') {
+              return h(FeedImage, { key: item.id, item, t, preview: previews.get(item.id), onOpen: setLightbox });
+            }
             if (item.kind === 'notice') return h(FeedNotice, { key: item.id, item });
             return h(MessageRow, { key: item.id, item, t });
           }),
@@ -1889,12 +1923,33 @@ window.__ModuleLoader__.load({
             && servers.map((server, index) => mcpRow(server, index)));
       }
 
+      function lightboxOverlay() {
+        if (!lightbox) return null;
+        const close = event => {
+          event?.stopPropagation?.();
+          setLightbox(null);
+        };
+        return h('div', {
+          className: 'dshcb-lightbox', role: 'dialog', 'aria-label': t('image'),
+          onClick: () => setLightbox(null),
+        },
+        h('button', {
+          type: 'button', className: 'dshcb-lightbox-close', title: t('close'), 'aria-label': t('close'),
+          onClick: close,
+        }, '\u00d7'),
+        h('img', {
+          className: 'dshcb-lightbox-image', src: lightbox, alt: t('image'),
+          onClick: event => event?.stopPropagation?.(),
+        }));
+      }
+
       function threadMenuPopover(entry) {
         const active = entry.id === binding?.threadId;
         return h('div', { className: 'dshcb-thread-menu', role: 'menu' },
           button(t('rename'), { className: 'dshcb-menu-item', icon: 'edit', onClick: () => beginRename(entry) }),
           button(t('forkThread'), { className: 'dshcb-menu-item', icon: 'fork', onClick: () => void forkThread(entry) }),
-          button(t(entry.archived ? 'unarchiveThread' : 'archiveThread'), {
+          // The host rejects archiving the conversation that is currently open.
+          !active && button(t(entry.archived ? 'unarchiveThread' : 'archiveThread'), {
             className: 'dshcb-menu-item', icon: 'archive', onClick: () => void toggleArchive(entry),
           }),
           !active && button(t('deleteThread'), {
@@ -1992,6 +2047,7 @@ window.__ModuleLoader__.load({
         footer(),
         statusOpen && statusOverlay(),
         drawer && drawerOverlay(),
+        lightbox && lightboxOverlay(),
         confirm && confirmOverlay());
 
     }
