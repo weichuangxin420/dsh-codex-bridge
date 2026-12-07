@@ -45,6 +45,78 @@ window.__ModuleLoader__.load({
       resume: 'Open conversation', currentConversation: 'Current conversation', started: 'started', youSuffix: '',
       composerHint: 'Enter to send · Shift+Enter for a new line',
       suggestInspect: 'Inspect this project', suggestExplain: 'Explain the code structure', suggestTests: 'Run the tests',
+      reconnecting: 'Reconnecting…', reconnectLost: 'Connection lost. Reconnecting…',
+      reconnectDetail: '(attempt {attempt}/{max}, {seconds}s)',
+      reconnectFailed: 'Reconnection failed',
+      reconnectFailedBody: 'DSH could not reach the Codex host. Retry now, or disconnect to change the host.',
+      retryNow: 'Retry now', stopReconnect: 'Stop reconnecting',
+      probe: 'Test connection', probing: 'Testing connection…', probeFailed: 'Connection test failed',
+      probeVersion: 'codex', probeLoggedIn: 'signed in', probeLoggedOut: 'not signed in',
+      probeSshFailed: 'SSH check failed', probeHint: 'Check the SSH host alias and your OpenSSH configuration.',
+      approvalPolicy: 'Approval', sandboxPolicy: 'Sandbox', policyApplying: 'Applying…',
+      policyUntrusted: 'Untrusted', policyOnRequest: 'On request', policyNever: 'Never',
+      sandboxReadOnly: 'Read only', sandboxWorkspaceWrite: 'Workspace write', sandboxDangerFullAccess: 'Full access',
+      approvalNativeLocked: 'Native mode delegates tool approvals to DSH.',
+      dangerConfirmTitle: 'Allow full disk writes?',
+      dangerConfirmBody: 'Codex will be allowed to write anywhere on this computer when it runs local tools. Continue?',
+      confirm: 'Allow', cancel: 'Cancel', policySaved: 'Policy updated',
+      attachImage: 'Attach image', image: 'Image', imageRemove: 'Remove image',
+      imageTooLarge: 'Each image must be 4 MB or smaller (10 MB total).',
+      imageInvalid: 'Only image files can be attached.', imageLimit: 'You can attach up to 4 images.',
+      imageOnlyHint: 'Add an image or type a message.', dropImage: 'Drop images to attach',
+      commands: 'Commands', commandHint: 'Type / for commands',
+      commandCompact: 'Compact the conversation context', commandStatus: 'Show session status',
+      commandHelp: 'List available commands', commandNew: 'Start a new conversation',
+      commandReview: 'Review code changes', commandNone: 'No commands available.',
+      commandUnknown: 'Unknown command', commandFailed: 'The command failed.',
+      helpTitle: 'Available commands',
+      statusTitle: 'Session status', statusAccount: 'Account', statusPlan: 'Plan',
+      statusSession: 'Conversation', statusPolicy: 'Policy', statusConnection: 'Connection',
+      statusUsage: 'Usage', statusThread: 'Thread', statusNoAccount: 'Not signed in',
+      statusUnavailable: 'Unavailable', statusModel: 'Model', statusContext: 'Context',
+      statusTokens: 'Tokens', statusLimits: 'Rate limits',
+      moreActions: 'More actions', rename: 'Rename', renamePrompt: 'Conversation name', save: 'Save',
+      forkThread: 'Fork conversation', archiveThread: 'Archive', unarchiveThread: 'Unarchive',
+      deleteThread: 'Delete', deleteTitle: 'Delete this conversation?',
+      deleteBody: 'This removes the conversation from this bridge. It cannot be undone.',
+      deleteConfirm: 'Delete', archived: 'Archived',
+      mcpServers: 'MCP servers', mcpRefresh: 'Refresh MCP servers',
+      mcpEmpty: 'No MCP servers are configured for this session.',
+      mcpNotLoaded: 'MCP status has not been loaded yet.',
+      mcpLoading: 'Checking MCP servers…', mcpFailed: 'MCP servers could not be loaded.',
+      mcpReady: 'Ready', mcpError: 'Error', mcpDisconnected: 'Not connected',
+      mcpTools: '{count} tools', mcpAuth: 'Auth: {status}',
+      probe_failed: 'The connection test failed.', image_too_large: 'The image is too large (max 4 MB per image).',
+      image_invalid: 'One of the attached files is not a valid image.', invalid_input: 'Check the message and attachments.',
+      compact_failed: 'The conversation could not be compacted.', fork_failed: 'The conversation could not be forked.',
+      archive_failed: 'The conversation could not be archived.', rename_failed: 'The conversation could not be renamed.',
+      delete_failed: 'The conversation could not be deleted.', mcp_failed: 'MCP servers could not be refreshed.',
+      approval_unsupported: 'This connection does not support approval policies.',
+      invalid_policy: 'Choose a supported approval policy.', invalid_sandbox: 'Choose a supported sandbox.',
+      review_failed: 'The review request failed.',
+      probe_unavailable: 'Connection probing is unavailable in this DSH profile.',
+      reconnect_failed: 'The connection to the Codex host could not be restored.',
+      already_connected: 'The host is already connected.', codex_error: 'Codex reported an error.',
+      connect_failed: 'Could not connect to the Codex host.', inactive_turn: 'That turn is no longer active.',
+      invalid_arguments: 'The request arguments are invalid.', invalid_command: 'That command is not allowed.',
+      invalid_command_directory: 'The command working directory is invalid.',
+      invalid_command_timeout: 'The command timeout is invalid.', invalid_message: 'The message is invalid.',
+      invalid_native_port: 'The native tool port is invalid or unavailable.', invalid_path: 'The path is invalid.',
+      invalid_request: 'The request is invalid.', invalid_rpc: 'The host RPC request is invalid.',
+      invalid_test_directory: 'The test directory is invalid.', invalid_text: 'The text is invalid.',
+      invalid_thread: 'That conversation is no longer available.', invalid_transport: 'The requested transport is not supported.',
+      invalid_turn: 'That turn is no longer available.',
+      native_ssh_config_failed: 'Could not prepare the SSH connection for native mode.',
+      native_ssh_forward_conflict: 'The native SSH port is already in use.',
+      native_ssh_forward_failed: 'Could not forward the native SSH port.',
+      rpc_backpressure: 'The Codex host is busy; try again shortly.',
+      rpc_frame_too_large: 'The Codex host returned too much data.', rpc_timeout: 'The Codex host did not respond in time.',
+      shutdown_failed: 'The connection could not be shut down cleanly.',
+      ssh_disconnected: 'The SSH connection was closed.', ssh_failed: 'The SSH connection could not be established.',
+      state_invalid: 'The saved connection state is invalid.', storage_failed: 'The connection state could not be saved.',
+      tool_limit: 'Too many tools were requested at once.', unavailable: 'The Codex host is unavailable.',
+      unknown_test_preset: 'The test preset is unknown.', unknown_tool: 'That tool is not available.',
+      unsupported_request: 'The Codex host does not support this request.',
     };
     const zh = {
       panel: 'Codex', cloud: 'SSH 主机', workspace: '本地工作区', connect: '连接',
@@ -84,6 +156,78 @@ window.__ModuleLoader__.load({
       resume: '打开会话', currentConversation: '当前会话', started: '开始于', youSuffix: '',
       composerHint: 'Enter 发送 · Shift+Enter 换行',
       suggestInspect: '看看项目结构', suggestExplain: '讲解代码结构', suggestTests: '跑一下测试',
+      reconnecting: '正在重连…', reconnectLost: '连接中断，正在重连…',
+      reconnectDetail: '（第 {attempt}/{max} 次，{seconds}s）',
+      reconnectFailed: '重连失败',
+      reconnectFailedBody: 'DSH 无法连接 Codex 主机。可立即重试，或断开后更换主机。',
+      retryNow: '立即重试', stopReconnect: '停止重连',
+      probe: '测试连接', probing: '正在测试连接…', probeFailed: '测试连接失败',
+      probeVersion: 'codex', probeLoggedIn: '已登录', probeLoggedOut: '未登录',
+      probeSshFailed: 'SSH 检查失败', probeHint: '请检查 SSH 主机别名与 OpenSSH 配置。',
+      approvalPolicy: '审批', sandboxPolicy: '沙箱', policyApplying: '正在应用…',
+      policyUntrusted: '不可信', policyOnRequest: '需要时请求', policyNever: '从不',
+      sandboxReadOnly: '只读', sandboxWorkspaceWrite: '工作区写入', sandboxDangerFullAccess: '完全访问',
+      approvalNativeLocked: '原生模式下由 DSH 工具审批接管。',
+      dangerConfirmTitle: '允许全盘写入？',
+      dangerConfirmBody: '允许 Codex 在本机全盘写。继续？',
+      confirm: '允许', cancel: '取消', policySaved: '策略已更新',
+      attachImage: '添加图片', image: '图片', imageRemove: '移除图片',
+      imageTooLarge: '每张图片不能超过 4 MB（总计 10 MB）。',
+      imageInvalid: '只能添加图片文件。', imageLimit: '最多添加 4 张图片。',
+      imageOnlyHint: '请添加图片或输入消息。', dropImage: '拖入图片以添加',
+      commands: '命令', commandHint: '输入 / 查看命令',
+      commandCompact: '压缩上下文', commandStatus: '查看会话状态',
+      commandHelp: '查看可用命令', commandNew: '开始新会话',
+      commandReview: '审查代码改动', commandNone: '无可用命令。',
+      commandUnknown: '未知命令', commandFailed: '命令执行失败。',
+      helpTitle: '可用命令',
+      statusTitle: '会话状态', statusAccount: '账号', statusPlan: '套餐',
+      statusSession: '会话', statusPolicy: '策略', statusConnection: '连接',
+      statusUsage: '用量', statusThread: '会话 ID', statusNoAccount: '未登录',
+      statusUnavailable: '不可用', statusModel: '模型', statusContext: '上下文',
+      statusTokens: 'Token', statusLimits: '额度',
+      moreActions: '更多操作', rename: '重命名', renamePrompt: '会话名称', save: '保存',
+      forkThread: 'Fork 会话', archiveThread: '归档', unarchiveThread: '取消归档',
+      deleteThread: '删除', deleteTitle: '删除这个会话？',
+      deleteBody: '该会话将从桥接中移除，无法撤销。',
+      deleteConfirm: '删除', archived: '已归档',
+      mcpServers: 'MCP 服务器', mcpRefresh: '刷新 MCP 服务器',
+      mcpEmpty: '当前会话未配置 MCP 服务器。',
+      mcpNotLoaded: '尚未加载 MCP 状态。',
+      mcpLoading: '正在检查 MCP 服务器…', mcpFailed: 'MCP 服务器加载失败。',
+      mcpReady: '就绪', mcpError: '错误', mcpDisconnected: '未连接',
+      mcpTools: '{count} 个工具', mcpAuth: '认证：{status}',
+      probe_failed: '测试连接失败。', image_too_large: '图片过大（单张不超过 4 MB）。',
+      image_invalid: '所选文件不是有效图片。', invalid_input: '请检查消息与附件。',
+      compact_failed: '上下文压缩失败。', fork_failed: 'Fork 会话失败。',
+      archive_failed: '归档会话失败。', rename_failed: '重命名会话失败。',
+      delete_failed: '删除会话失败。', mcp_failed: '刷新 MCP 服务器失败。',
+      approval_unsupported: '当前连接不支持审批策略。',
+      invalid_policy: '请选择受支持的审批策略。', invalid_sandbox: '请选择受支持的沙箱策略。',
+      review_failed: '审查请求失败。',
+      probe_unavailable: '当前 DSH profile 无法测试连接。',
+      reconnect_failed: '无法恢复与 Codex 主机的连接。',
+      already_connected: '该主机已处于连接状态。', codex_error: 'Codex 报告了一个错误。',
+      connect_failed: '无法连接 Codex 主机。', inactive_turn: '该轮次已不再活跃。',
+      invalid_arguments: '请求参数无效。', invalid_command: '该命令不被允许。',
+      invalid_command_directory: '命令的工作目录无效。',
+      invalid_command_timeout: '命令超时时间无效。', invalid_message: '消息无效。',
+      invalid_native_port: '原生工具端口无效或不可用。', invalid_path: '路径无效。',
+      invalid_request: '请求无效。', invalid_rpc: '主机 RPC 请求无效。',
+      invalid_test_directory: '测试目录无效。', invalid_text: '文本无效。',
+      invalid_thread: '该会话已不可用。', invalid_transport: '不支持所请求的传输方式。',
+      invalid_turn: '该轮次已不可用。',
+      native_ssh_config_failed: '无法为原生模式准备 SSH 连接。',
+      native_ssh_forward_conflict: '原生 SSH 端口已被占用。',
+      native_ssh_forward_failed: '无法转发原生 SSH 端口。',
+      rpc_backpressure: 'Codex 主机繁忙，请稍后重试。',
+      rpc_frame_too_large: 'Codex 返回的数据过大。', rpc_timeout: 'Codex 主机响应超时。',
+      shutdown_failed: '连接未能正常关闭。',
+      ssh_disconnected: 'SSH 连接已断开。', ssh_failed: '无法建立 SSH 连接。',
+      state_invalid: '保存的连接状态无效。', storage_failed: '无法保存连接状态。',
+      tool_limit: '一次请求的工具过多。', unavailable: 'Codex 主机不可用。',
+      unknown_test_preset: '未知的测试预设。', unknown_tool: '该工具不可用。',
+      unsupported_request: 'Codex 主机不支持该请求。',
     };
     const toolNames = {
       local_git_status: 'git', local_list_files: 'list', local_read_file: 'read', local_run_tests: 'test',
@@ -94,6 +238,22 @@ window.__ModuleLoader__.load({
       approval: 'waiting', queued: 'queued', running: 'running', completed: 'completed',
       failed: 'failed', declined: 'declined', stopped: 'stopped',
     };
+    const MAX_IMAGES = 4;
+    const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+    const MAX_IMAGE_TOTAL = 10 * 1024 * 1024;
+    const COMMAND_ORDER = ['compact', 'status', 'help', 'new', 'review'];
+    const commandKeys = {
+      compact: 'commandCompact', status: 'commandStatus', help: 'commandHelp',
+      new: 'commandNew', review: 'commandReview',
+    };
+    const baseCommands = ['compact', 'status', 'help', 'new'];
+    const policyLabels = { untrusted: 'policyUntrusted', 'on-request': 'policyOnRequest', never: 'policyNever' };
+    const sandboxLabels = {
+      'read-only': 'sandboxReadOnly', 'workspace-write': 'sandboxWorkspaceWrite',
+      'danger-full-access': 'sandboxDangerFullAccess',
+    };
+    const policyDefaults = ['untrusted', 'on-request', 'never'];
+    const sandboxDefaults = ['read-only', 'workspace-write', 'danger-full-access'];
     const styles = [
       '.dshcb{--cb-accent:var(--dsw-alias-state-business-primary,#3b82f6);--cb-accent-fill:var(--dsw-alias-button-primary-fill,var(--dsw-alias-accent,#3b82f6));--cb-accent-ink:var(--dsw-alias-label-primary-foreground,#fff);--cb-line:var(--dsw-alias-border-l2,color-mix(in srgb,var(--dsw-alias-label-secondary) 20%,transparent));--cb-line-strong:var(--dsw-alias-border-l3,color-mix(in srgb,var(--dsw-alias-label-secondary) 32%,transparent));--cb-surface:var(--dsw-alias-bg-layer-1,color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent));--cb-surface-hi:var(--dsw-alias-bg-layer-2,color-mix(in srgb,var(--dsw-alias-label-primary) 7%,transparent));--cb-soft:var(--dsw-alias-accent-soft,color-mix(in srgb,var(--cb-accent) 10%,transparent));--cb-success:var(--dsw-alias-state-success-primary,#3fae63);--cb-warn:var(--dsw-alias-state-warn-primary,#d99a1f);--cb-error:var(--dsw-alias-state-error-primary,#d9534f);height:100%;min-height:0;width:100%;display:flex;flex-direction:column;color:var(--dsw-alias-label-primary);font:inherit;position:relative;isolation:isolate;}',
       '.dshcb *{box-sizing:border-box;}',
@@ -258,7 +418,92 @@ window.__ModuleLoader__.load({
       '.dshcb-thread:disabled{opacity:.55;cursor:default;}',
       '.dshcb-thread-name{font-size:13px;font-weight:600;overflow-wrap:anywhere;}',
       '.dshcb-thread-meta{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
-      '@media(max-width:560px){.dshcb-head,.dshcb-toolbar,.dshcb-footer{padding-inline:14px}.dshcb-flow{padding:16px 14px 20px}.dshcb-card{margin:8px auto;padding:18px}.dshcb-meta{gap:5px}.dshcb-brand{gap:9px}.dshcb-logo{width:30px;height:30px}.dshcb-sub{max-width:42vw}.dshcb-compose-bar .dshcb-kbd-hint{display:none}.dshcb-status{font-size:10.5px}}',
+      '@media(max-width:560px){.dshcb-head,.dshcb-toolbar,.dshcb-footer{padding-inline:14px}.dshcb-reconnect{margin:8px 14px 0}.dshcb-flow{padding:16px 14px 20px}.dshcb-card{margin:8px auto;padding:18px}.dshcb-meta{gap:5px}.dshcb-brand{gap:9px}.dshcb-logo{width:30px;height:30px}.dshcb-sub{max-width:42vw}.dshcb-compose-bar .dshcb-kbd-hint{display:none}.dshcb-status{font-size:10.5px}}',
+      '.dshcb-probe{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;margin:0 0 15px;padding:8px 11px;border-radius:10px;border:1px solid var(--cb-line);background:var(--cb-surface);font-size:12px;line-height:1.45;overflow-wrap:anywhere;}',
+      '.dshcb-probe[data-ok="true"]{color:var(--cb-success);border-color:color-mix(in srgb,var(--cb-success) 28%,transparent);background:color-mix(in srgb,var(--cb-success) 8%,transparent);}',
+      '.dshcb-probe[data-ok="false"]{color:var(--cb-error);border-color:color-mix(in srgb,var(--cb-error) 30%,transparent);background:color-mix(in srgb,var(--cb-error) 8%,transparent);}',
+      '.dshcb-probe-icon{font-weight:700;}',
+      '.dshcb-probe-hint{flex-basis:100%;font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-probe .dshcb-dots{align-self:center;}',
+      '.dshcb-saved-summary{font-size:10.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-saved-probe{width:27px;height:27px;padding:0;flex:none;}',
+      '.dshcb-toast{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:550;color:var(--cb-success);border:1px solid color-mix(in srgb,var(--cb-success) 30%,transparent);background:color-mix(in srgb,var(--cb-success) 10%,transparent);animation:dshcb-in .2s ease;white-space:nowrap;}',
+      '.dshcb-reconnect{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 24px 0;padding:11px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--cb-warn) 40%,transparent);background:color-mix(in srgb,var(--cb-warn) 12%,transparent);color:var(--dsw-alias-label-primary);font-size:12.5px;line-height:1.45;animation:dshcb-in .2s ease;}',
+      '.dshcb-reconnect[data-failed="true"]{border-color:color-mix(in srgb,var(--cb-error) 42%,transparent);background:color-mix(in srgb,var(--cb-error) 10%,transparent);}',
+      '.dshcb-reconnect-text{display:flex;flex-wrap:wrap;align-items:baseline;gap:7px;min-width:0;}',
+      '.dshcb-reconnect-text strong{font-weight:650;}',
+      '.dshcb-reconnect-text span{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-size:11.5px;}',
+      '.dshcb-reconnect-failed-body{flex-basis:100%;margin:0;color:var(--dsw-alias-label-secondary);font-size:11.5px;}',
+      '.dshcb-notice{display:flex;align-items:flex-start;justify-content:center;gap:8px;padding:8px 12px;border-radius:10px;border:1px solid var(--cb-line);background:var(--cb-surface);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;}',
+      '.dshcb-notice[data-tone="error"]{color:var(--cb-error);border-color:color-mix(in srgb,var(--cb-error) 30%,transparent);background:color-mix(in srgb,var(--cb-error) 8%,transparent);text-align:left;}',
+      '.dshcb-notice svg{flex:none;margin-top:2px;opacity:.85;}',
+      '.dshcb-image-row{display:flex;justify-content:flex-end;}',
+      '.dshcb-image-open{padding:0;border:1px solid color-mix(in srgb,var(--cb-accent) 22%,transparent);border-radius:12px;overflow:hidden;background:var(--cb-surface);cursor:zoom-in;max-width:min(300px,62%);transition:border-color .15s ease,transform .15s ease;}',
+      '.dshcb-image-open:hover{border-color:color-mix(in srgb,var(--cb-accent) 48%,transparent);transform:translateY(-1px);}',
+      '.dshcb-image-open:focus-visible{outline:2px solid var(--cb-accent);outline-offset:2px;}',
+      '.dshcb-image-thumb{display:block;max-width:100%;max-height:210px;object-fit:cover;}',
+      '.dshcb-image-placeholder{display:inline-flex;align-items:center;gap:6px;max-width:min(300px,62%);padding:6px 10px;border-radius:10px;border:1px dashed color-mix(in srgb,var(--cb-accent) 30%,transparent);background:color-mix(in srgb,var(--cb-accent) 6%,transparent);color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.3;overflow:hidden;}',
+      '.dshcb-image-placeholder svg{flex:none;color:var(--cb-accent);}',
+      '.dshcb-image-placeholder-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.dshcb-image-placeholder-size{flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-compose-area{position:relative;width:min(100%,800px);margin:0 auto;}',
+      '.dshcb-compose-area .dshcb-composer{width:100%;}',
+      '.dshcb-compose-box[data-dragging="true"]{border-color:var(--cb-accent);background:var(--cb-soft);box-shadow:0 0 0 3px color-mix(in srgb,var(--cb-accent) 18%,transparent);}',
+      '.dshcb-attachments{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 5px;}',
+      '.dshcb-attachment{display:flex;align-items:center;gap:7px;max-width:250px;padding:3px 4px 3px 3px;border:1px solid var(--cb-line);border-radius:10px;background:var(--cb-surface);}',
+      '.dshcb-attachment-thumb{flex:none;width:34px;height:34px;object-fit:cover;border-radius:7px;display:block;}',
+      '.dshcb-attachment-meta{display:flex;flex-direction:column;min-width:0;line-height:1.3;}',
+      '.dshcb-attachment-name{font-size:11.5px;font-weight:550;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.dshcb-attachment-size{font-size:10px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-attachment-remove{flex:none;width:24px;height:24px;padding:0;border-radius:7px;}',
+      '.dshcb-attach-error{margin:0 0 7px;padding:2px 2px;font-size:11.5px;color:var(--cb-error);overflow-wrap:anywhere;}',
+      '.dshcb-attach-btn{width:30px;height:30px;padding:0;border-radius:9px;}',
+      '.dshcb-palette{position:absolute;left:0;right:0;bottom:calc(100% + 7px);z-index:4;display:flex;flex-direction:column;gap:2px;padding:5px;border:1px solid var(--cb-line-strong);border-radius:13px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 18px 40px rgba(0,0,0,.3);animation:dshcb-in .16s ease;max-height:280px;overflow:auto;}',
+      '.dshcb-palette-head{font-size:10px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));padding:4px 8px 3px;}',
+      '.dshcb-palette-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:7px 8px;border:0;border-radius:9px;background:transparent;color:inherit;font:inherit;cursor:pointer;}',
+      '.dshcb-palette-item:hover,.dshcb-palette-item[data-active="true"]{background:var(--cb-soft);}',
+      '.dshcb-palette-item[data-active="true"] .dshcb-palette-cmd{color:var(--cb-accent);}',
+      '.dshcb-palette-cmd{flex:none;min-width:78px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);}',
+      '.dshcb-palette-desc{font-size:11.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.dshcb-overlay-center{justify-content:center;align-items:center;}',
+      '.dshcb-modal{width:min(500px,92%);max-height:84%;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:20px 20px 18px;border:1px solid var(--cb-line-strong);border-radius:16px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 24px 60px rgba(0,0,0,.32);animation:dshcb-in .18s ease;}',
+      '.dshcb-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;}',
+      '.dshcb-modal-head strong{font-size:15px;font-weight:650;letter-spacing:-.01em;}',
+      '.dshcb-modal p{margin:0;font-size:12.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere;}',
+      '.dshcb-status-list{display:flex;flex-direction:column;margin:0;}',
+      '.dshcb-status-row{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:7px 0;border-bottom:1px solid var(--cb-line);font-size:12px;}',
+      '.dshcb-status-row:last-child{border-bottom:0;}',
+      '.dshcb-status-row dt{flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-status-row dd{margin:0;text-align:right;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);}',
+      '.dshcb-drawer-scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:9px;margin:0 -4px;padding:0 4px;}',
+      '.dshcb-thread-row{display:flex;flex-direction:column;gap:4px;}',
+      '.dshcb-thread-row-head{display:flex;align-items:stretch;gap:4px;min-width:0;}',
+      '.dshcb-thread-row .dshcb-thread{flex:1;min-width:0;}',
+      '.dshcb-thread-more{flex:none;align-self:center;padding:2px 8px;font-size:16px;line-height:1;border-radius:8px;opacity:0;transition:opacity .15s ease;}',
+      '.dshcb-thread-row:hover .dshcb-thread-more,.dshcb-thread-more:focus-visible,.dshcb-thread-row[data-menu="true"] .dshcb-thread-more{opacity:1;}',
+      '.dshcb-thread-more:focus-visible{opacity:1;}',
+      '.dshcb-thread-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:650;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));border:1px solid var(--cb-line);margin-inline-start:6px;}',
+      '.dshcb-thread-menu{display:flex;flex-direction:column;gap:2px;width:100%;padding:5px;border:1px solid var(--cb-line-strong);border-radius:12px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 8px 20px rgba(0,0,0,.18);animation:dshcb-in .14s ease;}',
+      '.dshcb-menu-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;}',
+      '.dshcb-menu-item:hover{background:var(--cb-surface-hi);color:var(--dsw-alias-label-primary);}',
+      '.dshcb-menu-item[data-danger="true"]{color:var(--cb-error);}',
+      '.dshcb-menu-item[data-danger="true"]:hover{background:color-mix(in srgb,var(--cb-error) 10%,transparent);}',
+      '.dshcb-thread-rename{display:flex;align-items:center;gap:5px;flex:1;min-width:0;padding:2px 0;}',
+      '.dshcb-thread-rename .dshcb-input{margin:0;padding:7px 9px;font-size:12px;border-radius:9px;}',
+      '.dshcb-drawer-sep{height:1px;flex:none;background:var(--cb-line);margin:8px 0 4px;}',
+      '.dshcb-drawer-section{display:flex;flex-direction:column;gap:8px;flex:none;}',
+      '.dshcb-drawer-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}',
+      '.dshcb-drawer-section-head strong{font-size:12.5px;font-weight:650;}',
+      '.dshcb-mcp-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 10px;border:1px solid var(--cb-line);border-radius:11px;font-size:12px;}',
+      '.dshcb-mcp-status{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-mcp-status[data-status="ready"]{background:var(--cb-success);box-shadow:0 0 0 3px color-mix(in srgb,var(--cb-success) 16%,transparent);}',
+      '.dshcb-mcp-status[data-status="error"]{background:var(--cb-error);box-shadow:0 0 0 3px color-mix(in srgb,var(--cb-error) 16%,transparent);}',
+      '.dshcb-mcp-name{font-weight:600;min-width:0;overflow-wrap:anywhere;}',
+      '.dshcb-mcp-state{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-mcp-meta{margin-inline-start:auto;font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));white-space:nowrap;}',
+      '.dshcb-mcp-auth{flex-basis:100%;font-size:10.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-mcp-empty{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));padding:4px 1px;}',
+      '.dshcb-mcp-empty[data-tone="error"]{color:var(--cb-error);}',
     ].join('\n');
 
     const terminalGlyph = 'M4.5 8h12a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Zm1.5 4 2.5 2.5L6 17m5.5 0H15M16 4a6 6 0 0 1 5 5m-5-2a3 3 0 0 1 2 2';
@@ -278,6 +523,15 @@ window.__ModuleLoader__.load({
       git: 'M12 4v16M7 8l5-4 5 4M7 8v9l5 3 5-3V8',
       chevron: 'M9 6l6 6-6 6',
       check: 'M5 12.5l4.5 4.5L19 7.5',
+      attach: 'M20 11.5 12.5 19a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a1.8 1.8 0 0 1-2.5-2.5l7-7',
+      image: 'M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M9.5 9.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z',
+      info: 'M12 8.2v.1M12 11v5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+      more: 'M6 12h.01M12 12h.01M18 12h.01',
+      archive: 'M4 7h16v13H4zM4 7V4h16v3M10 12h4',
+      trash: 'M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13M10 11v6M14 11v6',
+      fork: 'M6 6a2 2 0 1 0 .01 0ZM18 4a2 2 0 1 0 .01 0ZM6 8v7a4 4 0 0 0 4 4h2M18 6v4a4 4 0 0 1-4 4h-2',
+      warn: 'M12 3 22 20H2L12 3ZM12 9v5M12 17.5h.01',
+      signal: 'M4 17v3M8 13v7M12 9v11M16 5v15',
     };
     const toolIcons = {
       local_git_status: 'git', local_list_files: 'file', local_read_file: 'file',
@@ -322,6 +576,62 @@ window.__ModuleLoader__.load({
       const code = error.code;
       if (typeof code === 'string' && Object.hasOwn(en, code) && code !== 'operation_failed') return t(code);
       return error.detail || t('operation_failed');
+    }
+
+    function fill(text, values) {
+      return String(text).replace(/\{(\w+)\}/g, (match, key) => {
+        const value = values[key];
+        return value === undefined || value === null ? match : String(value);
+      });
+    }
+
+    function formatBytes(size) {
+      if (!Number.isFinite(size) || size <= 0) return '';
+      if (size >= 1024 * 1024) return (size / (1024 * 1024)).toFixed(1).replace(/\.0$/, '') + ' MB';
+      if (size >= 1024) return Math.round(size / 1024) + ' KB';
+      return Math.round(size) + ' B';
+    }
+
+    function displayVersion(version) {
+      const text = typeof version === 'string' ? version.trim() : '';
+      if (!text) return '\u2014';
+      return text.replace(/^codex(?:-cli)?\s+/i, '');
+    }
+
+    function labelFor(t, labels, value) {
+      return labels[value] ? t(labels[value]) : (value || '\u2014');
+    }
+
+    function openImage(url) {
+      if (typeof url !== 'string' || !url) return;
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    }
+
+    function FeedImage({ item, t }) {
+      const caption = item.name || t('image');
+      const url = typeof item.url === 'string' ? item.url : '';
+      if (!url) {
+        // Persisted history drops the data URL so state.json stays small; show a labelled
+        // chip instead of an <img> with an undefined source.
+        const size = formatBytes(Number(item.size));
+        return h('div', { className: 'dshcb-image-row' },
+          h('span', { className: 'dshcb-image-placeholder', title: caption },
+            h(Icon, { name: 'image', size: 14 }),
+            h('span', { className: 'dshcb-image-placeholder-name' }, caption),
+            size && h('span', { className: 'dshcb-image-placeholder-size' }, size)));
+      }
+      return h('div', { className: 'dshcb-image-row' },
+        h('button', {
+          type: 'button', className: 'dshcb-image-open', title: caption,
+          'aria-label': t('image') + ': ' + caption, onClick: () => openImage(url),
+        }, h('img', { className: 'dshcb-image-thumb', src: url, alt: caption })));
+    }
+
+    function FeedNotice({ item }) {
+      return h('div', { className: 'dshcb-notice', role: 'status' },
+        h(Icon, { name: 'info', size: 14 }), h('span', null, item.text));
     }
 
     function parseToolOutput(output) {
@@ -472,20 +782,45 @@ window.__ModuleLoader__.load({
       const [streamError, setStreamError] = useState(false);
       const [drawer, setDrawer] = useState(null);
       const [historySearch, setHistorySearch] = useState('');
+      const [attachments, setAttachments] = useState([]);
+      const [attachmentError, setAttachmentError] = useState(null);
+      const [dragging, setDragging] = useState(false);
+      const [probe, setProbe] = useState(null);
+      const [approval, setApproval] = useState('never');
+      const [sandbox, setSandbox] = useState('workspace-write');
+      const [policyNotice, setPolicyNotice] = useState(null);
+      const [confirm, setConfirm] = useState(null);
+      const [commandNotices, setCommandNotices] = useState([]);
+      const [paletteIndex, setPaletteIndex] = useState(0);
+      const [paletteDismissed, setPaletteDismissed] = useState(false);
+      const [statusOpen, setStatusOpen] = useState(false);
+      const [threadMenu, setThreadMenu] = useState(null);
+      const [mcpState, setMcpState] = useState(null);
       const seeded = useRef(false);
       const refreshedConnection = useRef(null);
+      const mcpAutoLoaded = useRef(false);
       const pane = useRef(null);
       const stickToEnd = useRef(true);
       const wasConnected = useRef(false);
+      const wasReconnecting = useRef(false);
       const inFlight = useRef(new Set());
       const composerRef = useRef(null);
+      const fileInput = useRef(null);
 
-      const connected = snapshot?.status === 'connected';
-      const connecting = snapshot?.status === 'connecting';
+      const state = typeof snapshot?.status === 'string' ? snapshot.status : null;
+      const connected = state === 'connected';
+      const connecting = state === 'connecting';
+      const reconnecting = state === 'reconnecting';
       const busy = Boolean(snapshot?.busy);
       const isBusy = key => busyActions.includes(key);
-      const controlBusy = snapshot?.switching || isBusy('connect') || isBusy('disconnect') || isBusy('resume') || isBusy('new');
-      const notice = streamError ? t('streamError') : errorText(t, error || snapshot?.error);
+      const controlBusy = Boolean(snapshot?.switching) || reconnecting || isBusy('connect') || isBusy('disconnect')
+        || isBusy('resume') || isBusy('new');
+      const failure = error || snapshot?.error || null;
+      const reconnectFailure = Boolean(failure && failure.code === 'reconnect_failed'
+        && (state === 'disconnected' || state === null));
+      const notice = streamError ? t('streamError') : (reconnectFailure ? '' : errorText(t, failure));
+      const errorHint = failure?.hint || '';
+      const errorDetail = typeof failure?.detail === 'string' ? failure.detail : '';
       const binding = snapshot?.binding;
       const models = snapshot?.models ?? [];
       const saved = snapshot?.settings?.connections ?? [];
@@ -495,10 +830,64 @@ window.__ModuleLoader__.load({
       const contextTokens = usage?.last?.totalTokens;
       const limits = snapshot?.rateLimits;
       const plan = snapshot?.plan;
+      const thread = snapshot?.thread ?? null;
       const currentModel = models.find(entry => entry.id === binding?.model) ?? null;
       const efforts = currentModel?.efforts ?? [];
       const contextPercent = Number.isFinite(contextTokens) && usage.contextWindow > 0
         ? Math.max(0, Math.min(100, Math.round((contextTokens / usage.contextWindow) * 100))) : null;
+      const capabilities = snapshot?.capabilities && typeof snapshot.capabilities === 'object' ? snapshot.capabilities : {};
+      const nativeMode = binding?.native === true;
+      const listedApprovals = Array.isArray(capabilities.approvalPolicies) && capabilities.approvalPolicies.length
+        ? capabilities.approvalPolicies.filter(entry => typeof entry === 'string' && entry)
+        : policyDefaults;
+      const approvalOptions = nativeMode ? ['never'] : listedApprovals;
+      if (!approvalOptions.length) approvalOptions.push('never');
+      const listedSandboxes = Array.isArray(capabilities.sandboxes) && capabilities.sandboxes.length
+        ? capabilities.sandboxes.filter(entry => typeof entry === 'string' && entry)
+        : sandboxDefaults;
+      const allSandboxes = listedSandboxes.length ? listedSandboxes : sandboxDefaults.slice();
+      const sandboxOptions = nativeMode ? allSandboxes.filter(entry => entry !== 'danger-full-access') : allSandboxes;
+      if (!sandboxOptions.length) sandboxOptions.push('workspace-write');
+      const rawApproval = approval || binding?.approvalPolicy || 'untrusted';
+      const approvalValue = nativeMode ? 'never'
+        : (approvalOptions.includes(rawApproval) ? rawApproval : approvalOptions[0]);
+      const rawSandbox = sandbox || binding?.sandbox || 'workspace-write';
+      const sandboxValue = sandboxOptions.includes(rawSandbox) ? rawSandbox : sandboxOptions[0];
+      const reconnectState = snapshot?.reconnect && typeof snapshot.reconnect === 'object' ? snapshot.reconnect : null;
+      const reconnectAttempt = Number(reconnectState?.attempt) || 0;
+      const reconnectMax = Number(reconnectState?.maxAttempts) || 0;
+      const reconnectSeconds = Number.isFinite(reconnectState?.delayMs) ? Math.max(0, reconnectState.delayMs / 1000) : 0;
+      // The host reports the final retry attempt while still waiting; it only clears `reconnect`
+      // and sets error.code='reconnect_failed' once the retries are truly exhausted.
+      const reconnectFailed = reconnectFailure;
+      // While reconnecting (or after the retries ran out) the previous conversation is still ours:
+      // keep its feed visible and never fall back to the setup card.
+      const reconnectView = Boolean(!connected && binding
+        && (connecting || reconnecting || reconnectFailure || reconnectFailed));
+      const mcpServers = mcpState?.servers ?? snapshot?.mcp ?? null;
+      const mcpLoading = Boolean(mcpState?.loading);
+      const slashText = connected && !attachments.length && draft.startsWith('/')
+        ? ((/^\/([a-z-]*)/i.exec(draft) ?? ['', ''])[1]).toLowerCase()
+        : null;
+      const slashMatches = slashText === null ? [] : availableCommands().filter(id => id.startsWith(slashText));
+      const paletteOpen = slashText !== null && !paletteDismissed && slashMatches.length > 0;
+      const paletteSelection = Math.min(paletteIndex, Math.max(0, slashMatches.length - 1));
+
+      function availableCommands() {
+        const listed = Array.isArray(capabilities.slash)
+          ? capabilities.slash.filter(id => typeof id === 'string' && id)
+          : null;
+        const ids = listed ?? baseCommands;
+        return COMMAND_ORDER.filter(id => ids.includes(id));
+      }
+
+      function statusText() {
+        if (!snapshot) return t('loading');
+        if (streamError) return t('disconnected');
+        if (state === 'reconnecting') return t('reconnecting');
+        if (['disconnected', 'connecting', 'connected'].includes(state)) return t(state);
+        return t('disconnected');
+      }
 
       useEffect(() => {
         const stream = new EventSource(route + 'events');
@@ -507,9 +896,12 @@ window.__ModuleLoader__.load({
             const state = JSON.parse(event.data);
             if (!seeded.current) {
               seeded.current = true;
+              const mode = !state.binding || state.binding.native === true;
               setAlias(state.binding?.alias || '');
               setWorkspace(state.binding?.workspace || '');
-              setNative(!state.binding || state.binding.native === true);
+              setNative(mode);
+              setApproval(state.binding?.approvalPolicy || (mode ? 'never' : 'untrusted'));
+              setSandbox(state.binding?.sandbox || 'workspace-write');
             }
             setSnapshot(state);
             setStreamError(false);
@@ -521,12 +913,36 @@ window.__ModuleLoader__.load({
         return () => stream.close();
       }, []);
 
+      useEffect(() => {
+        if ((!statusOpen && !confirm) || typeof document === 'undefined') return;
+        const dismiss = event => {
+          if (event.key !== 'Escape') return;
+          setStatusOpen(false);
+          setConfirm(null);
+        };
+        document.addEventListener('keydown', dismiss);
+        return () => document.removeEventListener('keydown', dismiss);
+      }, [statusOpen, confirm]);
+
+      useEffect(() => {
+        if (!drawer || !connected || mcpAutoLoaded.current || snapshot?.mcp != null) return;
+        mcpAutoLoaded.current = true;
+        void loadMcp();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [drawer, connected, snapshot?.mcp]);
+
       const connectionId = connected ? snapshot.connectionId : null;
       const refreshing = isBusy('refresh');
       useEffect(() => {
         if (!connectionId) {
           refreshedConnection.current = null;
+          mcpAutoLoaded.current = false;
           setDrawer(null);
+          setMcpState(null);
+          setThreadMenu(null);
+          setStatusOpen(false);
+          setConfirm(null);
+          setDragging(false);
           return;
         }
         if (refreshedConnection.current === connectionId || refreshing) return;
@@ -536,37 +952,69 @@ window.__ModuleLoader__.load({
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [connectionId, refreshing]);
 
+      useEffect(() => {
+        if (typeof binding?.approvalPolicy === 'string' && binding.approvalPolicy) setApproval(binding.approvalPolicy);
+        if (typeof binding?.sandbox === 'string' && binding.sandbox) setSandbox(binding.sandbox);
+        // Codex can move the live policy when a different thread or mode is resumed.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [binding?.approvalPolicy, binding?.sandbox]);
+
       useLayoutEffect(() => {
         const view = pane.current;
+        if (view && reconnectView) {
+          // Keep the dropped conversation on screen, pinned to its latest message.
+          if (!wasReconnecting.current) view.scrollTop = view.scrollHeight;
+          wasReconnecting.current = true;
+          wasConnected.current = connected;
+          return;
+        }
+        wasReconnecting.current = false;
         if (view && connected && (stickToEnd.current || !wasConnected.current)) {
           view.scrollTop = view.scrollHeight;
         }
         if (view && !connected && wasConnected.current) view.scrollTop = 0;
         wasConnected.current = connected;
-      }, [snapshot, connected]);
+      }, [snapshot, connected, reconnectView]);
 
-      async function request(action, data = {}) {
-        if (inFlight.current.has(action)) return null;
-        inFlight.current.add(action);
-        setBusyActions(list => list.includes(action) ? list : [...list, action]);
-        setError(null);
+      async function post(action, data = {}) {
         try {
           const response = await fetch(route + action, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
           });
           const value = await response.json().catch(() => ({ code: 'operation_failed' }));
-          if (!response.ok) {
-            setError(value);
+          return { ok: response.ok, value: value && typeof value === 'object' ? value : { code: 'operation_failed' } };
+        } catch {
+          return { ok: false, value: { code: 'operation_failed' } };
+        }
+      }
+
+      async function request(action, data = {}, options = {}) {
+        if (inFlight.current.has(action)) return null;
+        inFlight.current.add(action);
+        setBusyActions(list => list.includes(action) ? list : [...list, action]);
+        setError(null);
+        try {
+          const { ok, value } = await post(action, data);
+          if (!ok) {
+            if (options.notice) pushNotice(errorText(t, value), 'error');
+            else setError(value);
             return null;
           }
           return value;
-        } catch {
-          setError({ code: 'operation_failed' });
-          return null;
         } finally {
           inFlight.current.delete(action);
           setBusyActions(list => list.filter(entry => entry !== action));
         }
+      }
+
+      function requestedPolicy(mode) {
+        const approvalPolicy = mode ? 'never'
+          : (typeof approval === 'string' && approval ? approval : 'untrusted');
+        // Native mode only exposes workspace-write sandboxing in Codex today.
+        const sandboxMode = mode
+          ? 'workspace-write'
+          : (typeof sandbox === 'string' && sandbox ? sandbox : 'workspace-write');
+        return { approvalPolicy, sandbox: sandboxMode };
       }
 
       async function connect(overrides = {}) {
@@ -574,29 +1022,241 @@ window.__ModuleLoader__.load({
         const root = String(overrides.workspace ?? workspace).trim();
         const mode = typeof overrides.native === 'boolean' ? overrides.native : native;
         if (!host || !root) return;
+        const policy = requestedPolicy(mode);
+        const approvalPolicy = !mode && typeof overrides.approvalPolicy === 'string' && overrides.approvalPolicy
+          ? overrides.approvalPolicy : policy.approvalPolicy;
+        const requestedSandbox = mode ? policy.sandbox
+          : (typeof overrides.sandbox === 'string' && overrides.sandbox ? overrides.sandbox : policy.sandbox);
         const value = await request('connect', {
-          alias: host, workspace: root, native: mode, ...(overrides.fresh ? { fresh: true } : {}),
+          alias: host, workspace: root, native: mode, approvalPolicy, sandbox: requestedSandbox,
+          ...(typeof overrides.model === 'string' && overrides.model ? { model: overrides.model } : {}),
+          ...(typeof overrides.effort === 'string' && overrides.effort ? { effort: overrides.effort } : {}),
+          ...(overrides.fresh ? { fresh: true } : {}),
         });
         if (value) {
           setAlias(host);
           setWorkspace(root);
           setNative(mode);
+          if (!mode) {
+            if (typeof overrides.approvalPolicy === 'string' && overrides.approvalPolicy) setApproval(overrides.approvalPolicy);
+            if (typeof overrides.sandbox === 'string' && overrides.sandbox) setSandbox(overrides.sandbox);
+          }
           stickToEnd.current = true;
         }
       }
 
+      async function retryReconnect() {
+        const host = String(binding?.alias ?? alias).trim();
+        const root = String(binding?.workspace ?? workspace).trim();
+        if (!host || !root || inFlight.current.has('connect')) return;
+        await connect({
+          alias: host, workspace: root, native: binding?.native === true, fresh: false,
+          model: binding?.model, effort: binding?.effort,
+          approvalPolicy: binding?.approvalPolicy, sandbox: binding?.sandbox,
+        });
+      }
+
       async function send() {
         const text = draft.trim();
-        if (!connected || busy || controlBusy || streamError || !text || isBusy('send')) return;
+        const images = attachments.map(entry => ({ name: entry.name, mime: entry.mime, dataUrl: entry.dataUrl }));
+        if (!connected || busy || controlBusy || streamError || isBusy('send')) return;
+        if (!text && !images.length) return;
+        if (!images.length && text.startsWith('/')) {
+          const exact = text.slice(1).split(/\s+/)[0].toLowerCase();
+          if (availableCommands().includes(exact)) {
+            await executeCommand(exact);
+            return;
+          }
+        }
+        if (paletteOpen && slashMatches.length) {
+          await executeCommand(slashMatches[paletteSelection]);
+          return;
+        }
         stickToEnd.current = true;
-        if (await request('send', { text })) setDraft(current => current.trim() === text ? '' : current);
+        setAttachmentError(null);
+        const sentIds = new Set(attachments.map(entry => entry.id));
+        const value = await request('send', {
+          ...(text ? { text } : {}), ...(images.length ? { images } : {}),
+        });
+        if (value) {
+          if (text) setDraft(current => current.trim() === text ? '' : current);
+          setAttachments(list => list.filter(entry => !sentIds.has(entry.id)));
+        }
+      }
+
+      async function probeAlias(value = alias) {
+        const host = String(value ?? '').trim();
+        if (!host || inFlight.current.has('probe')) return;
+        inFlight.current.add('probe');
+        setBusyActions(list => list.includes('probe') ? list : [...list, 'probe']);
+        setProbe({ loading: true, alias: host });
+        try {
+          const { ok, value: result } = await post('probe', { alias: host });
+          if (!ok) {
+            setProbe({
+              ok: false, alias: host, message: result?.message || result?.detail || '',
+              hint: result?.hint || '', code: result?.code || 'probe_failed',
+            });
+          } else {
+            setProbe({
+              ok: result?.ok !== false, alias: host,
+              version: typeof result?.version === 'string' ? result.version : '',
+              loggedIn: result?.loggedIn === true,
+              ssh: result?.ssh && typeof result.ssh === 'object' ? result.ssh : null,
+            });
+          }
+        } finally {
+          inFlight.current.delete('probe');
+          setBusyActions(list => list.filter(entry => entry !== 'probe'));
+        }
+      }
+
+      function readAttachment(file) {
+        return new Promise(resolve => {
+          try {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const result = typeof reader.result === 'string' ? reader.result : '';
+              if (!result.startsWith('data:')) {
+                resolve(null);
+                return;
+              }
+              resolve({
+                id: 'image-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+                name: typeof file.name === 'string' && file.name ? file.name : t('image'),
+                mime: typeof file.type === 'string' ? file.type : 'image/*',
+                dataUrl: result,
+                size: Number.isFinite(file.size) ? file.size : 0,
+              });
+            };
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(file);
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+
+      async function addFiles(input) {
+        if (!connected) return;
+        const files = Array.from(input ?? []).filter(Boolean);
+        if (!files.length) return;
+        let failure = null;
+        const room = Math.max(0, MAX_IMAGES - attachments.length);
+        const accepted = [];
+        for (const file of files) {
+          const mime = typeof file.type === 'string' ? file.type : '';
+          if (!mime.startsWith('image/')) {
+            failure = failure || 'imageInvalid';
+            continue;
+          }
+          if (Number.isFinite(file.size) && file.size > MAX_IMAGE_BYTES) {
+            failure = failure || 'imageTooLarge';
+            continue;
+          }
+          if (accepted.length >= room) {
+            failure = failure || 'imageLimit';
+            continue;
+          }
+          accepted.push(file);
+        }
+        const total = attachments.reduce((sum, entry) => sum + (Number(entry.size) || 0), 0)
+          + accepted.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+        if (total > MAX_IMAGE_TOTAL) {
+          setAttachmentError('imageTooLarge');
+          return;
+        }
+        if (!accepted.length) {
+          setAttachmentError(failure);
+          return;
+        }
+        if (typeof FileReader !== 'function') {
+          setAttachmentError('imageInvalid');
+          return;
+        }
+        const loaded = (await Promise.all(accepted.map(file => readAttachment(file)))).filter(Boolean);
+        if (!loaded.length) {
+          setAttachmentError('imageInvalid');
+          return;
+        }
+        setAttachments(list => [...list, ...loaded].slice(0, MAX_IMAGES));
+        setAttachmentError(loaded.length < accepted.length ? 'imageInvalid' : failure);
+      }
+
+      function removeAttachment(id) {
+        setAttachments(list => list.filter(entry => entry.id !== id));
+        setAttachmentError(null);
+      }
+
+      async function applyPrefs(patch) {
+        if (!connected) return;
+        setPolicyNotice(null);
+        const value = await request('prefs', patch);
+        if (!value) return;
+        if (typeof value.approvalPolicy === 'string' && value.approvalPolicy) setApproval(value.approvalPolicy);
+        if (typeof value.sandbox === 'string' && value.sandbox) setSandbox(value.sandbox);
+        const savedText = t('policySaved');
+        setPolicyNotice(savedText);
+        if (typeof setTimeout === 'function') {
+          setTimeout(() => setPolicyNotice(current => (current === savedText ? null : current)), 2500);
+        }
+      }
+
+      function chooseApproval(next) {
+        if (!connected || nativeMode || isBusy('prefs') || next === approvalValue) return;
+        void applyPrefs({ approvalPolicy: next });
+      }
+
+      function chooseSandbox(next) {
+        if (!connected || isBusy('prefs') || next === sandboxValue) return;
+        if (next === 'danger-full-access') {
+          setConfirm({ kind: 'sandbox', value: next });
+          return;
+        }
+        void applyPrefs({ sandbox: next });
+      }
+
+      function pushNotice(text, tone) {
+        if (!text) return;
+        setCommandNotices(list => [...list, {
+          id: 'notice-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+          text, tone: tone || 'info',
+        }].slice(-6));
+      }
+
+      async function executeCommand(id) {
+        if (!connected || !id) return;
+        setPaletteDismissed(true);
+        setPaletteIndex(0);
+        if (draft.startsWith('/')) setDraft('');
+        if (id === 'status') {
+          setStatusOpen(true);
+          return;
+        }
+        if (id === 'help') {
+          const commands = availableCommands();
+          pushNotice(commands.length
+            ? t('helpTitle') + ': ' + commands.map(command => '/' + command).join(', ')
+            : t('commandNone'));
+          return;
+        }
+        if (id === 'compact' || id === 'new' || id === 'review') {
+          const value = await request(id, {}, { notice: true });
+          if (value && id === 'new') setAttachments([]);
+        }
+      }
+
+      async function reloadThreads() {
+        const term = historySearch.trim();
+        const value = await request('threads', {
+          limit: 20, includeArchived: true, ...(term ? { search: term } : {}),
+        });
+        setDrawer(current => current ? { ...current, threads: value?.threads ?? [], loading: false } : current);
       }
 
       async function openHistory() {
         setDrawer({ threads: [], loading: true });
-        const term = historySearch.trim();
-        const value = await request('threads', { limit: 20, ...(term ? { search: term } : {}) });
-        setDrawer(current => current ? { threads: value?.threads ?? [], loading: false } : current);
+        await reloadThreads();
       }
 
       async function resume(threadId) {
@@ -606,6 +1266,77 @@ window.__ModuleLoader__.load({
           setDrawer(null);
           stickToEnd.current = true;
         }
+      }
+
+      function openThreadMenu(entry) {
+        if (!entry?.id) return;
+        setThreadMenu({ id: entry.id, mode: 'menu', thread: entry });
+      }
+
+      function beginRename(entry) {
+        if (!entry?.id) return;
+        setThreadMenu({ id: entry.id, mode: 'rename', thread: entry, value: entry.name || entry.preview || '' });
+      }
+
+      async function submitRename() {
+        const menu = threadMenu;
+        if (!menu?.id) return;
+        const name = String(menu.value ?? '').trim();
+        if (!name) return;
+        const value = await request('rename', { threadId: menu.id, name });
+        if (!value) return;
+        setThreadMenu(null);
+        await reloadThreads();
+      }
+
+      async function forkThread(entry) {
+        if (!entry?.id) return;
+        const value = await request('fork', { threadId: entry.id });
+        if (!value) return;
+        setThreadMenu(null);
+        setDrawer(null);
+        stickToEnd.current = true;
+      }
+
+      async function toggleArchive(entry) {
+        if (!entry?.id) return;
+        const value = await request(entry.archived ? 'unarchive' : 'archive', { threadId: entry.id });
+        if (!value) return;
+        setThreadMenu(null);
+        await reloadThreads();
+      }
+
+      function askDelete(entry) {
+        if (!entry?.id) return;
+        setThreadMenu(null);
+        setConfirm({ kind: 'delete', thread: entry });
+      }
+
+      async function confirmAction() {
+        const current = confirm;
+        if (!current) return;
+        setConfirm(null);
+        if (current.kind === 'sandbox') {
+          await applyPrefs({ sandbox: current.value });
+          return;
+        }
+        if (current.kind === 'delete' && current.thread?.id) {
+          const value = await request('delete', { threadId: current.thread.id });
+          if (value) await reloadThreads();
+        }
+      }
+
+      async function loadMcp() {
+        if (!connected || inFlight.current.has('mcp')) return;
+        setMcpState(current => ({
+          servers: current?.servers ?? (Array.isArray(snapshot?.mcp) ? snapshot.mcp : null),
+          loading: true, failed: false,
+        }));
+        const value = await request('mcp');
+        setMcpState(current => ({
+          servers: value?.servers ?? current?.servers ?? [],
+          loading: false, failed: !value,
+        }));
       }
 
       async function chooseModel(modelId) {
@@ -620,7 +1351,7 @@ window.__ModuleLoader__.load({
         await request('model', { model: binding.model, effort });
       }
 
-      const surfaceHint = connected && binding
+      const surfaceHint = binding && (connected || connecting || reconnecting || reconnectView)
         ? [binding.alias, binding.workspace].filter(Boolean).join(' \u00b7 ')
         : t('setup');
 
@@ -628,28 +1359,85 @@ window.__ModuleLoader__.load({
         if (!saved.length) return null;
         return h('div', { className: 'dshcb-saved' },
           h('div', { className: 'dshcb-saved-head' }, t('savedConnections')),
-          saved.map(entry => h('div', {
-            key: entry.alias + '\u0000' + entry.workspace, className: 'dshcb-saved-row',
-          },
-          h('button', {
-            type: 'button', className: 'dshcb-saved-main', disabled: controlBusy || connecting,
-            onClick: () => {
-              setAlias(entry.alias);
-              setWorkspace(entry.workspace);
-              setNative(entry.native === true);
+          saved.map(entry => {
+            const policySummary = [entry.approvalPolicy, entry.sandbox].some(Boolean)
+              ? [entry.approvalPolicy ? labelFor(t, policyLabels, entry.approvalPolicy) : null,
+                entry.sandbox ? labelFor(t, sandboxLabels, entry.sandbox) : null].filter(Boolean).join(' \u00b7 ')
+              : '';
+            return h('div', {
+              key: entry.alias + '\u0000' + entry.workspace, className: 'dshcb-saved-row',
             },
-          },
-          h('strong', null, entry.alias),
-          h('span', { className: 'dshcb-tool-path' }, entry.workspace),
-          entry.native && h('span', { className: 'dshcb-badge dshcb-badge-accent', style: { marginTop: '2px' } }, t('nativeActive'))),
-          button(t('connect'), { disabled: controlBusy || connecting, onClick: () => void connect(entry) }),
-          button('\u00d7', {
-            className: 'dshcb-ghost',
-            title: t('forgetConnection'),
-            'aria-label': t('forgetConnection'),
-            disabled: controlBusy || connecting,
-            onClick: () => void request('forget', { alias: entry.alias, workspace: entry.workspace }),
-          }))));
+            h('button', {
+              type: 'button', className: 'dshcb-saved-main', disabled: controlBusy || connecting,
+              onClick: () => {
+                setAlias(entry.alias);
+                setWorkspace(entry.workspace);
+                setNative(entry.native === true);
+              },
+            },
+            h('strong', null, entry.alias),
+            h('span', { className: 'dshcb-tool-path' }, entry.workspace),
+            policySummary && h('span', { className: 'dshcb-saved-summary' }, policySummary),
+            entry.native && h('span', { className: 'dshcb-badge dshcb-badge-accent', style: { marginTop: '2px' } }, t('nativeActive'))),
+            button(null, {
+              className: 'dshcb-ghost dshcb-saved-probe', icon: 'signal', title: t('probe'),
+              'aria-label': t('probe') + ': ' + entry.alias,
+              disabled: controlBusy || connecting || isBusy('probe'),
+              onClick: () => {
+                setAlias(entry.alias);
+                void probeAlias(entry.alias);
+              },
+            }),
+            button(t('connect'), { disabled: controlBusy || connecting, onClick: () => void connect(entry) }),
+            button('\u00d7', {
+              className: 'dshcb-ghost',
+              title: t('forgetConnection'),
+              'aria-label': t('forgetConnection'),
+              disabled: controlBusy || connecting,
+              onClick: () => void request('forget', { alias: entry.alias, workspace: entry.workspace }),
+            }));
+          }));
+      }
+
+      function probeLine() {
+        if (!probe) return null;
+        if (probe.loading) {
+          return h('div', { className: 'dshcb-probe', role: 'status' },
+            h('span', { className: 'dshcb-dots', 'aria-hidden': true }, h('i'), h('i'), h('i')),
+            h('span', null, t('probing') + (probe.alias ? ' ' + probe.alias : '')));
+        }
+        const sshFailed = probe.ok && probe.ssh && probe.ssh.ok === false;
+        return h('div', { className: 'dshcb-probe', 'data-ok': probe.ok ? 'true' : 'false', role: 'status' },
+          h('span', { className: 'dshcb-probe-icon', 'aria-hidden': true }, probe.ok ? '\u2713' : '\u2717'),
+          h('span', null, probe.ok
+            ? t('probeVersion') + ' ' + displayVersion(probe.version) + ' \u00b7 '
+              + t(probe.loggedIn ? 'probeLoggedIn' : 'probeLoggedOut') + (sshFailed ? ' \u00b7 ' + t('probeSshFailed') : '')
+            : t('probeFailed') + (probe.message ? ': ' + probe.message : '')),
+          sshFailed && probe.ssh.detail ? h('span', { className: 'dshcb-probe-hint' }, probe.ssh.detail) : null,
+          !probe.ok && probe.hint ? h('span', { className: 'dshcb-probe-hint' }, probe.hint) : null);
+      }
+
+      function reconnectBanner() {
+        return h('div', {
+          className: 'dshcb-reconnect', 'data-failed': reconnectFailed ? 'true' : 'false', role: 'status',
+        },
+        h('div', { className: 'dshcb-reconnect-text' },
+          h('strong', null, reconnectFailed ? t('reconnectFailed') : t('reconnectLost')),
+          !reconnectFailed && reconnectState && h('span', null, fill(t('reconnectDetail'), {
+            attempt: reconnectAttempt, max: reconnectMax || '\u2014', seconds: reconnectSeconds,
+          })),
+          reconnectFailed && h('p', { className: 'dshcb-reconnect-failed-body' }, t('reconnectFailedBody')),
+          reconnectFailed && (errorHint || errorDetail)
+            ? h('p', { className: 'dshcb-reconnect-failed-body' }, errorHint || errorDetail) : null),
+        h('div', { className: 'dshcb-actions' },
+          button(t('retryNow'), {
+            icon: 'refresh', disabled: isBusy('connect'),
+            onClick: () => void retryReconnect(),
+          }),
+          !reconnectFailed && button(t('stopReconnect'), {
+            className: 'dshcb-ghost', disabled: isBusy('disconnect'),
+            onClick: () => void request('disconnect'),
+          })));
       }
 
       function setupCard() {
@@ -663,6 +1451,7 @@ window.__ModuleLoader__.load({
         h('h2', null, t('setup')),
         h('p', null, t('setupHelp')),
         savedList(),
+        probeLine(),
         h('label', { className: 'dshcb-label' }, t('cloud'), h('input', {
           className: 'dshcb-input', value: alias, required: true, autoComplete: 'off', spellCheck: false,
           placeholder: 'codex-vps', maxLength: 128, onChange: e => setAlias(e.target.value),
@@ -681,6 +1470,11 @@ window.__ModuleLoader__.load({
             type: 'submit',
             disabled: controlBusy || streamError || connecting || !alias.trim() || !workspace.trim(),
           }, true, true),
+          button(t(probe?.loading ? 'probing' : 'probe'), {
+            icon: 'signal',
+            disabled: controlBusy || streamError || connecting || isBusy('probe') || !alias.trim(),
+            onClick: () => void probeAlias(alias),
+          }),
           binding && button(t('newThread'), {
             disabled: controlBusy || streamError || connecting || !alias.trim() || !workspace.trim(),
             onClick: () => void connect({ fresh: true }),
@@ -698,11 +1492,11 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dshcb-sub', title: binding?.workspace || '' }, surfaceHint))),
           h('div', { className: 'dshcb-meta' },
             account?.planType && h('span', { className: 'dshcb-badge dshcb-badge-accent' }, account.planType),
-            h('span', { className: 'dshcb-state', 'data-connected': connected, 'data-connecting': connecting, role: 'status' },
-              t(!snapshot ? 'loading' : streamError ? 'disconnected' : snapshot.status)),
-            (connected || connecting) && button(t('disconnect'), {
+            h('span', { className: 'dshcb-state', 'data-connected': connected, 'data-connecting': connecting || reconnecting, role: 'status' },
+              statusText()),
+            (connected || connecting || reconnecting) && button(t('disconnect'), {
               className: 'dshcb-ghost',
-              disabled: isBusy('disconnect') || (!connecting && controlBusy),
+              disabled: isBusy('disconnect') || (!connecting && !reconnecting && controlBusy),
               onClick: () => void request('disconnect'),
             })));
       }
@@ -730,6 +1524,26 @@ window.__ModuleLoader__.load({
         efforts.map(effort => h('option', { key: effort.id, value: effort.id }, effort.id)));
       }
 
+      function approvalSelect() {
+        return h('select', {
+          className: 'dshcb-select', value: approvalValue, 'aria-label': t('approvalPolicy'),
+          title: nativeMode ? t('approvalNativeLocked') : t('approvalPolicy'),
+          disabled: controlBusy || busy || nativeMode || isBusy('prefs'),
+          onChange: event => chooseApproval(event.target.value),
+        },
+        approvalOptions.map(option => h('option', { key: option, value: option }, labelFor(t, policyLabels, option))));
+      }
+
+      function sandboxSelect() {
+        return h('select', {
+          className: 'dshcb-select', value: sandboxValue, 'aria-label': t('sandboxPolicy'),
+          title: t('sandboxPolicy'),
+          disabled: controlBusy || busy || isBusy('prefs'),
+          onChange: event => chooseSandbox(event.target.value),
+        },
+        sandboxOptions.map(option => h('option', { key: option, value: option }, labelFor(t, sandboxLabels, option))));
+      }
+
       function toolbar() {
         const contextLabel = Number.isFinite(contextTokens)
           ? t('context') + ' ' + (contextPercent !== null ? contextPercent + '%' : formatCount(contextTokens))
@@ -741,8 +1555,15 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dshcb-select-wrap' }, modelSelect())),
             h('div', { className: 'dshcb-control' },
               h('span', { className: 'dshcb-control-label' }, t('effort')),
-              h('div', { className: 'dshcb-select-wrap' }, effortSelect()))),
+              h('div', { className: 'dshcb-select-wrap' }, effortSelect())),
+            h('div', { className: 'dshcb-control' },
+              h('span', { className: 'dshcb-control-label' }, t('approvalPolicy')),
+              h('div', { className: 'dshcb-select-wrap' }, approvalSelect())),
+            h('div', { className: 'dshcb-control' },
+              h('span', { className: 'dshcb-control-label' }, t('sandboxPolicy')),
+              h('div', { className: 'dshcb-select-wrap' }, sandboxSelect()))),
           h('div', { className: 'dshcb-toolbar-spacer' }),
+          policyNotice && h('span', { className: 'dshcb-toast', role: 'status' }, glyph('check', 12), policyNotice),
           contextLabel && h('span', { className: 'dshcb-chip', title: t('usage') }, glyph('spark', 12), contextLabel),
           h('div', { className: 'dshcb-actions' },
             button(t('history'), { icon: 'clock', disabled: controlBusy, onClick: () => void openHistory() }),
@@ -755,8 +1576,10 @@ window.__ModuleLoader__.load({
       }
 
       function feed() {
+        const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
         return h('div', { className: 'dshcb-feed', 'aria-label': t('panel') },
-          (snapshot?.items ?? []).map(item => {
+          items.map(item => {
+            if (!item || typeof item !== 'object') return null;
             if (item.kind === 'tool') {
               return h(ToolRow, {
                 key: item.id, item, t,
@@ -764,19 +1587,25 @@ window.__ModuleLoader__.load({
               });
             }
             if (item.kind === 'reasoning') return h(ReasoningRow, { key: item.id, item, t });
+            if (item.kind === 'user' && !String(item.text ?? '').trim()) return null;
+            if (item.kind === 'image') return h(FeedImage, { key: item.id, item, t });
+            if (item.kind === 'notice') return h(FeedNotice, { key: item.id, item });
             return h(MessageRow, { key: item.id, item, t });
-          }));
+          }),
+          commandNotices.map(notice => h('div', {
+            key: notice.id, className: 'dshcb-notice', 'data-tone': notice.tone, role: 'status',
+          }, h(Icon, { name: 'info', size: 14 }), h('span', null, notice.text))));
       }
 
       function body() {
-        const items = snapshot?.items ?? [];
+        const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
         const suggestions = [t('suggestInspect'), t('suggestExplain'), t('suggestTests')];
         return h('div', { className: 'dshcb-scroll', ref: pane, onScroll: event => {
           const el = event.currentTarget;
           stickToEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
         } },
         h('div', { className: 'dshcb-flow' },
-          !connected && setupCard(),
+          !connected && !reconnectView && setupCard(),
           connected && !items.length && !busy && h('div', { className: 'dshcb-empty' },
             h('div', { className: 'dshcb-empty-glyph' }, h(Icon, { size: 26 })),
             h('h2', null, t('empty')),
@@ -792,7 +1621,23 @@ window.__ModuleLoader__.load({
           feed()));
       }
 
+      function palettePanel() {
+        return h('div', { className: 'dshcb-palette', role: 'listbox', 'aria-label': t('commands') },
+          h('div', { className: 'dshcb-palette-head' }, t('commandHint')),
+          slashMatches.map((id, index) => h('button', {
+            key: id, type: 'button', role: 'option', 'aria-selected': index === paletteSelection,
+            'data-active': index === paletteSelection ? 'true' : 'false',
+            className: 'dshcb-palette-item',
+            onMouseDown: event => event.preventDefault(),
+            onClick: () => void executeCommand(id),
+          },
+          h('span', { className: 'dshcb-palette-cmd' }, '/' + id),
+          h('span', { className: 'dshcb-palette-desc' }, t(commandKeys[id])))));
+      }
+
       function composer() {
+        const sendDisabled = streamError || busy || controlBusy || isBusy('send')
+          || (!draft.trim() && !attachments.length);
         return h('form', {
           className: 'dshcb-composer',
           onSubmit: event => {
@@ -800,18 +1645,105 @@ window.__ModuleLoader__.load({
             void send();
           },
         },
-        h('div', { className: 'dshcb-compose-box' },
+        h('div', { className: 'dshcb-compose-area' },
+          paletteOpen && palettePanel(),
+          h('input', {
+            ref: fileInput, type: 'file', accept: 'image/*', multiple: true, tabIndex: -1,
+            style: { display: 'none' }, 'aria-hidden': true,
+            onChange: event => {
+              const files = event.target?.files;
+              if (event.target && 'value' in event.target) event.target.value = '';
+              void addFiles(files);
+            },
+          }),
+          attachmentError && h('div', { className: 'dshcb-attach-error', role: 'alert' }, t(attachmentError)),
+          h('div', {
+            className: 'dshcb-compose-box', 'data-dragging': dragging ? 'true' : 'false',
+            onDragOver: event => {
+              event.preventDefault();
+              if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+              if (!dragging) setDragging(true);
+            },
+            onDragLeave: () => setDragging(false),
+            onDrop: event => {
+              event.preventDefault();
+              setDragging(false);
+              void addFiles(event.dataTransfer?.files);
+            },
+          },
+          attachments.length > 0 && h('div', { className: 'dshcb-attachments' },
+            attachments.map(entry => h('div', { key: entry.id, className: 'dshcb-attachment' },
+              h('img', { className: 'dshcb-attachment-thumb', src: entry.dataUrl, alt: entry.name }),
+              h('div', { className: 'dshcb-attachment-meta' },
+                h('span', { className: 'dshcb-attachment-name', title: entry.name }, entry.name),
+                entry.size > 0 && h('span', { className: 'dshcb-attachment-size' }, formatBytes(entry.size))),
+              button(null, {
+                className: 'dshcb-ghost dshcb-attachment-remove', icon: 'close',
+                title: t('imageRemove'), 'aria-label': t('imageRemove') + ': ' + entry.name,
+                onClick: () => removeAttachment(entry.id),
+              })))),
           h('textarea', {
             className: 'dshcb-text', rows: 2, maxLength: 12000, value: draft, ref: composerRef,
             'aria-label': t('placeholder'), placeholder: t('placeholder'),
-            onChange: event => setDraft(event.target.value),
+            onChange: event => {
+              setDraft(event.target.value);
+              setPaletteDismissed(false);
+              setPaletteIndex(0);
+            },
+            onPaste: event => {
+              const clipboard = event.clipboardData;
+              if (!clipboard) return;
+              const files = [];
+              for (const item of Array.from(clipboard.items ?? [])) {
+                if (!item || item.kind !== 'file' || !String(item.type ?? '').startsWith('image/')) continue;
+                const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
+                if (file) files.push(file);
+              }
+              if (!files.length) {
+                for (const file of Array.from(clipboard.files ?? [])) {
+                  if (file && String(file.type ?? '').startsWith('image/')) files.push(file);
+                }
+              }
+              if (!files.length) return;
+              event.preventDefault?.();
+              void addFiles(files);
+            },
             onKeyDown: event => {
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+              if (event.nativeEvent?.isComposing) return;
+              if (paletteOpen && slashMatches.length) {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  setPaletteIndex((paletteSelection + 1) % slashMatches.length);
+                  return;
+                }
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  setPaletteIndex((paletteSelection - 1 + slashMatches.length) % slashMatches.length);
+                  return;
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setPaletteDismissed(true);
+                  return;
+                }
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void executeCommand(slashMatches[paletteSelection]);
+                  return;
+                }
+              }
+              if (event.key !== 'Enter' || event.shiftKey) return;
               event.preventDefault();
               void send();
             },
           }),
           h('div', { className: 'dshcb-compose-bar' },
+            button(null, {
+              className: 'dshcb-ghost dshcb-attach-btn', icon: 'attach',
+              title: t('attachImage'), 'aria-label': t('attachImage'),
+              disabled: controlBusy || isBusy('send') || attachments.length >= MAX_IMAGES,
+              onClick: () => fileInput.current?.click(),
+            }),
             h('span', { className: 'dshcb-kbd-hint' }, t('composerHint')),
             busy && button(t('stop'), {
               className: 'dshcb-ghost', icon: 'stop', disabled: isBusy('stop'),
@@ -819,8 +1751,8 @@ window.__ModuleLoader__.load({
             }),
             !busy && button(t('send'), {
               type: 'submit', className: 'dshcb-send-btn', icon: 'send',
-              disabled: streamError || busy || controlBusy || isBusy('send') || !draft.trim(),
-            }, true, true))));
+              disabled: sendDisabled,
+            }, true, true)))));
       }
 
       function statusLine() {
@@ -836,9 +1768,191 @@ window.__ModuleLoader__.load({
       function footer() {
         if (!connected && !notice) return null;
         return h('footer', { className: 'dshcb-footer' },
-          notice && h('div', { className: 'dshcb-error', role: 'alert' }, notice),
+          notice && h('div', { className: 'dshcb-error', role: 'alert' },
+            notice, errorHint && h('span', { className: 'dshcb-probe-hint' }, errorHint)),
           connected && composer(),
           connected && statusLine());
+      }
+
+      function statusOverlay() {
+        const rows = [];
+        const accountText = [account?.email, account?.planType].filter(Boolean).join(' \u00b7 ');
+        rows.push([t('statusAccount'), accountText || t('statusNoAccount')]);
+        const primary = limits?.primary?.usedPercent;
+        const secondary = limits?.secondary?.usedPercent;
+        if (Number.isFinite(primary) || Number.isFinite(secondary)) {
+          rows.push([t('statusLimits'), [
+            t('limitPrimary') + ' ' + (Number.isFinite(primary) ? Math.round(primary) + '%' : '\u2014'),
+            t('limitSecondary') + ' ' + (Number.isFinite(secondary) ? Math.round(secondary) + '%' : '\u2014'),
+          ].join(' \u00b7 ')]);
+        }
+        const totalTokens = totalUsage
+          ? (totalUsage.totalTokens ?? ((totalUsage.inputTokens ?? 0) + (totalUsage.outputTokens ?? 0))) : null;
+        rows.push([t('statusUsage'), [
+          totalTokens ? t('statusTokens') + ' ' + formatCount(totalTokens) : null,
+          Number.isFinite(contextTokens)
+            ? t('statusContext') + ' ' + (contextPercent !== null ? contextPercent + '%' : formatCount(contextTokens)) : null,
+        ].filter(Boolean).join(' \u00b7 ') || t('noUsage')]);
+        rows.push([t('statusThread'), [
+          thread?.id || binding?.threadId, thread?.model || binding?.model,
+        ].filter(Boolean).join(' \u00b7 ') || '\u2014']);
+        rows.push([t('statusPolicy'),
+          labelFor(t, policyLabels, thread?.approvalPolicy || approvalValue) + ' \u00b7 '
+            + labelFor(t, sandboxLabels, thread?.sandbox || sandboxValue)]);
+        rows.push([t('statusConnection'),
+          [binding?.alias, binding?.workspace].filter(Boolean).join(' \u00b7 ') || '\u2014']);
+        return h('div', {
+          className: 'dshcb-overlay dshcb-overlay-center dshcb-status-overlay', role: 'dialog',
+          'aria-modal': 'true', 'aria-label': t('statusTitle'),
+          onClick: event => { if (event.target === event.currentTarget) setStatusOpen(false); },
+        },
+        h('div', { className: 'dshcb-modal' },
+          h('div', { className: 'dshcb-modal-head' },
+            h('strong', null, t('statusTitle')),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'close', 'aria-label': t('close'),
+              onClick: () => setStatusOpen(false),
+            })),
+          h('dl', { className: 'dshcb-status-list' }, rows.map(([label, value]) => h('div', {
+            key: label, className: 'dshcb-status-row',
+          }, h('dt', null, label), h('dd', null, value))))));
+      }
+
+      function confirmOverlay() {
+        if (!confirm) return null;
+        const sandboxKind = confirm.kind === 'sandbox';
+        const title = sandboxKind ? t('dangerConfirmTitle') : t('deleteTitle');
+        const body = sandboxKind ? t('dangerConfirmBody') : t('deleteBody');
+        return h('div', {
+          className: 'dshcb-overlay dshcb-overlay-center dshcb-confirm-overlay', role: 'dialog',
+          'aria-modal': 'true', 'aria-label': title,
+        },
+        h('div', { className: 'dshcb-modal' },
+          h('div', { className: 'dshcb-modal-head' },
+            h('strong', null, title),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'close', 'aria-label': t('cancel'),
+              onClick: () => setConfirm(null),
+            })),
+          h('p', null, body),
+          h('div', { className: 'dshcb-actions' },
+            button(sandboxKind ? t('confirm') : t('deleteConfirm'), {
+              onClick: () => void confirmAction(),
+            }, true, true),
+            button(t('cancel'), { className: 'dshcb-ghost', onClick: () => setConfirm(null) }))));
+      }
+
+      function mcpTone(status) {
+        const value = String(status ?? '').toLowerCase();
+        if (value === 'ready' || value === 'connected' || value === 'running') return 'ready';
+        if (value === 'error' || value === 'failed') return 'error';
+        return 'idle';
+      }
+
+      function mcpStatusText(status) {
+        const tone = mcpTone(status);
+        if (tone === 'ready') return t('mcpReady');
+        if (tone === 'error') return t('mcpError');
+        return t('mcpDisconnected');
+      }
+
+      function mcpRow(server, index) {
+        const name = typeof server?.name === 'string' && server.name ? server.name : '\u2014';
+        const tools = Number.isFinite(server?.toolCount) ? server.toolCount : null;
+        return h('div', {
+          key: name + '\u0000' + index, className: 'dshcb-mcp-row',
+        },
+        h('span', { className: 'dshcb-mcp-status', 'data-status': mcpTone(server?.runtimeStatus), 'aria-hidden': true }),
+        h('span', { className: 'dshcb-mcp-name' }, name),
+        h('span', { className: 'dshcb-mcp-state' }, mcpStatusText(server?.runtimeStatus)),
+        tools !== null && h('span', { className: 'dshcb-mcp-meta' }, fill(t('mcpTools'), { count: tools })),
+        server?.authStatus && h('span', { className: 'dshcb-mcp-auth' }, fill(t('mcpAuth'), { status: server.authStatus })));
+      }
+
+      function mcpSection() {
+        const servers = Array.isArray(mcpServers) ? mcpServers : null;
+        const failed = Boolean(mcpState?.failed);
+        return h('div', { className: 'dshcb-drawer-section' },
+          h('div', { className: 'dshcb-drawer-section-head' },
+            h('strong', null, t('mcpServers')),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'refresh', 'aria-label': t('mcpRefresh'), title: t('mcpRefresh'),
+              disabled: isBusy('mcp') || controlBusy,
+              onClick: () => void loadMcp(),
+            })),
+          mcpLoading && h('div', { className: 'dshcb-mcp-empty' }, t('mcpLoading')),
+          !mcpLoading && failed && h('div', { className: 'dshcb-mcp-empty', 'data-tone': 'error' }, t('mcpFailed')),
+          !mcpLoading && !failed && servers === null && h('div', { className: 'dshcb-mcp-empty' }, t('mcpNotLoaded')),
+          !mcpLoading && !failed && servers !== null && !servers.length
+            && h('div', { className: 'dshcb-mcp-empty' }, t('mcpEmpty')),
+          !mcpLoading && !failed && servers !== null
+            && servers.map((server, index) => mcpRow(server, index)));
+      }
+
+      function threadMenuPopover(entry) {
+        const active = entry.id === binding?.threadId;
+        return h('div', { className: 'dshcb-thread-menu', role: 'menu' },
+          button(t('rename'), { className: 'dshcb-menu-item', icon: 'edit', onClick: () => beginRename(entry) }),
+          button(t('forkThread'), { className: 'dshcb-menu-item', icon: 'fork', onClick: () => void forkThread(entry) }),
+          button(t(entry.archived ? 'unarchiveThread' : 'archiveThread'), {
+            className: 'dshcb-menu-item', icon: 'archive', onClick: () => void toggleArchive(entry),
+          }),
+          !active && button(t('deleteThread'), {
+            className: 'dshcb-menu-item', icon: 'trash', 'data-danger': 'true', onClick: () => askDelete(entry),
+          }));
+      }
+
+      function threadRow(entry) {
+        const active = entry.id === binding?.threadId;
+        const menu = threadMenu?.id === entry.id ? threadMenu : null;
+        const renaming = menu?.mode === 'rename';
+        return h('div', {
+          key: entry.id, className: 'dshcb-thread-row',
+          'data-active': active ? 'true' : 'false', 'data-menu': menu ? 'true' : 'false',
+        },
+        h('div', { className: 'dshcb-thread-row-head' },
+        renaming
+          ? h('div', { className: 'dshcb-thread-rename' },
+            h('input', {
+              className: 'dshcb-input dshcb-thread-rename-input', value: menu.value ?? '',
+              maxLength: 120, placeholder: t('renamePrompt'), autoFocus: true,
+              onChange: event => setThreadMenu(current => (current && current.id === entry.id
+                ? { ...current, value: event.target.value } : current)),
+              onKeyDown: event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void submitRename();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setThreadMenu(null);
+                }
+              },
+            }),
+            button(t('save'), {
+              disabled: !String(menu.value ?? '').trim() || isBusy('rename'),
+              onClick: () => void submitRename(),
+            }, true),
+            button(t('cancel'), { className: 'dshcb-ghost', onClick: () => setThreadMenu(null) }))
+          : h('button', {
+            type: 'button', className: 'dshcb-thread', 'data-active': active,
+            disabled: controlBusy || busy,
+            onClick: () => void resume(entry.id),
+          },
+          h('span', { className: 'dshcb-thread-name' },
+            entry.name || entry.preview || entry.id,
+            entry.archived && h('span', { className: 'dshcb-thread-badge' }, t('archived'))),
+          h('span', { className: 'dshcb-thread-meta' },
+            [entry.model, entry.updatedAt ? relativeTime(entry.updatedAt) : null].filter(Boolean).join(' \u00b7 '))),
+        !renaming && h('button', {
+          type: 'button', className: 'dshcb-btn dshcb-ghost dshcb-thread-more',
+          'aria-label': t('moreActions'), title: t('moreActions'),
+          disabled: controlBusy || busy,
+          onClick: () => {
+            if (menu) setThreadMenu(null);
+            else openThreadMenu(entry);
+          },
+        }, '\u22ef')),
+        menu?.mode === 'menu' && threadMenuPopover(entry));
       }
 
       function drawerOverlay() {
@@ -857,32 +1971,28 @@ window.__ModuleLoader__.load({
             className: 'dshcb-ghost', icon: 'close', 'aria-label': t('close'),
             onClick: () => setDrawer(null),
           }));
-        const rows = drawer.threads.map(thread => h('button', {
-          key: thread.id, type: 'button', className: 'dshcb-thread',
-          'data-active': thread.id === binding?.threadId,
-          disabled: controlBusy || busy,
-          onClick: () => void resume(thread.id),
-        },
-        h('span', { className: 'dshcb-thread-name' },
-          thread.name || thread.preview || thread.id),
-        h('span', { className: 'dshcb-thread-meta' },
-          [thread.model, thread.updatedAt ? relativeTime(thread.updatedAt) : null]
-            .filter(Boolean).join(' \u00b7 '))));
+        const threads = Array.isArray(drawer.threads) ? drawer.threads : [];
         return h('div', { className: 'dshcb-overlay', role: 'dialog', 'aria-label': t('history') },
           h('div', { className: 'dshcb-drawer' },
             head,
-            drawer.loading && h('p', { className: 'dshcb-note' }, t('loading')),
-            !drawer.loading && !drawer.threads.length && h('p', { className: 'dshcb-note' }, t('noHistory')),
-            rows));
+            h('div', { className: 'dshcb-drawer-scroll' },
+              drawer.loading && h('p', { className: 'dshcb-note' }, t('loading')),
+              !drawer.loading && !threads.length && h('p', { className: 'dshcb-note' }, t('noHistory')),
+              threads.map(thread => threadRow(thread))),
+            h('div', { className: 'dshcb-drawer-sep' }),
+            mcpSection()));
       }
 
       return h('section', { className: 'dshcb' },
         h('style', null, styles),
         header(),
+        (reconnecting || reconnectFailed) && reconnectBanner(),
         connected && toolbar(),
         body(),
         footer(),
-        drawer && drawerOverlay());
+        statusOpen && statusOverlay(),
+        drawer && drawerOverlay(),
+        confirm && confirmOverlay());
 
     }
     return {

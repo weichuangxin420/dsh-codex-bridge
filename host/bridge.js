@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BridgeError, describe, isRecord } from './errors.js';
 import { resolveWorkspace, toolDefinitions } from './local-tools.js';
 import { sshArguments } from './rpc.js';
-import { MAX_CONNECTIONS, MAX_SAVED_THREADS } from './store.js';
+import { APPROVAL_POLICIES, MAX_CONNECTIONS, MAX_SAVED_THREADS, SANDBOXES } from './store.js';
 import { readThreadHistory, reasoningText } from './thread-history.js';
 
 const MAX_ITEMS = 120;
@@ -14,6 +14,15 @@ const MAX_THREADS = 30;
 const MAX_PLAN_STEPS = 24;
 const MAX_REASONING = 24_000;
 const MAX_THREAD_NAME = 200;
+const MAX_IMAGES = 4;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_IMAGE_DATA_URL = 6 * 1024 * 1024;
+const MAX_IMAGE_TOTAL = 10 * 1024 * 1024;
+const MAX_NOTICES = 6;
+const PROBE_TIMEOUT = 30_000;
+const RECONNECT_MAX = 6;
+const RECONNECT_DELAYS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+const NATIVE_SANDBOXES = ['workspace-write'];
 const APPROVAL_MS = 120_000;
 const DESKTOP_OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] ?? process.platform;
 const SERVER_INSTRUCTIONS = [
@@ -30,7 +39,75 @@ const NATIVE_INSTRUCTIONS = [
   'The desktop operating system is ' + DESKTOP_OS + '. Use its shell syntax.',
   'The desktop user approves commands and file mutations. If an action is rejected, ask the user before retrying or using another tool for it.',
 ].join(' ');
-const NATIVE_PERMISSIONS = { sandbox: 'workspace-write', approvalPolicy: 'never' };
+const IMAGE_PATTERN = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/u;
+const SSH_PROBE = 'printf "__CODEX__="; command -v codex || true; printf "\n__VERSION__="; '
+  + 'codex --version 2>/dev/null || true; printf "\n__AUTH__="; if [ -f "$HOME/.codex/auth.json" ]; '
+  + 'then echo yes; else echo no; fi; printf "\n__HOME__="; echo "$HOME"';
+
+function threadPermissions(binding) {
+  if (binding?.native === true) return { sandbox: 'workspace-write', approvalPolicy: 'never' };
+  return {
+    ...(binding?.approvalPolicy ? { approvalPolicy: binding.approvalPolicy } : {}),
+    ...(binding?.sandbox ? { sandbox: binding.sandbox } : {}),
+  };
+}
+
+function validApproval(value) {
+  return value === undefined || (typeof value === 'string' && APPROVAL_POLICIES.includes(value));
+}
+
+function validSandbox(value) {
+  return value === undefined || (typeof value === 'string' && SANDBOXES.includes(value));
+}
+
+function sandboxPolicyFor(sandbox) {
+  if (sandbox === 'read-only') return { type: 'readOnly' };
+  if (sandbox === 'danger-full-access') return { type: 'dangerFullAccess' };
+  if (sandbox === 'workspace-write') return { type: 'workspaceWrite' };
+  return undefined;
+}
+
+function normalizeBindingPolicies(binding) {
+  if (!binding) return binding;
+  if (binding.native === true) return { ...binding, approvalPolicy: 'never', sandbox: 'workspace-write' };
+  const next = { ...binding };
+  if (!validApproval(next.approvalPolicy)) delete next.approvalPolicy;
+  if (!validSandbox(next.sandbox)) delete next.sandbox;
+  return next;
+}
+
+function normalizeAttachments(images) {
+  if (images === undefined) return [];
+  if (!Array.isArray(images)) throw new BridgeError('image_invalid', 'Attachments must be a list of images.');
+  if (images.length > MAX_IMAGES) throw new BridgeError('image_too_large', 'Attach at most ' + MAX_IMAGES + ' images.');
+  let total = 0;
+  return images.map((entry, index) => {
+    const label = 'Image ' + (index + 1);
+    if (!isRecord(entry) || typeof entry.dataUrl !== 'string') throw new BridgeError('image_invalid', label + ' is missing data.');
+    const match = IMAGE_PATTERN.exec(entry.dataUrl);
+    if (!match) throw new BridgeError('image_invalid', label + ' must be a PNG, JPEG, WebP, or GIF data URL.');
+    if (entry.dataUrl.length > MAX_IMAGE_DATA_URL) throw new BridgeError('image_too_large', label + ' exceeds 4 MB.');
+    const padding = match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0;
+    total += Math.floor((match[2].length * 3) / 4) - padding;
+    if (total > MAX_IMAGE_TOTAL) throw new BridgeError('image_too_large', 'Attachments exceed 10 MB in total.');
+    const extension = match[1] === 'image/jpeg' || match[1] === 'image/jpg' ? 'jpg' : match[1].slice(6);
+    const name = typeof entry.name === 'string' && entry.name.trim()
+      ? entry.name.trim().slice(0, 120) : 'image-' + (index + 1) + '.' + extension;
+    return { name, mime: match[1], size: Math.floor((match[2].length * 3) / 4) - padding, dataUrl: entry.dataUrl };
+  });
+}
+
+function normalizeMcpServers(data) {
+  if (!Array.isArray(data)) return [];
+  return data.filter(entry => isRecord(entry) && typeof entry.name === 'string')
+    .slice(0, 60)
+    .map(entry => ({
+      name: entry.name.slice(0, 120),
+      runtimeStatus: typeof entry.runtimeStatus === 'string' ? entry.runtimeStatus.slice(0, 40) : 'notStarted',
+      authStatus: typeof entry.authStatus === 'string' ? entry.authStatus.slice(0, 40) : null,
+      toolCount: Array.isArray(entry.tools) ? entry.tools.length : 0,
+    }));
+}
 
 const canceled = () => new BridgeError('canceled', 'The turn was stopped.');
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 256;
@@ -159,6 +236,9 @@ export class CodexBridge {
   #turn;
   #switching;
   #threads;
+  #reconnect;
+  #manualDisconnect = false;
+  #archived = new Set();
   #running = new Map();
   #approvals = new Map();
   #calls;
@@ -167,12 +247,13 @@ export class CodexBridge {
   #disposed = false;
   #shutdown;
 
-  constructor({ connect, connectNative, prepare, store, saved }) {
+  constructor({ connect, connectNative, prepare, store, saved, subprocess }) {
     this.openTransport = connect;
+    this.subprocess = subprocess ?? null;
     this.openNativeTransport = connectNative;
     this.prepare = prepare;
     this.store = store;
-    this.binding = saved.binding;
+    this.binding = normalizeBindingPolicies(saved.binding);
     this.items = saved.items.slice(-MAX_ITEMS).map(({ liveOutput, change, ...item }) => {
       if (['tool', 'reasoning'].includes(item.kind) && ['approval', 'running', 'queued'].includes(item.status)) {
         return { ...item, status: 'stopped' };
@@ -190,30 +271,55 @@ export class CodexBridge {
       usage: saved.meta?.usage ?? null,
       thread: saved.meta?.thread ?? null,
       plan: saved.meta?.plan ?? null,
+      mcp: Array.isArray(saved.meta?.mcp) ? saved.meta.mcp : null,
     };
+    this.#archived = new Set(Array.isArray(saved.meta?.archived)
+      ? saved.meta.archived.filter(threadId => validId(threadId)) : []);
     this.error = null;
   }
 
   snapshot() {
     const connection = this.#connection;
+    const status = connection
+      ? (connection.ready ? 'connected' : 'connecting')
+      : this.#reconnect ? 'reconnecting' : 'disconnected';
+    const binding = this.binding ? normalizeBindingPolicies(this.binding) : null;
     return {
-      status: connection ? (connection.ready ? 'connected' : 'connecting') : 'disconnected',
+      status,
       connectionId: connection?.ready ? connection.id : null,
       busy: !!this.#turn,
       switching: !!this.#switching,
-      binding: this.binding,
+      reconnect: this.#reconnect
+        ? { attempt: this.#reconnect.attempt, maxAttempts: RECONNECT_MAX, delayMs: this.#reconnect.delayMs ?? 0 }
+        : null,
+      binding,
       error: this.error,
       items: this.items,
       settings: {
         connections: this.settings,
-        current: this.binding ? { alias: this.binding.alias, workspace: this.binding.workspace, native: this.binding.native === true } : null,
+        current: binding ? { alias: binding.alias, workspace: binding.workspace, native: binding.native === true } : null,
       },
       models: connection?.details.models ?? [],
       account: connection?.details.account ?? null,
       rateLimits: connection?.details.rateLimits ?? null,
       usage: this.meta.usage,
-      thread: this.meta.thread ?? (this.binding ? { id: this.binding.threadId, name: null, preview: '', model: this.binding.model ?? null } : null),
+      thread: this.meta.thread
+        ? { ...this.meta.thread, approvalPolicy: binding?.approvalPolicy ?? null, sandbox: binding?.sandbox ?? null }
+        : (binding ? { id: binding.threadId, name: null, preview: '', model: binding.model ?? null,
+          approvalPolicy: binding.approvalPolicy ?? null, sandbox: binding.sandbox ?? null } : null),
       plan: this.meta.plan,
+      mcp: connection?.details.mcp ?? this.meta.mcp ?? null,
+      capabilities: this.#capabilities(),
+    };
+  }
+
+  #capabilities() {
+    const native = this.binding?.native === true;
+    return {
+      native,
+      approvalPolicies: native ? ['never'] : [...APPROVAL_POLICIES],
+      sandboxes: native ? [...NATIVE_SANDBOXES] : [...SANDBOXES],
+      slash: this.binding ? ['compact', 'status', 'help', 'new'] : [],
     };
   }
 
@@ -222,9 +328,11 @@ export class CodexBridge {
     return () => this.#listeners.delete(listener);
   }
 
-  async connect({ alias, workspace, fresh = false, native = false, model, effort }) {
+  async connect({ alias, workspace, fresh = false, native = false, model, effort, approvalPolicy, sandbox }) {
     if (this.#disposed) throw new BridgeError('unavailable', 'The plugin is stopping.');
     if (this.#connection) throw new BridgeError('already_connected', 'Disconnect before changing the host or workspace.');
+    this.#clearReconnect();
+    this.#manualDisconnect = false;
     sshArguments('ssh', alias);
     if (typeof fresh !== 'boolean' || typeof native !== 'boolean') throw new BridgeError('invalid_request', 'Connection modes must be boolean.');
     if (model !== undefined && (typeof model !== 'string' || !model.trim() || model.length > 200)) {
@@ -233,10 +341,18 @@ export class CodexBridge {
     if (effort !== undefined && (typeof effort !== 'string' || !effort.trim() || effort.length > 40)) {
       throw new BridgeError('invalid_effort', 'Choose a reasoning effort.');
     }
+    if (!validApproval(approvalPolicy)) throw new BridgeError('invalid_policy', 'Choose a valid approval policy.');
+    if (!validSandbox(sandbox)) throw new BridgeError('invalid_sandbox', 'Choose a valid sandbox policy.');
+    if (native && approvalPolicy !== undefined && approvalPolicy !== 'never') {
+      throw new BridgeError('approval_unsupported', 'Native mode always uses the desktop approval flow.');
+    }
+    if (native && sandbox !== undefined && !NATIVE_SANDBOXES.includes(sandbox)) {
+      throw new BridgeError('invalid_sandbox', 'Native mode supports workspace-write only.');
+    }
     if (native && !this.openNativeTransport) throw new BridgeError('native_unavailable', 'Native desktop execution is unavailable.');
     const connection = {
       id: randomUUID(), controller: new AbortController(), ready: false, nativeActions: new Set(),
-      details: { models: [], account: null, rateLimits: null },
+      details: { models: [], account: null, rateLimits: null, mcp: null },
     };
     this.#connection = connection;
     this.error = null;
@@ -249,6 +365,9 @@ export class CodexBridge {
       const prior = this.binding;
       const saved = this.#threads.find(thread => sameWorkspace(thread, { alias, workspace: root, native }));
       const previous = saved ? threadBinding(saved) : null;
+      const policy = native
+        ? { approvalPolicy: 'never', sandbox: 'workspace-write' }
+        : { approvalPolicy: approvalPolicy ?? previous?.approvalPolicy, sandbox: sandbox ?? previous?.sandbox };
       const resume = !fresh && previous !== null;
       if (!fresh && !resume && prior?.alias === alias && prior.workspace === root && (prior.native === true) !== native) {
         throw new BridgeError('native_new_conversation', 'Choose New conversation to change the execution mode.');
@@ -276,7 +395,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.4.0' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.5.0' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
@@ -285,14 +404,14 @@ export class CodexBridge {
         await connection.nativeTransport.register(environmentId);
         connection.environment = { environmentId, cwd: root };
       }
+      const permissions = threadPermissions({ native, ...policy });
       const response = resume
         ? await rpc.request('thread/resume', {
-          threadId: previous.threadId, excludeTurns: true, ...(native ? NATIVE_PERMISSIONS : {}),
+          threadId: previous.threadId, excludeTurns: true, ...permissions,
         })
         : await rpc.request('thread/start', native
-          ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment],
-            ...NATIVE_PERMISSIONS }
-          : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions });
+          ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment], ...permissions }
+          : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions, ...permissions });
       const threadId = response?.thread?.id;
       if (!validId(threadId) || (resume && threadId !== previous.threadId)) {
         throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
@@ -307,6 +426,8 @@ export class CodexBridge {
       const binding = {
         ...(resume ? previous : { alias, workspace: root, threadId, scope, commandToolEnabled: !native, ...(native ? { native } : {}) }),
         ...selected,
+        ...(policy.approvalPolicy ? { approvalPolicy: policy.approvalPolicy } : {}),
+        ...(policy.sandbox ? { sandbox: policy.sandbox } : {}),
       };
       const sameThread = resume && prior?.threadId === threadId && prior.scope === scope
         && sameWorkspace(prior, binding);
@@ -314,7 +435,8 @@ export class CodexBridge {
       connection.controller.signal.throwIfAborted();
       const meta = {
         ...emptyMeta(),
-        thread: { id: threadId, name: threadName ?? (resume ? saved.name ?? null : null), preview: '', model: selected.model ?? null },
+        thread: { id: threadId, name: threadName ?? (resume ? saved.name ?? null : null), preview: '', model: selected.model ?? null,
+          approvalPolicy: policy.approvalPolicy ?? null, sandbox: policy.sandbox ?? null },
       };
       await this.#storeThread(connection, binding, items, meta);
       connection.controller.signal.throwIfAborted();
@@ -327,27 +449,38 @@ export class CodexBridge {
     }
   }
 
-  async send(text) {
-    if (typeof text !== 'string' || !text.trim() || text.length > 12_000) {
-      throw new BridgeError('invalid_message', 'Enter a message of 1 to 12,000 characters.');
-    }
+  async send(text, images) {
+    const attachments = normalizeAttachments(images);
+    const message = typeof text === 'string' ? text.trim() : '';
+    if (!message && !attachments.length) throw new BridgeError('invalid_message', 'Enter a message or attach an image.');
+    if (message.length > 12_000) throw new BridgeError('invalid_message', 'Enter a message of up to 12,000 characters.');
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
     if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
     const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false };
     this.#turn = turn;
     this.error = null;
-    this.#add({ id: randomUUID(), kind: 'user', text: text.trim() });
+    for (const attachment of attachments) {
+      this.#add({ id: randomUUID(), kind: 'image', name: attachment.name, mime: attachment.mime,
+        size: attachment.size, url: attachment.dataUrl });
+    }
+    this.#add({ id: randomUUID(), kind: 'user', text: message });
     this.#threads = this.#rememberThread(this.binding, this.items, this.meta);
     try {
       await this.#persist();
       if (this.#connection !== connection) throw canceled();
       turn.controller.signal.throwIfAborted();
+      const input = [];
+      if (message) input.push({ type: 'text', text: message, text_elements: [] });
+      for (const attachment of attachments) input.push({ type: 'image', url: attachment.dataUrl, detail: 'auto' });
+      const native = this.binding.native === true;
       const result = await connection.rpc.request('turn/start', {
         threadId: this.binding.threadId,
-        input: [{ type: 'text', text: text.trim(), text_elements: [] }],
+        input,
         ...(this.binding.model ? { model: this.binding.model } : {}),
         ...(this.binding.effort ? { effort: this.binding.effort } : {}),
+        ...(!native && this.binding.approvalPolicy ? { approvalPolicy: this.binding.approvalPolicy } : {}),
+        ...(!native && this.binding.sandbox ? { sandboxPolicy: sandboxPolicyFor(this.binding.sandbox) } : {}),
         ...(connection.environment ? { environments: [connection.environment] } : {}),
       });
       if (!validId(result?.turn?.id)) throw new BridgeError('invalid_turn', 'Codex did not return a turn ID.');
@@ -378,13 +511,17 @@ export class CodexBridge {
   }
 
   async disconnect() {
+    this.#manualDisconnect = true;
+    this.#clearReconnect();
     const connection = this.#connection;
     if (connection) await this.#detach(connection);
     await Promise.allSettled([...this.#retiring]);
+    this.#manualDisconnect = false;
   }
 
   dispose() {
     this.#disposed = true;
+    this.#clearReconnect();
     this.#shutdown ??= this.#dispose();
     return this.#shutdown;
   }
@@ -393,16 +530,18 @@ export class CodexBridge {
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
     const rpc = connection.rpc;
-    const [models, account, limits] = await Promise.allSettled([
+    const [models, account, limits, mcp] = await Promise.allSettled([
       rpc.request('model/list', { limit: 100 }, 30_000, optionalRequest),
       rpc.request('account/read', {}, 30_000, optionalRequest),
       rpc.request('account/rateLimits/read', {}, 30_000, optionalRequest),
+      rpc.request('mcpServerStatus/list', { limit: 60 }, 30_000, optionalRequest),
     ]);
     if (this.#connection !== connection) throw new BridgeError('not_connected', 'The connection closed while reading the account.');
     if (models.status === 'fulfilled') connection.details.models = normalizeModels(models.value?.data);
     if (account.status === 'fulfilled') connection.details.account = normalizeAccount(account.value);
     else if (account.reason?.rpcCode === -32601) connection.details.account = null;
     if (limits.status === 'fulfilled') connection.details.rateLimits = normalizeRateLimits(limits.value);
+    if (mcp.status === 'fulfilled') connection.details.mcp = normalizeMcpServers(mcp.value?.data);
     this.#emit();
     return this.snapshot();
   }
@@ -434,7 +573,188 @@ export class CodexBridge {
     return this.snapshot();
   }
 
-  async listThreads({ limit = 20, search } = {}) {
+  prefs({ approvalPolicy, sandbox } = {}) {
+    const connection = this.#connection;
+    if (!connection?.ready || !this.binding) throw new BridgeError('not_connected', 'Connect to Codex first.');
+    if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
+    if (!validApproval(approvalPolicy)) throw new BridgeError('invalid_policy', 'Choose a valid approval policy.');
+    if (!validSandbox(sandbox)) throw new BridgeError('invalid_sandbox', 'Choose a valid sandbox policy.');
+    const native = this.binding.native === true;
+    if (native && approvalPolicy !== undefined && approvalPolicy !== 'never') {
+      throw new BridgeError('approval_unsupported', 'Native mode always uses the desktop approval flow.');
+    }
+    if (native && sandbox !== undefined && !NATIVE_SANDBOXES.includes(sandbox)) {
+      throw new BridgeError('invalid_sandbox', 'Native mode supports workspace-write only.');
+    }
+    const next = { ...this.binding };
+    if (native) {
+      next.approvalPolicy = 'never';
+      next.sandbox = 'workspace-write';
+    } else {
+      if (approvalPolicy !== undefined) next.approvalPolicy = approvalPolicy;
+      if (sandbox !== undefined) next.sandbox = sandbox;
+    }
+    this.binding = next;
+    this.#rememberBinding(next);
+    this.#emit();
+    void this.#persist().catch(error => this.#storageError(error));
+    return { approvalPolicy: next.approvalPolicy ?? null, sandbox: next.sandbox ?? null };
+  }
+
+  async probe({ alias } = {}) {
+    if (typeof alias !== 'string' || !alias.trim()) throw new BridgeError('invalid_ssh_alias', 'Enter the SSH host alias.');
+    sshArguments('ssh', alias.trim());
+    const subprocess = this.subprocess;
+    if (!subprocess) throw new BridgeError('probe_unavailable', 'Connection probing is unavailable in this profile.');
+    const executable = await subprocess.resolveExecutable('ssh');
+    const handle = subprocess.spawn({
+      argv: [executable, '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no',
+        '-o', 'ConnectTimeout=10', '-o', 'ClearAllForwardings=yes', alias.trim(), SSH_PROBE],
+      cwd: process.cwd(),
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 64 * 1024 }, stderr: { maxBytes: 8 * 1024 } },
+      graceMs: 1000,
+      signal: AbortSignal.timeout(PROBE_TIMEOUT),
+    });
+    let outcome;
+    try {
+      outcome = await handle.done;
+    } catch (error) {
+      throw new BridgeError('probe_failed', (error?.message || 'The SSH probe failed.').slice(0, 600));
+    }
+    const stdout = handle.collected?.stdout?.readFrom(0)?.text ?? '';
+    const stderr = handle.collected?.stderr?.readFrom(0)?.text ?? '';
+    if (outcome.exitCode !== 0) {
+      throw new BridgeError('probe_failed',
+        (stderr.trim() || 'SSH exited with code ' + outcome.exitCode + '.').slice(0, 600));
+    }
+    const read = key => new RegExp('__(?:' + key + ')__=([^\\n]*)', 'u').exec(stdout)?.[1]?.trim() ?? '';
+    const version = read('VERSION');
+    if (!version) throw new BridgeError('probe_failed', 'codex CLI was not found on the remote host.');
+    return { ok: true, version, loggedIn: read('AUTH') === 'yes', codexHome: read('HOME') || null, ssh: { ok: true } };
+  }
+
+  async compact() {
+    const connection = this.#connection;
+    if (!connection?.ready || !this.binding) throw new BridgeError('not_connected', 'Connect to Codex first.');
+    if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
+    try {
+      await connection.rpc.request('thread/compact/start', { threadId: this.binding.threadId }, 120_000);
+      this.#notice('compacted', 'The conversation context was compacted.');
+    } catch (error) {
+      if (error?.rpcCode === -32601) throw new BridgeError('compact_failed', 'This Codex version does not support manual compaction.');
+      throw error instanceof BridgeError ? error : new BridgeError('compact_failed', describe(error).detail);
+    }
+    return {};
+  }
+
+  async fork({ threadId } = {}) {
+    const switching = this.#startThreadSwitch();
+    const { connection, prior } = switching;
+    try {
+      const target = threadId ?? prior.threadId;
+      if (!validId(target)) throw new BridgeError('invalid_request', 'Choose a conversation to fork.');
+      const owned = this.#threads.find(thread => thread.threadId === target && sameWorkspace(thread, prior));
+      if (!owned) throw new BridgeError('invalid_thread', 'Choose a conversation started by this bridge for this workspace and mode.');
+      const response = await connection.rpc.request('thread/fork', { threadId: target, excludeTurns: true }, 90_000);
+      this.#assertThreadSwitch(switching);
+      const newId = response?.thread?.id;
+      if (!validId(newId)) throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
+      const { lastUsedAt, name, preview, ...binding } = threadBinding(owned);
+      const next = { ...binding, threadId: newId, commandToolEnabled: owned.native === true ? false : true,
+        ...selectionFromResponse(response, owned) };
+      await this.#storeThread(connection, next, [], {
+        ...emptyMeta(),
+        thread: { id: newId, name: typeof response?.thread?.name === 'string' && response.thread.name
+          ? response.thread.name.slice(0, MAX_THREAD_NAME) : owned.name ?? null,
+        preview: '', model: next.model ?? null, approvalPolicy: next.approvalPolicy ?? null,
+        sandbox: next.sandbox ?? null },
+      });
+      this.#notice('forked', 'Forked this conversation into a new thread.');
+    } catch (error) {
+      if (error?.rpcCode === -32601) throw new BridgeError('fork_failed', 'This Codex version does not support forking conversations.');
+      if (error instanceof BridgeError) throw error;
+      throw new BridgeError('fork_failed', describe(error).detail);
+    } finally {
+      this.#finishThreadSwitch(switching);
+    }
+    return this.snapshot();
+  }
+
+  async threadAction({ threadId, action, name } = {}) {
+    const connection = this.#connection;
+    if (!connection?.ready || !this.binding) throw new BridgeError('not_connected', 'Connect to Codex first.');
+    if (!validId(threadId)) throw new BridgeError('invalid_request', 'Choose a conversation.');
+    if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
+    const owned = this.#threads.find(thread => thread.threadId === threadId && sameWorkspace(thread, this.binding));
+    if (!owned) throw new BridgeError('invalid_thread', 'Choose a conversation started by this bridge for this workspace and mode.');
+    const wrap = code => error => {
+      if (error instanceof BridgeError) throw error;
+      throw new BridgeError(code, describe(error).detail);
+    };
+    if (action === 'rename') {
+      const value = typeof name === 'string' ? name.trim() : '';
+      if (!value || value.length > MAX_THREAD_NAME) throw new BridgeError('invalid_request', 'Enter a conversation name.');
+      try {
+        await connection.rpc.request('thread/name/set', { threadId, name: value }, 30_000);
+      } catch (error) {
+        wrap('rename_failed')(error);
+      }
+      this.#threads = this.#threads.map(thread => thread.threadId === threadId && sameWorkspace(thread, this.binding)
+        ? { ...thread, name: value } : thread);
+      if (this.binding.threadId === threadId) {
+        this.meta.thread = { ...(this.meta.thread ?? { id: threadId }), name: value };
+      }
+      this.#emit();
+      void this.#persist().catch(error => this.#storageError(error));
+      return {};
+    }
+    if (action === 'archive' || action === 'unarchive') {
+      try {
+        await connection.rpc.request(action === 'archive' ? 'thread/archive' : 'thread/unarchive', { threadId }, 30_000);
+      } catch (error) {
+        wrap('archive_failed')(error);
+      }
+      if (action === 'archive') this.#archived.add(threadId);
+      else this.#archived.delete(threadId);
+      this.#emit();
+      void this.#persist().catch(error => this.#storageError(error));
+      return {};
+    }
+    if (action === 'delete') {
+      if (this.binding.threadId === threadId) throw new BridgeError('invalid_thread', 'Start another conversation before deleting this one.');
+      try {
+        await connection.rpc.request('thread/delete', { threadId }, 30_000);
+      } catch (error) {
+        wrap('delete_failed')(error);
+      }
+      this.#threads = this.#threads.filter(thread => thread.threadId !== threadId);
+      this.#archived.delete(threadId);
+      this.#emit();
+      void this.#persist().catch(error => this.#storageError(error));
+      return {};
+    }
+    throw new BridgeError('invalid_request', 'Unknown conversation action.');
+  }
+
+  async mcpServers() {
+    const connection = this.#connection;
+    if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
+    try {
+      const response = await connection.rpc.request('mcpServerStatus/list', { limit: 60 }, 20_000, optionalRequest);
+      if (this.#connection !== connection) throw new BridgeError('not_connected', 'The connection closed while reading MCP servers.');
+      const servers = normalizeMcpServers(response?.data);
+      connection.details.mcp = servers;
+      this.meta.mcp = servers;
+      this.#emit();
+      void this.#persist().catch(error => this.#storageError(error));
+      return servers;
+    } catch (error) {
+      if (error instanceof BridgeError) throw error;
+      throw new BridgeError('mcp_failed', describe(error).detail);
+    }
+  }
+
+  async listThreads({ limit = 20, search, includeArchived = false } = {}) {
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
     const binding = this.binding;
@@ -455,6 +775,7 @@ export class CodexBridge {
     const needle = term?.toLowerCase();
     return owned.filter(thread => !needle || remote.has(thread.threadId)
       || [thread.name, thread.preview, thread.threadId].some(value => value?.toLowerCase().includes(needle)))
+      .filter(thread => includeArchived === true || !this.#archived.has(thread.threadId))
       .slice(0, count)
       .map(thread => {
         const metadata = remote.get(thread.threadId);
@@ -464,6 +785,7 @@ export class CodexBridge {
           preview: typeof metadata?.preview === 'string' ? metadata.preview.slice(0, 240) : thread.preview ?? '',
           model: thread.model ?? null,
           updatedAt: Number.isFinite(metadata?.updatedAt) ? metadata.updatedAt : Math.floor(thread.lastUsedAt / 1000),
+          archived: this.#archived.has(thread.threadId),
         };
       });
   }
@@ -477,7 +799,7 @@ export class CodexBridge {
       if (!owned) throw new BridgeError('invalid_thread', 'Choose a conversation started by this bridge for this workspace and mode.');
       if (prior.threadId !== threadId) {
         const response = await connection.rpc.request('thread/resume', {
-          threadId, excludeTurns: true, ...(prior.native === true ? NATIVE_PERMISSIONS : {}),
+          threadId, excludeTurns: true, ...threadPermissions(prior),
         }, 60_000);
         this.#assertThreadSwitch(switching);
         if (response?.thread?.id !== threadId) throw new BridgeError('invalid_thread', 'Codex returned an unexpected thread ID.');
@@ -499,8 +821,8 @@ export class CodexBridge {
     try {
       const native = prior.native === true;
       const params = native
-        ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment], ...NATIVE_PERMISSIONS }
-        : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions };
+        ? { developerInstructions: NATIVE_INSTRUCTIONS, environments: [connection.environment], ...threadPermissions(prior) }
+        : { developerInstructions: SERVER_INSTRUCTIONS, dynamicTools: toolDefinitions, ...threadPermissions(prior) };
       if (prior.model) params.model = prior.model;
       const response = await connection.rpc.request('thread/start', params, 60_000);
       this.#assertThreadSwitch(switching);
@@ -540,7 +862,8 @@ export class CodexBridge {
     return {
       ...emptyMeta(),
       thread: { id: binding.threadId, name: typeof sourceName === 'string' && sourceName ? sourceName.slice(0, MAX_THREAD_NAME) : null,
-        preview: '', model: binding.model ?? null },
+        preview: '', model: binding.model ?? null, approvalPolicy: binding.approvalPolicy ?? null,
+        sandbox: binding.sandbox ?? null },
     };
   }
 
@@ -581,6 +904,7 @@ export class CodexBridge {
 
   #detach(connection, error) {
     if (this.#connection !== connection) return;
+    const wasReady = connection.ready === true;
     this.#connection = undefined;
     if (this.#switching?.connection === connection) this.#switching = undefined;
     connection.controller.abort(canceled());
@@ -611,7 +935,67 @@ export class CodexBridge {
     this.#retiring.add(closing);
     void closing.then(() => this.#retiring.delete(closing));
     this.#emit();
+    if (wasReady && this.#canReconnect()) this.#scheduleReconnect();
     return closing;
+  }
+
+  #canReconnect() {
+    return !this.#disposed && !this.#manualDisconnect && !!this.binding && !this.#reconnect;
+  }
+
+  #scheduleReconnect() {
+    if (!this.#canReconnect()) return;
+    this.#reconnect = { attempt: 0, delayMs: 0, timer: null };
+    this.#emit();
+    this.#reconnectStep();
+  }
+
+  #reconnectStep() {
+    const state = this.#reconnect;
+    if (!state) return;
+    if (state.attempt >= RECONNECT_MAX) {
+      this.#reconnect = null;
+      this.error = { code: 'reconnect_failed', detail: 'The SSH connection could not be restored.',
+        hint: 'Check the host alias and the network, then connect again.' };
+      this.#emit();
+      return;
+    }
+    state.attempt += 1;
+    state.delayMs = RECONNECT_DELAYS[Math.min(state.attempt - 1, RECONNECT_DELAYS.length - 1)];
+    this.#emit();
+    state.timer = setTimeout(() => { void this.#reconnectAttempt(state); }, state.delayMs);
+    state.timer.unref?.();
+  }
+
+  async #reconnectAttempt(state) {
+    if (this.#reconnect !== state || this.#connection || this.#disposed) return;
+    const binding = this.binding;
+    if (!binding) return;
+    try {
+      await this.connect({
+        alias: binding.alias, workspace: binding.workspace, fresh: false, native: binding.native === true,
+        model: binding.model, effort: binding.effort, approvalPolicy: binding.approvalPolicy, sandbox: binding.sandbox,
+      });
+      if (this.#reconnect === state) {
+        this.#reconnect = null;
+        this.error = null;
+        this.#emit();
+      }
+    } catch (error) {
+      if (this.#reconnect !== state) return;
+      if (state.attempt >= RECONNECT_MAX) {
+        this.#reconnect = null;
+        this.error = describe(error, 'reconnect_failed');
+        this.#emit();
+      } else {
+        this.#reconnectStep();
+      }
+    }
+  }
+
+  #clearReconnect() {
+    if (this.#reconnect?.timer) clearTimeout(this.#reconnect.timer);
+    this.#reconnect = null;
   }
 
   #notification(connection, method, params) {
@@ -641,7 +1025,14 @@ export class CodexBridge {
       const next = { ...binding };
       if (typeof threadSettings.model === 'string' && threadSettings.model) next.model = threadSettings.model;
       if (typeof threadSettings.effort === 'string' && threadSettings.effort) next.effort = threadSettings.effort;
-      if (next.model === binding.model && next.effort === binding.effort) return;
+      if (typeof threadSettings.approvalPolicy === 'string' && validApproval(threadSettings.approvalPolicy)) {
+        next.approvalPolicy = threadSettings.approvalPolicy;
+      }
+      if (typeof threadSettings.sandbox === 'string' && validSandbox(threadSettings.sandbox)) {
+        next.sandbox = threadSettings.sandbox;
+      }
+      if (next.model === binding.model && next.effort === binding.effort
+        && next.approvalPolicy === binding.approvalPolicy && next.sandbox === binding.sandbox) return;
       this.binding = next;
       this.meta.thread = { ...(this.meta.thread ?? { id: binding.threadId }), model: next.model ?? null };
       this.#rememberBinding(next);
@@ -968,6 +1359,16 @@ export class CodexBridge {
     });
   }
 
+  #notice(code, text) {
+    this.#add({ id: randomUUID(), kind: 'notice', code: String(code).slice(0, 40), text: String(text).slice(0, 1600) });
+    const notices = this.items.filter(item => item.kind === 'notice');
+    if (notices.length > MAX_NOTICES) {
+      const oldest = this.items.indexOf(notices[0]);
+      if (oldest !== -1) this.items.splice(oldest, 1);
+    }
+    this.#emit();
+  }
+
   #add(item) {
     this.items.push(item);
     if (this.items.length > MAX_ITEMS) {
@@ -989,6 +1390,8 @@ export class CodexBridge {
       native: binding.native === true,
       ...(binding.model ? { model: binding.model } : {}),
       ...(binding.effort ? { effort: binding.effort } : {}),
+      ...(binding.approvalPolicy ? { approvalPolicy: binding.approvalPolicy } : {}),
+      ...(binding.sandbox ? { sandbox: binding.sandbox } : {}),
       lastUsedAt: Date.now(),
     };
     return [entry, ...this.settings.filter(item => !(item.alias === entry.alias && item.workspace === entry.workspace))]
@@ -1031,10 +1434,14 @@ export class CodexBridge {
     return this.store.save({
       version: 4,
       binding,
-      items: items.map(({ liveOutput, change, ...item }) => item),
+      items: items.map(item => {
+        const { liveOutput, change, ...rest } = item;
+        if (rest.kind === 'image') delete rest.url;
+        return rest;
+      }),
       calls: [...this.#calls],
       settings: { connections: settings, threads },
-      meta,
+      meta: { ...meta, archived: [...this.#archived] },
     });
   }
 

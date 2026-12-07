@@ -58,6 +58,18 @@ function simulatedServer() {
           hooks.notification('turn/completed', { threadId: 'thread-1', turn: { id: params.turnId, status: 'interrupted' } });
           return {};
         }
+        if (method === 'thread/name/set' || method === 'thread/archive'
+          || method === 'thread/unarchive' || method === 'thread/delete') return {};
+        if (method === 'thread/fork') {
+          return { thread: { id: 'thread-forked', name: 'Forked' }, model: 'gpt-6.2-astra', reasoningEffort: 'high' };
+        }
+        if (method === 'thread/compact/start') return {};
+        if (method === 'mcpServerStatus/list') {
+          return { data: [
+            { name: 'github', runtimeStatus: 'connected', authStatus: 'oAuth', tools: [{ name: 'search' }] },
+            { name: 'docs', runtimeStatus: 'failed', authStatus: 'unknown' },
+          ] };
+        }
         assert.fail('Unexpected RPC method ' + method);
       },
       notify() {},
@@ -84,7 +96,7 @@ function simulatedServer() {
   return { transports, make };
 }
 
-async function setup(t, run, { legacy = false, native = false, history = false } = {}) {
+async function setup(t, run, { legacy = false, native = false, history = false, connect: overrides = {} } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'bridge-state-'));
   const root = path.join(directory, 'project');
   await mkdir(root);
@@ -117,7 +129,7 @@ async function setup(t, run, { legacy = false, native = false, history = false }
     await bridge.dispose();
     await rm(directory, { recursive: true, force: true });
   });
-  await bridge.connect({ alias: 'codex-vps', workspace: root, native });
+  await bridge.connect({ alias: 'codex-vps', workspace: root, native, ...overrides });
   return { bridge, server, store, root, registrations };
 }
 
@@ -616,4 +628,153 @@ test('starts a new conversation without losing the selected model', async t => {
   assert.deepEqual(snapshot.items, []);
   const started = server.transports[0].calls.filter(call => call.method === 'thread/start');
   assert.equal(started.length, 2);
+});
+
+test('forwards approval and sandbox policies into the thread and turn', async t => {
+  const { bridge, server } = await setup(t, ok, { connect: { approvalPolicy: 'on-request', sandbox: 'read-only' } });
+  const rpc = server.transports[0];
+  const start = rpc.calls.find(call => call.method === 'thread/start');
+  assert.equal(start.params.approvalPolicy, 'on-request');
+  assert.equal(start.params.sandbox, 'read-only');
+  assert.equal(bridge.snapshot().binding.approvalPolicy, 'on-request');
+  assert.deepEqual(bridge.snapshot().capabilities.approvalPolicies, ['untrusted', 'on-request', 'never']);
+  const sending = bridge.send('hello');
+  await until(bridge, state => state.items.some(item => item.kind === 'user'));
+  await sending;
+  const turn = rpc.calls.find(call => call.method === 'turn/start');
+  assert.equal(turn.params.approvalPolicy, 'on-request');
+  assert.deepEqual(turn.params.sandboxPolicy, { type: 'readOnly' });
+  rpc.reply('done');
+  await until(bridge, state => !state.busy);
+});
+
+test('attaches images to a turn and rejects invalid or oversized attachments', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const rpc = server.transports[0];
+  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const dataUrl = 'data:image/png;base64,' + pixel;
+  const sending = bridge.send('look at this', [{ name: 'pixel.png', mime: 'image/png', dataUrl }]);
+  await until(bridge, state => state.items.some(item => item.kind === 'image'));
+  await sending;
+  const turn = rpc.calls.find(call => call.method === 'turn/start');
+  assert.deepEqual(turn.params.input, [
+    { type: 'text', text: 'look at this', text_elements: [] },
+    { type: 'image', url: dataUrl, detail: 'auto' },
+  ]);
+  assert.ok(bridge.snapshot().items.some(item => item.kind === 'image' && item.name === 'pixel.png'));
+  rpc.reply('ok');
+  await until(bridge, state => !state.busy);
+  await assert.rejects(bridge.send('x', [{ dataUrl: 'data:image/png;base64,@@' }]), /PNG, JPEG/u);
+  await assert.rejects(bridge.send('x', Array.from({ length: 5 }, () => ({ dataUrl }))), /at most 4 images/u);
+  const big = 'data:image/png;base64,' + Buffer.alloc(5 * 1024 * 1024).toString('base64');
+  await assert.rejects(bridge.send('x', [{ dataUrl: big }]), /4 MB/u);
+});
+
+test('compacts the conversation and records a notice', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const result = await bridge.compact();
+  assert.deepEqual(result, {});
+  const rpc = server.transports[0];
+  assert.deepEqual(rpc.calls.at(-1), { method: 'thread/compact/start', params: { threadId: 'thread-1' } });
+  const notice = bridge.snapshot().items.find(item => item.kind === 'notice');
+  assert.match(notice.text, /compacted/u);
+});
+
+test('forks the current conversation into a new thread', async t => {
+  const { bridge, server } = await setup(t, ok);
+  await bridge.fork();
+  const call = server.transports[0].calls.find(entry => entry.method === 'thread/fork');
+  assert.deepEqual(call.params, { threadId: 'thread-1', excludeTurns: true });
+  const state = bridge.snapshot();
+  assert.equal(state.binding.threadId, 'thread-forked');
+  assert.ok(state.items.some(item => item.kind === 'notice'));
+});
+
+test('renames, archives and deletes saved conversations', async t => {
+  const { bridge, server } = await setup(t, ok, { history: true });
+  const rpc = server.transports[0];
+  await bridge.threadAction({ threadId: 'thread-older', action: 'rename', name: 'Renamed' });
+  assert.ok(rpc.calls.some(call => call.method === 'thread/name/set' && call.params.name === 'Renamed'));
+  rpc.overrides.set('thread/list', () => ({ data: [
+    { id: 'thread-older', name: 'Renamed', preview: 'Fix the build', model: 'gpt-6.2-sol', updatedAt: 1 },
+  ] }));
+  assert.ok((await bridge.listThreads({})).some(thread => thread.id === 'thread-older' && thread.name === 'Renamed'));
+  await bridge.threadAction({ threadId: 'thread-older', action: 'archive' });
+  assert.ok(!(await bridge.listThreads({})).some(thread => thread.id === 'thread-older'));
+  assert.ok((await bridge.listThreads({ includeArchived: true }))
+    .some(thread => thread.id === 'thread-older' && thread.archived === true));
+  await bridge.threadAction({ threadId: 'thread-older', action: 'delete' });
+  assert.ok(!(await bridge.listThreads({ includeArchived: true })).some(thread => thread.id === 'thread-older'));
+  await assert.rejects(bridge.threadAction({ threadId: 'thread-1', action: 'delete' }), /another conversation/u);
+});
+
+test('lists MCP servers and exposes them in the snapshot', async t => {
+  const { bridge } = await setup(t, ok);
+  const servers = await bridge.mcpServers();
+  assert.deepEqual(servers, [
+    { name: 'github', runtimeStatus: 'connected', authStatus: 'oAuth', toolCount: 1 },
+    { name: 'docs', runtimeStatus: 'failed', authStatus: 'unknown', toolCount: 0 },
+  ]);
+  assert.deepEqual(bridge.snapshot().mcp, servers);
+});
+
+test('updates approval and sandbox preferences for the next turn', async t => {
+  const { bridge } = await setup(t, ok);
+  assert.deepEqual(bridge.prefs({ approvalPolicy: 'untrusted', sandbox: 'danger-full-access' }),
+    { approvalPolicy: 'untrusted', sandbox: 'danger-full-access' });
+  assert.equal(bridge.snapshot().binding.sandbox, 'danger-full-access');
+  assert.throws(() => bridge.prefs({ approvalPolicy: 'sometimes' }), /approval policy/u);
+  assert.throws(() => bridge.prefs({ sandbox: 'unrestricted' }), /sandbox policy/u);
+  const native = await setup(t, ok, { native: true });
+  assert.deepEqual(native.bridge.snapshot().capabilities.sandboxes, ['workspace-write']);
+  assert.deepEqual(native.bridge.snapshot().capabilities.approvalPolicies, ['never']);
+  assert.throws(() => native.bridge.prefs({ approvalPolicy: 'on-request' }), /desktop approval flow/u);
+});
+
+test('marks the bridge as reconnecting after an unexpected transport close', async t => {
+  const { bridge, server } = await setup(t, ok);
+  server.transports[0].close(new Error('ssh went away'));
+  const state = bridge.snapshot();
+  assert.equal(state.status, 'reconnecting');
+  assert.equal(state.reconnect.attempt, 1);
+  assert.equal(state.reconnect.maxAttempts, 6);
+  await bridge.disconnect();
+  assert.equal(bridge.snapshot().status, 'disconnected');
+});
+
+test('probes the remote host for the Codex version and login state', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'bridge-probe-'));
+  const store = new BridgeStore(path.join(directory, 'state'));
+  const argvSeen = [];
+  let fail = false;
+  const spawn = ({ argv }) => {
+    argvSeen.push(argv);
+    const text = '__VERSION__=codex-cli 0.173.0\n__AUTH__=yes\n__HOME__=/root\n';
+    return {
+      collected: {
+        stdout: { readFrom: () => ({ text: fail ? '' : text }) },
+        stderr: { readFrom: () => ({ text: fail ? 'ssh: connect to host port 22: Connection refused' : '' }) },
+      },
+      done: Promise.resolve({ exitCode: fail ? 255 : 0, signal: null }),
+      terminate() {},
+      waitForExit: async () => true,
+    };
+  };
+  const bridge = new CodexBridge({
+    connect: async () => { throw new Error('unused'); },
+    prepare: createLocalTools({ run: ok }),
+    store,
+    saved: await store.load(),
+    subprocess: { resolveExecutable: async () => '/usr/bin/ssh', spawn },
+  });
+  t.after(async () => {
+    await bridge.dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+  assert.deepEqual(await bridge.probe({ alias: 'codex-vps' }),
+    { ok: true, version: 'codex-cli 0.173.0', loggedIn: true, codexHome: '/root', ssh: { ok: true } });
+  assert.ok(argvSeen[0].includes('codex-vps'));
+  fail = true;
+  await assert.rejects(bridge.probe({ alias: 'codex-vps' }), /Connection refused/u);
+  await assert.rejects(bridge.probe({ alias: 'bad alias' }), /SSH host alias/u);
 });

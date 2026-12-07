@@ -57,14 +57,25 @@ async function action(bridge, actionName, request) {
       throw new BridgeError('invalid_request', 'Expected an application/json request.');
     }
     const raw = await request.text();
-    if (raw.length > 22_000) throw new BridgeError('invalid_request', 'The request is too large.');
+    const limit = actionName === 'send' ? 16 * 1024 * 1024 : 22_000;
+    if (raw.length > limit) throw new BridgeError('invalid_request', 'The request is too large.');
     const body = JSON.parse(raw);
     if (!isRecord(body)) throw new BridgeError('invalid_request', 'Expected an object.');
     let result = null;
     switch (actionName) {
       case 'connect': await bridge.connect(body); break;
       case 'disconnect': await bridge.disconnect(); break;
-      case 'send': await bridge.send(body.text); break;
+      case 'probe': result = await bridge.probe(body); break;
+      case 'prefs': result = bridge.prefs(body); break;
+      case 'compact': result = await bridge.compact(); break;
+      case 'fork': result = await bridge.fork(body); break;
+      case 'thread': result = await bridge.threadAction(body); break;
+      case 'archive': result = await bridge.threadAction({ ...body, action: 'archive' }); break;
+      case 'unarchive': result = await bridge.threadAction({ ...body, action: 'unarchive' }); break;
+      case 'rename': result = await bridge.threadAction({ ...body, action: 'rename' }); break;
+      case 'delete': result = await bridge.threadAction({ ...body, action: 'delete' }); break;
+      case 'mcp': result = { servers: await bridge.mcpServers() }; break;
+      case 'send': await bridge.send(body.text, body.images); break;
       case 'stop': await bridge.stop(); break;
       case 'approve': bridge.decide(body.id, body.allow); break;
       case 'refresh': result = await bridge.refreshMeta(); break;
@@ -152,6 +163,7 @@ export async function apply(ctx) {
   const bridge = new CodexBridge({
     store,
     saved: await store.load(),
+    subprocess: ctx.subprocess,
     connect: (alias, root, signal, callbacks) => connectSsh(ctx.subprocess, alias, root, signal, callbacks),
     connectNative: async (alias, root, signal, callbacks) => {
       const executor = await openNativeExecutor({ root, prepare, approve: callbacks.approve, signal });
@@ -179,7 +191,8 @@ export async function apply(ctx) {
     path: BASE + '/events', methods: ['GET'], requestBody: 'buffered',
     fetch: request => Promise.resolve(stateEvents(bridge, AbortSignal.any([request.signal, lifetime.signal]))),
   }));
-  for (const key of ['connect', 'disconnect', 'send', 'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget']) {
+  for (const key of ['connect', 'disconnect', 'send', 'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget',
+    'probe', 'prefs', 'compact', 'fork', 'thread', 'archive', 'unarchive', 'rename', 'delete', 'mcp']) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: BASE + '/' + key, methods: ['POST'], requestBody: 'buffered',
       fetch: request => action(bridge, key, request),

@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Use Codex on an SSH host from the **Codex** panel in DeepSeek Harness Desktop. The SSH host runs the model session. DSH handles commands and file changes in a project directory on your computer.
+Use Codex on an SSH host from the **Codex** panel in DeepSeek Harness Desktop. The SSH host runs the model session; DSH handles commands and file changes in a project directory on your computer. The panel also supports image attachments, approval and sandbox policies, slash commands, automatic reconnection, and MCP server status.
 
 ## Requirements
 
@@ -30,15 +30,57 @@ With the standalone DSH CLI, run `dsh plugin --profile web add <absolute-path-to
 
 ## Run a conversation
 
-Enter the SSH alias and an absolute local project path, then select **Connect**. New profiles start with **Use native Codex tools** selected. Try asking Codex to inspect a project file, apply a small patch, and run the project's tests.
+Enter the SSH alias and an absolute local project path. Select **Test connection** to check the SSH host, the installed Codex version, and sign-in state, or go straight to **Connect**. New profiles start with **Use native Codex tools** selected. Try asking Codex to inspect a project file, apply a small patch, and run the project's tests.
 
 - Native commands use `exec_command` through the local DSH sandbox. Review the full command and working directory before approval. The panel shows live output, then the output and exit code. Shell execution is non-interactive and uses a 180-second requested limit.
 - Native `apply_patch` uses DSH's workspace filesystem. Text reads and edits are limited to 64 KiB per file, and protected paths and links are excluded. The panel shows a proposed write with the before and after text, or a separate approval for creating a directory or deleting a file. A patch affecting several paths can leave already approved changes applied if a later operation is declined.
 - **Stop turn** cancels pending approvals and running local commands and asks Codex to interrupt the turn. The SSH host can see the text and tool results sent during the conversation. The selected workspace and recent conversation are stored in the local DSH profile.
 
-The panel remembers recent host and workspace pairs so you can reconnect in one click. While connected you can switch the Codex model and reasoning effort, and follow the plan, reasoning stream, token usage, and account rate-limit windows. **History** shows conversations recorded by this bridge for the current SSH host, workspace, and execution mode. On upgrade, the previous active conversation is retained when available. The selected model, effort, and saved connections live in the local DSH profile.
+The panel remembers recent host and workspace pairs so you can reconnect in one click. While connected you can switch the Codex model and reasoning effort, and follow the plan, reasoning stream, token usage, and account rate-limit windows. **History** shows conversations recorded by this bridge for the current SSH host, workspace, and execution mode; its **MCP servers** section lists the servers the connected Codex reports. On upgrade, the previous active conversation is retained when available. The selected model, effort, and saved connections live in the local DSH profile.
 
 Reconnecting to the same host and project resumes the saved thread in its original mode. To switch modes or enable tools added after that thread started, disconnect and select **New conversation**. Clear **Use native Codex tools** for compatibility mode. That mode uses the existing dynamic tools for Git status, listing files, reading text, running npm or Maven test presets, and running approved local commands. It only needs the App Server SSH connection.
+
+## Panel capabilities
+
+### Test a connection
+
+**Test connection** on the setup card checks that the SSH host answers, that Codex is installed, and whether Codex is signed in. It reports the Codex version and sign-in state, for example `✓ codex 0.173.0 · signed in`, or the reason the check failed. The same check is available for a saved connection.
+
+### Attach images
+
+Attach images to a message in any of three ways: paste from the clipboard (Ctrl+V, or Cmd+V on macOS), drag files onto the composer, or use the **Attach image** button. PNG, JPEG, WebP, and GIF images are supported. A message can carry up to four images, each 4 MB or smaller, and 10 MB in total; the panel explains when a file is not an image, an image is too large, or more than four are attached. Selected images appear as chips with the file name and size, and each can be removed before sending. Images can be sent without text. In the conversation, images render as thumbnails that open in a new tab when clicked.
+
+### Approval and sandbox policies
+
+The **Approval** and **Sandbox** controls in the toolbar set the Codex approval policy and sandbox policy for the current connection:
+
+- Approval: **Untrusted**, **On request**, or **Never**.
+- Sandbox: **Read only**, **Workspace write**, or **Full access**.
+
+Changes take effect immediately and show a **Policy updated** confirmation; an unsupported or invalid change shows an error. **Full access** asks for confirmation first, because it allows Codex to write anywhere on this computer when it runs local tools. In native mode the approval control is disabled and fixed to **Never**, because DSH handles tool approvals itself, and **Workspace write** is the only sandbox option. Compatibility mode supports every approval policy and sandbox policy. Saved connections record the policies in use and show a summary such as `Never · Workspace write`.
+
+### Slash commands
+
+Type `/` at the start of the message to open the **Commands** palette above the composer. The list filters as you type; use the arrow keys to choose, Enter to run the selected command, and Esc to close. The commands available are reported by the current connection:
+
+- `/compact` compresses the conversation context and reports completion as a notice.
+- `/status` opens the **Session status** overlay with the signed-in account, 5-hour and weekly rate limits, token and context usage, the session ID and model, the current policies, and the connected alias and workspace. Press Esc or click outside the overlay to close it.
+- `/help` lists the available commands as a notice.
+- `/new` starts a new conversation.
+
+Only recognized commands are intercepted; other text, including unmatched `/` input, is sent to Codex as a normal message. Command results, completed compactions, and fork confirmations appear as grey notices in the conversation.
+
+### Connection recovery
+
+When the connection drops, the panel retries automatically. A yellow **Connection lost. Reconnecting…** banner shows the current attempt, the maximum number of attempts, and the delay before the next try, with **Retry now** to reconnect immediately and **Stop reconnecting** to disconnect. If every attempt fails, the banner turns red with **Reconnection failed** and offers a retry button. Reconnecting uses the same host and workspace and resumes the saved conversation.
+
+### History actions
+
+Open **History**, hover over a conversation, and use the **More actions** (⋯) menu to rename it inline, fork it, archive or unarchive it, or delete it after a confirmation. A fork becomes the current conversation, archived conversations carry an **Archived** badge, and deletion cannot be undone. The conversation currently open cannot be deleted; open another one first. The list refreshes after each action, and the current conversation stays highlighted.
+
+### MCP servers
+
+The **MCP servers** section in the **History** drawer lists the MCP servers reported by Codex. Each entry shows a status dot (**Ready**, **Error**, or **Not connected**), the server name, its tool count, and authentication status when Codex reports one. Use **Refresh MCP servers** to query them again; the section shows loading, empty, and error states as appropriate.
 
 ## Develop and verify
 
@@ -47,7 +89,7 @@ Use Node.js 24 and run `npm ci`, `npm run check`, and `npm test`. Build with `np
 To exercise a built archive in an isolated DSH profile, use the CLI entry point for DSH 0.2.1-rc.5 and the archive for your platform. This runs the deterministic package smoke test with a mock SSH peer. It exercises native and compatibility modes without a Codex account or VPS.
 
 ```sh
-node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.4.0-windows.tgz
+node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.5.0-windows.tgz
 ```
 
 The CI matrix runs checks, unit tests, and the installed-package smoke test on Windows and macOS, then uploads the matching archives.

@@ -5,6 +5,8 @@ import { BridgeError, isRecord } from './errors.js';
 
 export const MAX_CONNECTIONS = 12;
 export const MAX_SAVED_THREADS = 96;
+export const APPROVAL_POLICIES = ['untrusted', 'on-request', 'never'];
+export const SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'];
 
 export const emptyState = () => ({ version: 4, binding: null, items: [], calls: [], settings: { connections: [], threads: [] }, meta: null });
 
@@ -14,7 +16,9 @@ function validBinding(binding) {
     && (binding.commandToolEnabled === undefined || typeof binding.commandToolEnabled === 'boolean')
     && (binding.model === undefined || typeof binding.model === 'string')
     && (binding.effort === undefined || typeof binding.effort === 'string')
-    && (binding.native === undefined || typeof binding.native === 'boolean');
+    && (binding.native === undefined || typeof binding.native === 'boolean')
+    && (binding.approvalPolicy === undefined || APPROVAL_POLICIES.includes(binding.approvalPolicy))
+    && (binding.sandbox === undefined || SANDBOXES.includes(binding.sandbox));
 }
 
 function validConnection(entry) {
@@ -23,6 +27,8 @@ function validConnection(entry) {
     && (entry.native === undefined || typeof entry.native === 'boolean')
     && (entry.model === undefined || typeof entry.model === 'string')
     && (entry.effort === undefined || typeof entry.effort === 'string')
+    && (entry.approvalPolicy === undefined || APPROVAL_POLICIES.includes(entry.approvalPolicy))
+    && (entry.sandbox === undefined || SANDBOXES.includes(entry.sandbox))
     && (entry.lastUsedAt === undefined || typeof entry.lastUsedAt === 'number');
 }
 
