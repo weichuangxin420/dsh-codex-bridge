@@ -20,6 +20,11 @@ function createPanel(reply = () => success, options = {}) {
   const requests = [];
   const calls = [];
   const locales = {};
+  const timers = new Map();
+  const storage = new Map();
+  let timerId = 0;
+  const documentListeners = new Map();
+  const effectCleanups = [];
   let cursor = 0;
   let effects = [];
   let stream;
@@ -39,10 +44,19 @@ function createPanel(reply = () => success, options = {}) {
       const previous = hooks[index];
       if (!previous || dependencies.some((value, key) => !Object.is(value, previous[key]))) {
         hooks[index] = dependencies;
-        effects.push(callback);
+        effects.push({ index, callback });
       }
     },
     useLayoutEffect() {},
+  };
+  const documentObject = {
+    addEventListener(type, callback) {
+      if (!documentListeners.has(type)) documentListeners.set(type, new Set());
+      documentListeners.get(type).add(callback);
+    },
+    removeEventListener(type, callback) {
+      documentListeners.get(type)?.delete(callback);
+    },
   };
   const context = {
     effect: callback => callback(),
@@ -69,6 +83,18 @@ function createPanel(reply = () => success, options = {}) {
       constructor() { stream = this; }
       close() {}
     },
+    document: documentObject,
+    setTimeout(callback) {
+      timerId += 1;
+      timers.set(timerId, callback);
+      return timerId;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    localStorage: {
+      getItem: key => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => { storage.set(key, String(value)); },
+      removeItem: key => { storage.delete(key); },
+    },
     FileReader: FakeFileReader,
     fetch: async (route, options) => {
       const action = route.split('/').at(-1);
@@ -82,11 +108,29 @@ function createPanel(reply = () => success, options = {}) {
     cursor = 0;
     effects = [];
     const result = panel.type(panel.props);
-    effects.forEach(effect => effect());
+    for (const entry of effects) {
+      const cleanup = effectCleanups[entry.index];
+      if (typeof cleanup === 'function') cleanup();
+      const next = entry.callback();
+      effectCleanups[entry.index] = typeof next === 'function' ? next : null;
+    }
     return result;
   };
   render();
-  return { requests, calls, locales, render, update: state => stream.onmessage({ data: JSON.stringify(state) }) };
+  const dispatchDocument = (type, event) => {
+    for (const callback of [...(documentListeners.get(type) ?? [])]) callback(event);
+  };
+  return {
+    requests, calls, locales, render, storage,
+    flushTimers: () => {
+      const pending = [...timers.values()];
+      timers.clear();
+      pending.forEach(callback => callback());
+    },
+    escape: () => dispatchDocument('keydown', { key: 'Escape', preventDefault() {} }),
+    mouseDown: target => dispatchDocument('mousedown', { target }),
+    update: state => stream.onmessage({ data: JSON.stringify(state) }),
+  };
 }
 
 function find(tree, predicate) {
@@ -134,6 +178,24 @@ async function settle(panel, times = 1) {
     view = panel.render();
   }
   return view;
+}
+
+function composerTextarea(view) {
+  return find(view, element => element.type === 'textarea');
+}
+
+function typeIntoComposer(view, value, selectionStart = value.length) {
+  composerTextarea(view).props.onChange({ target: { value, selectionStart } });
+}
+
+function pressComposerKey(view, options) {
+  composerTextarea(view).props.onKeyDown({
+    nativeEvent: {}, shiftKey: false, preventDefault() {}, ...options,
+  });
+}
+
+function submitMessage(view) {
+  pressComposerKey(view, { key: 'Enter' });
 }
 
 function imageFile(name, size = 2048, type = 'image/png') {
@@ -191,7 +253,7 @@ test('a pending chat switch blocks Send and a pending SSH connection can be canc
   view = panel.render();
   find(view, element => element.type === 'button' && element.children.includes('newChat')).props.onClick();
   view = panel.render();
-  assert.equal(find(view, element => element.type === 'button' && element.children.includes('send')).props.disabled, true);
+  assert.equal(byAria(view, 'send').props.disabled, true);
   find(view, element => element.type === 'textarea').props.onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {} });
   assert.equal(panel.requests.includes('send'), false);
 
@@ -282,8 +344,7 @@ test('pasted images become removable chips and are sent with the message payload
   assert.ok(containsText(view, 'shot.png'));
   assert.ok(containsText(view, '2 KB'));
 
-  find(view, element => element.type === 'form' && element.props.className === 'dshcb-composer')
-    .props.onSubmit({ preventDefault() {} });
+  submitMessage(view);
   view = await settle(panel, 1);
   const send = panel.calls.find(call => call.action === 'send');
   assert.deepEqual(send.body, {
@@ -462,8 +523,11 @@ test('reconnecting keeps the previous conversation and hides the setup form', as
     .map(element => element.type(element.props));
   assert.ok(containsText(conversation(), 'ping'));
   assert.ok(containsText(conversation(), 'pong'));
-  // The subtitle keeps the saved target while a connection is in flight.
-  assert.ok(containsText(byClass(view, 'dshcb-sub'), 'codex-vps \u00b7 /project'));
+  // The workspace chip keeps the saved target while a connection is in flight.
+  const chip = byClass(view, 'dshcb-workspace-chip');
+  assert.ok(chip);
+  assert.equal(chip.props.title, '/project \u00b7 codex-vps');
+  assert.ok(containsText(chip, 'project'));
 
   // Exhausted retries keep the same feed behind the red banner.
   panel.update({
@@ -481,7 +545,7 @@ test('reconnecting keeps the previous conversation and hides the setup form', as
   panel.update({ status: 'disconnected', connectionId: null, binding: null, items: [], reconnect: null, error: null });
   view = await settle(panel, 1);
   assert.ok(byClass(view, 'dshcb-card'));
-  assert.ok(containsText(byClass(view, 'dshcb-sub'), 'Connect to Codex'));
+  assert.ok(containsText(byClass(view, 'dshcb-workspace-chip'), 'Workspaces'));
 });
 
 test('connecting with a saved binding shows the alias and workspace in the subtitle', async () => {
@@ -491,9 +555,9 @@ test('connecting with a saved binding shows the alias and workspace in the subti
     binding: { alias: 'codex-vps', workspace: '/project', native: false },
   });
   const view = await settle(panel, 1);
-  const subtitle = byClass(view, 'dshcb-sub');
-  assert.equal(subtitle.props.title, '/project');
-  assert.ok(containsText(subtitle, 'codex-vps \u00b7 /project'));
+  const chip = byClass(view, 'dshcb-workspace-chip');
+  assert.equal(chip.props.title, '/project \u00b7 codex-vps');
+  assert.ok(containsText(chip, 'project'));
   // Retrying a dropped connection is also not a fresh setup screen.
   assert.equal(byClass(view, 'dshcb-card'), undefined);
   assert.equal(find(view, element => element.props?.className === 'dshcb-composer'), undefined);
@@ -842,8 +906,7 @@ test('clicking an image opens an inline lightbox that closes on button, backdrop
   let view = panel.render();
   find(view, element => element.type === 'textarea').props.onChange({ target: { value: 'with image' } });
   view = panel.render();
-  find(view, element => element.type === 'form' && element.props.className === 'dshcb-composer')
-    .props.onSubmit({ preventDefault() {} });
+  submitMessage(view);
   view = await settle(panel, 1);
   panel.update({
     ...connection,
@@ -897,8 +960,7 @@ test('image previews keep only the latest eight entries', async () => {
   let view = panel.render();
   find(view, element => element.type === 'textarea').props.onChange({ target: { value: 'nine images' } });
   view = panel.render();
-  find(view, element => element.type === 'form' && element.props.className === 'dshcb-composer')
-    .props.onSubmit({ preventDefault() {} });
+  submitMessage(view);
   view = await settle(panel, 1);
   panel.update({
     ...connection,
@@ -1256,4 +1318,831 @@ test('tool cards show approval actions and the auto-approved badge', () => {
   assert.equal(containsText(pendingTree, 'Auto-approved'), false);
   assert.ok(containsText(pendingTree, 'Allow'));
   assert.ok(containsText(pendingTree, 'Decline'));
+});
+
+
+test('composer sends on Enter, ignores Shift+Enter and IME, and shows Stop only for an empty busy composer', async () => {
+  const panel = createPanel(action => (action === 'send' || action === 'stop')
+    ? jsonResponse({ ok: true }) : success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  assert.equal(composerTextarea(view).props.placeholder,
+    'Ask Codex anything. Type @ to use plugins or mention files.');
+  assert.ok(byAria(view, 'Send'));
+  assert.equal(byAria(view, 'Stop turn'), undefined);
+
+  // Empty input never sends.
+  submitMessage(view);
+  view = await settle(panel, 1);
+  assert.equal(panel.requests.includes('send'), false);
+
+  // Shift+Enter and IME composition keep the draft; Shift+Enter must not preventDefault.
+  typeIntoComposer(view, 'Line one');
+  view = panel.render();
+  let prevented = false;
+  pressComposerKey(view, {
+    key: 'Enter', shiftKey: true, preventDefault: () => { prevented = true; },
+  });
+  assert.equal(prevented, false);
+  pressComposerKey(view, { key: 'Enter', nativeEvent: { isComposing: true } });
+  pressComposerKey(view, { key: 'Enter', isComposing: true });
+  pressComposerKey(view, { key: 'Enter', keyCode: 229 });
+  view = await settle(panel, 1);
+  assert.equal(panel.requests.includes('send'), false);
+  assert.equal(composerTextarea(view).props.value, 'Line one');
+
+  // Cmd/Ctrl+Enter sends too.
+  pressComposerKey(view, { key: 'Enter', metaKey: true });
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'send').map(call => call.body.text), ['Line one']);
+  assert.equal(composerTextarea(view).props.value, '');
+
+  // Busy with an empty composer swaps the round Send for a square Stop.
+  panel.update({ ...connection, busy: true });
+  view = panel.render();
+  assert.equal(byAria(view, 'Send'), undefined);
+  byAria(view, 'Stop turn').props.onClick();
+  view = await settle(panel, 1);
+  assert.ok(panel.requests.includes('stop'));
+});
+
+test('busy submissions queue with a chip, flush exactly once when the turn ends, and can be canceled', async () => {
+  const panel = createPanel(action => action === 'send' ? jsonResponse({ ok: true }) : success,
+    { translations: true });
+  panel.update({ ...connection, busy: true });
+  let view = panel.render();
+  typeIntoComposer(view, 'Queue me');
+  view = panel.render();
+  assert.ok(byAria(view, 'Send'));
+  submitMessage(view);
+  view = panel.render();
+  assert.equal(panel.requests.includes('send'), false);
+  assert.ok(byClass(view, 'dshcb-queue-chip'));
+  assert.ok(containsText(view, 'Queued'));
+  assert.equal(composerTextarea(view).props.value, '');
+
+  // Finishing the turn sends the queued message exactly once.
+  panel.update({ ...connection, busy: false });
+  view = await settle(panel, 2);
+  assert.equal(panel.calls.filter(call => call.action === 'send').length, 1);
+  assert.equal(panel.calls.find(call => call.action === 'send').body.text, 'Queue me');
+  assert.equal(byClass(view, 'dshcb-queue-chip'), undefined);
+
+  // Cancel removes a staged follow-up before it can flush.
+  panel.update({ ...connection, busy: true });
+  view = panel.render();
+  typeIntoComposer(view, 'Never mind');
+  view = panel.render();
+  submitMessage(view);
+  view = panel.render();
+  byAria(view, 'Remove queued message').props.onClick();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-queue-chip'), undefined);
+  panel.update({ ...connection, busy: false });
+  await settle(panel, 2);
+  assert.equal(panel.calls.filter(call => call.action === 'send').length, 1);
+});
+
+test('steering interrupts the running turn before the queued follow-up is sent', async () => {
+  const panel = createPanel(action => (action === 'send' || action === 'stop')
+    ? jsonResponse({ ok: true }) : success, { translations: true });
+  panel.update({ ...connection, busy: true });
+  let view = panel.render();
+  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
+  byAria(view, 'Follow-up mode').props.onClick();
+  view = panel.render();
+  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'true');
+
+  typeIntoComposer(view, 'Steer this');
+  view = panel.render();
+  submitMessage(view);
+  view = await settle(panel, 1);
+  assert.ok(panel.requests.includes('stop'));
+  assert.equal(panel.requests.includes('send'), false);
+  assert.ok(containsText(view, 'After interrupt'));
+
+  panel.update({ ...connection, busy: false });
+  view = await settle(panel, 2);
+  const sends = panel.calls.filter(call => call.action === 'send');
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].body.text, 'Steer this');
+  // The gesture resets to the default queue mode once the turn is over.
+  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
+});
+
+test('@ mention suggestions load from the host and insert files, directories, and plugins', async () => {
+  const entries = [
+    { path: 'src/app.ts', kind: 'file' },
+    { path: 'src/components', kind: 'dir' },
+    { path: 'docs/My File.md', kind: 'file' },
+  ];
+  const panel = createPanel(action => action === 'mentions'
+    ? jsonResponse({ ok: true, entries, plugins: [{ name: 'git', kind: 'plugin', detail: '12 tools' }] })
+    : success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  typeIntoComposer(view, '@src');
+  view = panel.render();
+  // The popup opens immediately in its loading state; the host call is debounced.
+  assert.equal(panel.calls.some(call => call.action === 'mentions'), false);
+  assert.ok(byClass(view, 'dshcb-mention'));
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.ok(panel.calls.some(call => call.action === 'mentions' && call.body.query === 'src'));
+  assert.ok(byClass(view, 'dshcb-mention'));
+  assert.ok(containsText(view, 'src/app.ts'));
+  assert.ok(containsText(view, '12 tools'));
+  assert.ok(containsText(view, 'Files and directories'));
+  assert.ok(containsText(view, 'Plugins'));
+
+  // Enter replaces the @query token with the selected relative path.
+  pressComposerKey(view, { key: 'Enter' });
+  view = panel.render();
+  assert.equal(composerTextarea(view).props.value, '@src/app.ts ');
+  assert.equal(byClass(view, 'dshcb-mention'), undefined);
+  assert.equal(panel.requests.includes('send'), false);
+
+  // Arrow keys move between sections: directories keep a trailing slash.
+  typeIntoComposer(view, '@comp');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  pressComposerKey(view, { key: 'ArrowDown' });
+  view = panel.render();
+  pressComposerKey(view, { key: 'Enter' });
+  view = panel.render();
+  assert.equal(composerTextarea(view).props.value, '@src/components/ ');
+
+  // Inserting a plugin writes @name.
+  typeIntoComposer(view, '@git');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  const pluginOption = find(view, element => element.props?.role === 'option'
+    && containsText(element, '12 tools'));
+  assert.ok(pluginOption);
+  pluginOption.props.onClick();
+  view = panel.render();
+  assert.equal(composerTextarea(view).props.value, '@git ');
+
+  // Paths with spaces are quoted.
+  typeIntoComposer(view, '@My');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  pressComposerKey(view, { key: 'ArrowDown' });
+  view = panel.render();
+  pressComposerKey(view, { key: 'ArrowDown' });
+  view = panel.render();
+  pressComposerKey(view, { key: 'Enter' });
+  view = panel.render();
+  assert.equal(composerTextarea(view).props.value, '@"docs/My File.md" ');
+
+  // Escape dismisses the popup, and an empty result set has its own copy.
+  typeIntoComposer(view, '@');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.ok(byClass(view, 'dshcb-mention'));
+  pressComposerKey(view, { key: 'Escape' });
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-mention'), undefined);
+
+  const empty = createPanel(action => action === 'mentions'
+    ? jsonResponse({ ok: true, entries: [], plugins: [] }) : success, { translations: true });
+  empty.update(connection);
+  let emptyView = empty.render();
+  typeIntoComposer(emptyView, '@zzz');
+  emptyView = empty.render();
+  empty.flushTimers();
+  emptyView = await settle(empty, 2);
+  assert.ok(containsText(emptyView, 'No matching files or plugins.'));
+});
+
+test('mention load failures show an error without blocking the composer', async () => {
+  const panel = createPanel(action => action === 'mentions'
+    ? jsonResponse({ code: 'operation_failed', detail: 'nope' }, false) : success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  typeIntoComposer(view, '@src');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.ok(containsText(view, 'Could not load suggestions. Keep typing or send anyway.'));
+  assert.ok(byAria(view, 'Send'));
+});
+
+test('the composer model chip shows the active model and changes model and effort', async () => {
+  const panel = createPanel(action => action === 'model' ? jsonResponse({ ok: true }) : success,
+    { translations: true });
+  const snapshot = {
+    ...connection,
+    binding: { ...connection.binding, model: 'gpt-6.1', effort: 'high' },
+    models: [
+      { id: 'gpt-6.1', displayName: '6.1 Sol', description: 'Balanced', defaultEffort: 'high',
+        efforts: [{ id: 'low', description: 'Fast' }, { id: 'high', description: 'Deep' }] },
+      { id: 'other', displayName: 'Other model', efforts: [{ id: 'low' }] },
+    ],
+  };
+  panel.update(snapshot);
+  let view = panel.render();
+  const chip = byAria(view, 'Model and effort');
+  assert.ok(containsText(chip, '6.1 Sol'));
+  assert.ok(containsText(chip, 'High'));
+  chip.props.onClick();
+  view = panel.render();
+  const other = find(view, element => element.props?.role === 'menuitemradio'
+    && containsText(element, 'Other model'));
+  assert.ok(other);
+  other.props.onClick();
+  view = await settle(panel, 1);
+  let call = panel.calls.find(entry => entry.action === 'model');
+  assert.deepEqual(call.body, { model: 'other', effort: 'low' });
+
+  byAria(view, 'Model and effort').props.onClick();
+  view = panel.render();
+  const deep = find(view, element => element.props?.role === 'menuitemradio'
+    && containsText(element, 'Deep'));
+  deep.props.onClick();
+  view = await settle(panel, 1);
+  call = [...panel.calls].reverse().find(entry => entry.action === 'model');
+  assert.deepEqual(call.body, { model: 'gpt-6.1', effort: 'high' });
+});
+
+test('the toolbar delegates model and effort to the composer chip', () => {
+  const panel = createPanel(undefined, { translations: true });
+  panel.update(connection);
+  const view = panel.render();
+  assert.equal(find(view, element => element.type === 'select'
+    && element.props['aria-label'] === 'Model'), undefined);
+  assert.equal(find(view, element => element.type === 'select'
+    && element.props['aria-label'] === 'Reasoning'), undefined);
+  assert.ok(find(view, element => element.type === 'select'
+    && element.props['aria-label'] === 'Approval'));
+  assert.ok(find(view, element => element.type === 'select'
+    && element.props['aria-label'] === 'Sandbox'));
+  assert.ok(byAria(view, 'Model and effort'));
+});
+
+test('composer drafts are stored per conversation and cleared after sending', async () => {
+  const panel = createPanel(action => action === 'send' ? jsonResponse({ ok: true }) : success);
+  panel.update(connection);
+  let view = panel.render();
+  typeIntoComposer(view, 'thread one draft');
+  const stored = [...panel.storage.entries()].find(([key]) => key.includes('thread-1'));
+  assert.ok(stored);
+  assert.equal(stored[1], 'thread one draft');
+
+  panel.update({ ...connection, binding: { ...connection.binding, threadId: 'thread-2' } });
+  panel.render();
+  view = panel.render();
+  assert.equal(composerTextarea(view).props.value, '');
+  panel.update(connection);
+  panel.render();
+  view = panel.render();
+  assert.equal(composerTextarea(view).props.value, 'thread one draft');
+
+  view = panel.render();
+  submitMessage(view);
+  view = await settle(panel, 2);
+  assert.equal(composerTextarea(view).props.value, '');
+  assert.equal([...panel.storage.keys()].some(key => key.includes('thread-1')), false);
+});
+
+test('a failed send restores the draft instead of losing it', async () => {
+  const panel = createPanel(action => action === 'send'
+    ? jsonResponse({ ok: false, code: 'operation_failed', detail: 'send exploded' }, false)
+    : success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  typeIntoComposer(view, 'Do not lose me');
+  view = panel.render();
+  submitMessage(view);
+  view = await settle(panel, 2);
+  assert.equal(composerTextarea(view).props.value, 'Do not lose me');
+  assert.ok(containsText(view, 'send exploded'));
+});
+
+test('a failed queued follow-up keeps its place and retries before the next item', async () => {
+  let sendAttempts = 0;
+  const panel = createPanel(action => {
+    if (action !== 'send') return success;
+    sendAttempts += 1;
+    if (sendAttempts === 1) {
+      return jsonResponse({ ok: false, code: 'turn_failed', detail: 'first attempt exploded' }, false);
+    }
+    return jsonResponse({ ok: true });
+  }, { translations: true });
+  panel.update({ ...connection, busy: true });
+  let view = panel.render();
+  typeIntoComposer(view, 'First');
+  view = panel.render();
+  submitMessage(view);
+  view = panel.render();
+  typeIntoComposer(view, 'Second');
+  view = panel.render();
+  submitMessage(view);
+  view = panel.render();
+  panel.update({ ...connection, busy: false });
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'send').map(call => call.body.text), ['First']);
+  // The failed item is back at the head of the queue; the second item must not overtake it.
+  const chips = findAll(view, element => element.props?.className === 'dshcb-queue-chip');
+  assert.equal(chips.length, 2);
+  assert.ok(containsText(chips[0], 'First'));
+  assert.ok(containsText(chips[1], 'Second'));
+  assert.equal(composerTextarea(view).props.value, '');
+  // The retry pulse re-sends the same item first.
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'send').map(call => call.body.text),
+    ['First', 'First']);
+  // Once it succeeds the remaining queue drains in order.
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'send').map(call => call.body.text),
+    ['First', 'First', 'Second']);
+});
+
+test('a queued follow-up that keeps failing returns to the composer after bounded retries', async () => {
+  const panel = createPanel(action => action === 'send'
+    ? jsonResponse({ ok: false, code: 'turn_failed', detail: 'always exploding' }, false)
+    : success, { translations: true });
+  panel.update({ ...connection, busy: true });
+  let view = panel.render();
+  typeIntoComposer(view, 'Doomed');
+  view = panel.render();
+  submitMessage(view);
+  view = panel.render();
+  panel.update({ ...connection, busy: false });
+  view = await settle(panel, 2);
+  assert.equal(panel.calls.filter(call => call.action === 'send').length, 1);
+  // Two retries are attempted, then the text goes back to the composer.
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.equal(panel.calls.filter(call => call.action === 'send').length, 3);
+  assert.equal(composerTextarea(view).props.value, 'Doomed');
+  assert.ok(containsText(view, 'could not be sent'));
+  assert.equal(byClass(view, 'dshcb-queue-chip'), undefined);
+});
+
+
+test('queued follow-ups drain one by one when no busy snapshot arrives in between', async () => {
+  const panel = createPanel(action => action === 'send' ? jsonResponse({ ok: true }) : success);
+  panel.update({ ...connection, busy: true });
+  let view = panel.render();
+  typeIntoComposer(view, 'First');
+  view = panel.render();
+  submitMessage(view);
+  view = panel.render();
+  typeIntoComposer(view, 'Second');
+  view = panel.render();
+  submitMessage(view);
+  view = panel.render();
+  assert.equal(panel.requests.includes('send'), false);
+  panel.update({ ...connection, busy: false });
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'send').map(call => call.body.text), ['First']);
+  // The fallback pulse drains the remaining queue when the host never reported busy.
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'send').map(call => call.body.text),
+    ['First', 'Second']);
+  assert.equal(byClass(view, 'dshcb-queue-chip'), undefined);
+});
+
+
+function workspaceSnapshot(overrides = {}) {
+  return {
+    ...connection,
+    settings: {
+      connections: [
+        { alias: 'codex-vps', workspace: '/project', native: false, lastUsedAt: Date.now() - 60_000 },
+        { alias: 'codex-build', workspace: '/srv/build', native: true, lastUsedAt: Date.now() - 3_600_000 },
+      ],
+      current: { alias: 'codex-vps', workspace: '/project', native: false },
+      ...overrides,
+    },
+  };
+}
+
+function openWorkspaceManager(panel) {
+  let view = panel.render();
+  byAria(view, 'Workspaces').props.onClick();
+  return panel.render();
+}
+
+test('the header workspace chip opens a manager that lists and switches workspaces', async () => {
+  const panel = createPanel(action => ['disconnect', 'connect'].includes(action)
+    ? jsonResponse({ ok: true }) : success, { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = panel.render();
+  const chip = byAria(view, 'Workspaces');
+  assert.ok(chip);
+  assert.ok(containsText(chip, 'project'));
+  view = openWorkspaceManager(panel);
+  assert.ok(byClass(view, 'dshcb-workspace-modal'));
+
+  const rows = findAll(view, element => element.props?.className === 'dshcb-workspace-row');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].props['data-current'], 'true');
+  assert.equal(rows[1].props['data-current'], 'false');
+  assert.ok(containsText(rows[1], '/srv/build'));
+  assert.ok(containsText(rows[1], 'Last used'));
+
+  const main = findAll(view, element => element.props?.className === 'dshcb-workspace-main');
+  assert.equal(main[0].props.disabled, true);
+  assert.equal(main[1].props.disabled, false);
+  main[1].props.onClick();
+  view = await settle(panel, 4);
+  assert.ok(panel.requests.includes('disconnect'));
+  assert.ok(panel.requests.includes('connect'));
+  const connectCall = panel.calls.find(call => call.action === 'connect');
+  assert.equal(connectCall.body.alias, 'codex-build');
+  assert.equal(connectCall.body.workspace, '/srv/build');
+  assert.equal(connectCall.body.native, true);
+  assert.equal(byClass(view, 'dshcb-workspace-modal'), undefined);
+});
+
+test('workspace switching is blocked while a turn is running', () => {
+  const panel = createPanel(undefined, { translations: true });
+  panel.update({ ...workspaceSnapshot(), busy: true });
+  const view = openWorkspaceManager(panel);
+  const main = findAll(view, element => element.props?.className === 'dshcb-workspace-main');
+  assert.equal(main[1].props.disabled, true);
+  assert.ok(containsText(view, 'Wait for the current turn to finish before switching workspaces.'));
+  const remove = findAll(view, element => typeof element.props?.['aria-label'] === 'string'
+    && element.props['aria-label'].startsWith('Remove workspace'));
+  assert.equal(remove[0].props.disabled, true);
+});
+
+test('removing a workspace confirms first and disconnects the current one', async () => {
+  const panel = createPanel(action => ['disconnect', 'forget'].includes(action)
+    ? jsonResponse({ ok: true }) : success, { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = openWorkspaceManager(panel);
+  let remove = findAll(view, element => typeof element.props?.['aria-label'] === 'string'
+    && element.props['aria-label'].startsWith('Remove workspace'));
+  assert.equal(remove.length, 2);
+
+  // Cancel must not remove anything.
+  remove[1].props.onClick();
+  view = panel.render();
+  let confirmOverlay = byClass(view, 'dshcb-confirm-overlay');
+  assert.ok(confirmOverlay);
+  byText(confirmOverlay, 'Cancel').props.onClick();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-confirm-overlay'), undefined);
+  assert.equal(panel.requests.includes('forget'), false);
+
+  // Removing the current workspace disconnects before forgetting it.
+  remove = findAll(view, element => typeof element.props?.['aria-label'] === 'string'
+    && element.props['aria-label'].startsWith('Remove workspace'));
+  remove[0].props.onClick();
+  view = panel.render();
+  confirmOverlay = byClass(view, 'dshcb-confirm-overlay');
+  byText(confirmOverlay, 'Remove workspace').props.onClick();
+  view = await settle(panel, 3);
+  const order = panel.requests.filter(action => action === 'disconnect' || action === 'forget');
+  assert.deepEqual(order, ['disconnect', 'forget']);
+  const forget = panel.calls.find(call => call.action === 'forget');
+  assert.deepEqual(forget.body, { alias: 'codex-vps', workspace: '/project' });
+  assert.equal(byClass(view, 'dshcb-confirm-overlay'), undefined);
+});
+
+test('adding a workspace rejects relative paths and connects with a fresh native session', async () => {
+  const panel = createPanel(action => action === 'connect' ? jsonResponse({ ok: true }) : success,
+    { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = openWorkspaceManager(panel);
+  const aliasInput = find(view, element => element.type === 'input'
+    && element.props.list === 'dshcb-workspace-aliases');
+  assert.equal(aliasInput.props.value, 'codex-vps');
+
+  let pathInput = find(view, element => element.type === 'input'
+    && element.props.placeholder === '/path/to/project');
+  pathInput.props.onChange({ target: { value: 'relative/dir' } });
+  view = panel.render();
+  find(view, element => element.type === 'form'
+    && element.props?.className === 'dshcb-workspace-add').props.onSubmit({ preventDefault() {} });
+  view = await settle(panel, 1);
+  assert.ok(containsText(view, 'Enter an absolute workspace path.'));
+  assert.equal(panel.requests.includes('connect'), false);
+
+  pathInput = find(view, element => element.type === 'input'
+    && element.props.placeholder === '/path/to/project');
+  pathInput.props.onChange({ target: { value: '/new/project' } });
+  view = panel.render();
+  find(view, element => element.type === 'form'
+    && element.props?.className === 'dshcb-workspace-add').props.onSubmit({ preventDefault() {} });
+  view = await settle(panel, 4);
+  assert.deepEqual(panel.requests.filter(action => action === 'connect' || action === 'disconnect'),
+    ['disconnect', 'connect']);
+  const connectCall = panel.calls.find(call => call.action === 'connect');
+  assert.equal(connectCall.body.alias, 'codex-vps');
+  assert.equal(connectCall.body.workspace, '/new/project');
+  assert.equal(connectCall.body.native, true);
+  assert.equal(connectCall.body.fresh, true);
+  assert.equal(byClass(view, 'dshcb-workspace-modal'), undefined);
+});
+
+test('the folder browser navigates directories and fills the workspace path', async () => {
+  const panel = createPanel((action, body) => {
+    if (action !== 'directories') return success;
+    const current = body?.path || '/project';
+    if (current === '/project') {
+      return jsonResponse({
+        path: '/project', parent: '/',
+        entries: [{ name: 'apps', path: '/project/apps' }, { name: 'docs', path: '/project/docs' }],
+      });
+    }
+    return jsonResponse({ path: '/project/apps', parent: '/project', entries: [] });
+  }, { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = openWorkspaceManager(panel);
+  byText(view, 'Browse…').props.onClick();
+  view = await settle(panel, 2);
+  assert.ok(byClass(view, 'dshcb-browse-modal'));
+  const first = panel.calls.filter(call => call.action === 'directories');
+  assert.equal(first.length, 1);
+  assert.equal(first[0].body.path, '/project');
+  assert.ok(containsText(view, 'apps'));
+
+  const item = find(view, element => element.type === 'button'
+    && element.props?.className === 'dshcb-browse-item' && containsText(element, 'apps'));
+  item.props.onClick();
+  view = await settle(panel, 2);
+  assert.equal(panel.calls.filter(call => call.action === 'directories').at(-1).body.path, '/project/apps');
+  assert.ok(containsText(view, 'Parent folder'));
+
+  byText(view, 'Select this folder').props.onClick();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-browse-modal'), undefined);
+  const pathInput = find(view, element => element.type === 'input'
+    && element.props.placeholder === '/path/to/project');
+  assert.equal(pathInput.props.value, '/project/apps');
+});
+
+
+test('adding a workspace aborts when the disconnect fails', async () => {
+  const panel = createPanel(action => {
+    if (action === 'disconnect') {
+      return jsonResponse({ ok: false, code: 'disconnect_failed', detail: 'ssh stayed up' }, false);
+    }
+    if (action === 'connect') return jsonResponse({ ok: true });
+    return success;
+  }, { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = openWorkspaceManager(panel);
+  const pathInput = find(view, element => element.type === 'input'
+    && element.props.placeholder === '/path/to/project');
+  pathInput.props.onChange({ target: { value: '/new/project' } });
+  view = panel.render();
+  find(view, element => element.type === 'form'
+    && element.props?.className === 'dshcb-workspace-add').props.onSubmit({ preventDefault() {} });
+  view = await settle(panel, 3);
+  assert.equal(panel.requests.includes('disconnect'), true);
+  assert.equal(panel.requests.includes('connect'), false);
+  assert.ok(byClass(view, 'dshcb-workspace-modal'));
+  assert.ok(byClass(view, 'dshcb-workspace-error'));
+});
+
+test('switching saved workspaces keeps their saved policy and model', async () => {
+  const panel = createPanel(action => ['disconnect', 'connect', 'model'].includes(action)
+    ? jsonResponse({ ok: true }) : success, { translations: true });
+  const snapshot = workspaceSnapshot();
+  snapshot.settings.connections = [
+    snapshot.settings.connections[0],
+    {
+      alias: 'codex-lab', workspace: '/lab', native: false,
+      approvalPolicy: 'on-request', sandbox: 'read-only',
+      model: 'gpt-6.1', effort: 'high', lastUsedAt: Date.now(),
+    },
+  ];
+  panel.update(snapshot);
+  let view = openWorkspaceManager(panel);
+  const main = findAll(view, element => element.props?.className === 'dshcb-workspace-main');
+  main[1].props.onClick();
+  view = await settle(panel, 5);
+  const connectCall = panel.calls.find(call => call.action === 'connect');
+  assert.equal(connectCall.body.workspace, '/lab');
+  assert.equal(connectCall.body.native, false);
+  assert.equal(connectCall.body.approvalPolicy, 'on-request');
+  assert.equal(connectCall.body.sandbox, 'read-only');
+  const modelCall = panel.calls.find(call => call.action === 'model');
+  assert.deepEqual(modelCall.body, { model: 'gpt-6.1', effort: 'high' });
+});
+
+test('removing the current workspace aborts when disconnect fails', async () => {
+  const panel = createPanel(action => {
+    if (action === 'disconnect') {
+      return jsonResponse({ ok: false, code: 'disconnect_failed', detail: 'still connected' }, false);
+    }
+    return success;
+  }, { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = openWorkspaceManager(panel);
+  const remove = findAll(view, element => typeof element.props?.['aria-label'] === 'string'
+    && element.props['aria-label'].startsWith('Remove workspace'));
+  remove[0].props.onClick();
+  view = panel.render();
+  const confirmOverlay = byClass(view, 'dshcb-confirm-overlay');
+  byText(confirmOverlay, 'Remove workspace').props.onClick();
+  view = await settle(panel, 3);
+  assert.equal(panel.requests.includes('disconnect'), true);
+  assert.equal(panel.requests.includes('forget'), false);
+  assert.ok(byClass(view, 'dshcb-workspace-modal'));
+  assert.ok(byClass(view, 'dshcb-workspace-error'));
+});
+
+test('late directory responses cannot revive or override the browser', async () => {
+  let resolveSlow;
+  const slow = new Promise(resolve => { resolveSlow = resolve; });
+  let directoryCalls = 0;
+  const panel = createPanel((action, body) => {
+    if (action !== 'directories') return success;
+    directoryCalls += 1;
+    if (directoryCalls === 1) return slow;
+    return jsonResponse({
+      path: body?.path || '/project', parent: '/project',
+      entries: [{ name: 'fresh', path: '/project/fresh' }],
+    });
+  }, { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = openWorkspaceManager(panel);
+  byText(view, 'Browse…').props.onClick();
+  view = await settle(panel, 1);
+  assert.ok(byClass(view, 'dshcb-browse-modal'));
+
+  // Closing while the first request is in flight must discard its late response.
+  const browseModal = byClass(view, 'dshcb-browse-modal');
+  byAria(browseModal, 'Close').props.onClick();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-browse-modal'), undefined);
+  resolveSlow(jsonResponse({ path: '/project', parent: null, entries: [{ name: 'stale', path: '/project/stale' }] }));
+  view = await settle(panel, 2);
+  assert.equal(byClass(view, 'dshcb-browse-modal'), undefined);
+
+  // Reopening starts a new request that the old response must not overwrite.
+  byText(view, 'Browse…').props.onClick();
+  view = await settle(panel, 2);
+  assert.ok(byClass(view, 'dshcb-browse-modal'));
+  assert.ok(containsText(view, 'fresh'));
+  resolveSlow(jsonResponse({ path: '/project', parent: null, entries: [{ name: 'stale', path: '/project/stale' }] }));
+  view = await settle(panel, 2);
+  assert.ok(containsText(view, 'fresh'));
+  assert.equal(containsText(view, 'stale'), false);
+});
+
+test('a failed steer interrupt is reported and falls back to queue mode', async () => {
+  const panel = createPanel(action => {
+    if (action === 'stop') {
+      return jsonResponse({ ok: false, code: 'operation_failed', detail: 'cannot stop' }, false);
+    }
+    return success;
+  }, { translations: true });
+  panel.update({ ...connection, busy: true });
+  let view = panel.render();
+  byAria(view, 'Follow-up mode').props.onClick();
+  view = panel.render();
+  typeIntoComposer(view, 'Steer this');
+  view = panel.render();
+  submitMessage(view);
+  view = await settle(panel, 2);
+  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
+  assert.ok(byClass(view, 'dshcb-queue-chip'));
+  assert.ok(byClass(view, 'dshcb-error') || containsText(view, 'cannot stop'));
+});
+
+test('mention requests ignore stale out-of-order responses', async () => {
+  let resolveSlow;
+  const slow = new Promise(resolve => { resolveSlow = resolve; });
+  const panel = createPanel((action, body) => {
+    if (action !== 'mentions') return success;
+    if (body.query === 's') return slow;
+    return jsonResponse({
+      ok: true, entries: [{ path: 'from-sr.ts', kind: 'file' }], plugins: [],
+    });
+  }, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  typeIntoComposer(view, '@s');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 1);
+  typeIntoComposer(view, '@sr');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.ok(containsText(view, 'from-sr.ts'));
+  resolveSlow(jsonResponse({ ok: true, entries: [{ path: 'from-s.ts', kind: 'file' }], plugins: [] }));
+  view = await settle(panel, 2);
+  assert.ok(containsText(view, 'from-sr.ts'));
+  assert.equal(containsText(view, 'from-s.ts'), false);
+});
+
+test('draft typed while the first send creates the thread is kept under the new thread', () => {
+  const panel = createPanel(undefined, { translations: true });
+  panel.update({
+    status: 'connected', connectionId: 'connection-1', items: [],
+    binding: { alias: 'codex-vps', workspace: '/project' },
+  });
+  let view = panel.render();
+  const oldKey = [...panel.storage.keys()].find(key => key.includes('codex-vps@/project'));
+  typeIntoComposer(view, 'typed during first send');
+  view = panel.render();
+  panel.update({
+    status: 'connected', connectionId: 'connection-1', items: [],
+    binding: { alias: 'codex-vps', workspace: '/project', threadId: 'thread-new' },
+  });
+  panel.render();
+  view = panel.render();
+  assert.equal(composerTextarea(view).props.value, 'typed during first send');
+  const newKey = [...panel.storage.keys()].find(key => key.includes('thread-new'));
+  assert.ok(newKey);
+  assert.equal(panel.storage.get(newKey), 'typed during first send');
+  if (oldKey) assert.equal(panel.storage.has(oldKey), false);
+});
+
+test('Escape closes only the topmost surface', () => {
+  const panel = createPanel(undefined, { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = panel.render();
+  byAria(view, 'Workspaces').props.onClick();
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-workspace-modal'));
+
+  // A remove confirmation sits above the manager; Escape closes just the confirmation.
+  const remove = findAll(view, element => typeof element.props?.['aria-label'] === 'string'
+    && element.props['aria-label'].startsWith('Remove workspace'));
+  remove[0].props.onClick();
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-confirm-overlay'));
+  panel.escape();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-confirm-overlay'), undefined);
+  assert.ok(byClass(view, 'dshcb-workspace-modal'));
+
+  panel.escape();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-workspace-modal'), undefined);
+
+  // With no overlay open, Escape dismisses the model menu instead.
+  byAria(view, 'Model and effort').props.onClick();
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-model-menu'));
+  panel.escape();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-model-menu'), undefined);
+});
+
+test('clicking outside the model menu closes it', () => {
+  const panel = createPanel(undefined, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  byAria(view, 'Model and effort').props.onClick();
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-model-menu'));
+  panel.mouseDown({ closest: selector => (selector === '.dshcb-model-wrap' ? {} : null) });
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-model-menu'));
+  panel.mouseDown({ closest: () => null });
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-model-menu'), undefined);
+});
+
+test('mention only triggers at a word start', () => {
+  const panel = createPanel(action => action === 'mentions'
+    ? jsonResponse({ ok: true, entries: [{ path: 'file.ts', kind: 'file' }], plugins: [] })
+    : success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  typeIntoComposer(view, 'mail a@b.com');
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-mention'), undefined);
+  assert.equal(panel.calls.some(call => call.action === 'mentions'), false);
+  typeIntoComposer(view, 'x =@y');
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-mention'), undefined);
+  typeIntoComposer(view, 'hello @fi');
+  view = panel.render();
+  panel.flushTimers();
+  view = settle(panel, 2);
+  return view.then(resolved => {
+    assert.ok(byClass(resolved, 'dshcb-mention'));
+  });
+});
+
+
+test('the folder browser shows an empty state for folders without subdirectories', async () => {
+  const panel = createPanel(action => action === 'directories'
+    ? jsonResponse({ path: '/project', parent: null, entries: [] }) : success, { translations: true });
+  panel.update(workspaceSnapshot());
+  let view = openWorkspaceManager(panel);
+  byText(view, 'Browse…').props.onClick();
+  view = await settle(panel, 2);
+  assert.ok(byClass(view, 'dshcb-browse-modal'));
+  assert.ok(containsText(view, 'No subfolders here.'));
 });

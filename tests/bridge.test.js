@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -749,6 +749,58 @@ test('lists MCP servers and exposes them in the snapshot', async t => {
     { name: 'docs', runtimeStatus: 'failed', authStatus: 'unknown', toolCount: 0 },
   ]);
   assert.deepEqual(bridge.snapshot().mcp, servers);
+});
+
+test('lists bounded workspace mention entries and connected MCP plugins', async t => {
+  const { bridge, server, root } = await setup(t, ok, { history: true });
+  await bridge.mcpServers();
+  await mkdir(path.join(root, 'src', 'pages'), { recursive: true });
+  await writeFile(path.join(root, 'src', 'app.ts'), 'export const app = true;\n');
+  await writeFile(path.join(root, 'src', 'pages', 'login.tsx'), 'export const login = true;\n');
+  await mkdir(path.join(root, 'node_modules', 'leftpad'), { recursive: true });
+  await writeFile(path.join(root, 'node_modules', 'leftpad', 'index.js'), 'module.exports = 1;\n');
+  await symlink('/etc/hosts', path.join(root, 'outside.txt'));
+
+  const all = await bridge.mentionEntries();
+  const paths = all.entries.map(entry => entry.path);
+  assert.ok(paths.includes('fixture.txt'));
+  assert.ok(paths.includes('package.json'));
+  assert.ok(paths.includes('src'));
+  assert.ok(paths.includes('src/app.ts'));
+  assert.ok(paths.includes('src/pages/login.tsx'));
+  assert.equal(paths.some(entry => entry.startsWith('node_modules/')), false);
+  assert.equal(paths.includes('outside.txt'), false);
+  assert.ok(all.plugins.length >= 1);
+  assert.ok(all.plugins.some(plugin => plugin.name === 'github' && plugin.kind === 'plugin'));
+  assert.equal(all.plugins.some(plugin => plugin.name === 'docs'), false);
+
+  const filtered = await bridge.mentionEntries({ query: 'login', limit: 10 });
+  assert.deepEqual(filtered.entries.map(entry => entry.path), ['src/pages/login.tsx']);
+  assert.deepEqual(filtered.plugins.map(plugin => plugin.name), ['github']);
+
+  await assert.rejects(() => bridge.mentionEntries({ query: 'x'.repeat(200) }), /shorter mention/u);
+  const limited = await bridge.mentionEntries({ limit: 2 });
+  assert.equal(limited.entries.length, 2);
+  await server.transports[0].invoke('unused', 'local_read_file', { path: 'fixture.txt' });
+});
+
+test('lists immediate subdirectories for the workspace picker', async t => {
+  const { bridge, root } = await setup(t, ok);
+  const realRoot = await realpath(root);
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src', 'x.ts'), '');
+  await mkdir(path.join(root, '.hidden'));
+  const listing = await bridge.listDirectories({ path: realRoot });
+  assert.equal(listing.path, realRoot);
+  assert.equal(listing.parent, path.dirname(realRoot));
+  assert.ok(listing.entries.some(entry => entry.name === 'src' && entry.path === path.join(realRoot, 'src')));
+  assert.equal(listing.entries.some(entry => entry.name === '.hidden'), false);
+  assert.equal(listing.entries.some(entry => entry.name === 'fixture.txt'), false);
+  await assert.rejects(() => bridge.listDirectories({ path: 'relative/path' }), /absolute/u);
+  await assert.rejects(() => bridge.listDirectories({ path: path.join(root, 'fixture.txt') }), /not a directory/u);
+  await assert.rejects(() => bridge.listDirectories({ path: path.join(root, 'missing') }), /does not exist/u);
+  const fallback = await bridge.listDirectories();
+  assert.equal(fallback.path, realRoot);
 });
 
 test('updates approval and sandbox preferences for the next turn', async t => {

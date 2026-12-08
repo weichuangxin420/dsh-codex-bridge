@@ -65,6 +65,14 @@ Changes take effect immediately and show a **Policy updated** confirmation; an u
 
 The **Auto-approve** switch in the toolbar is off by default. When it is on, desktop actions that would otherwise require approval run immediately instead of waiting for a per-action confirmation card, including shell commands, file writes, directory creation, and deletions. The setting applies to every connection in this DSH profile. Turning it on asks for confirmation first because those actions can modify files or reach the network; only enable it for hosts and workspaces you fully trust. While it is on, executed local tools show an **Auto-approved** badge, and the setting is stored in the local DSH profile so it survives restarts and reconnects. Turning it off restores per-action approvals for the next action, even while a turn is running.
 
+### Composer, mentions, and follow-ups
+
+The composer is one rounded box. Type a prompt and press **Enter** to send; **Shift+Enter** starts a new line, and an Enter pressed while an input method is composing is ignored. While a turn is running and the composer is empty, the round send button becomes **Stop**. A typed follow-up is queued instead: a chip above the composer lists the queued message, with a cancel button, and the hand button switches the follow-up mode between **Queue** (send after this turn, the default) and **Steer** (stop the current turn first, then send). Type **@** to open the mention popup: it searches files and directories in the workspace and lists connected MCP plugins, and choosing a file inserts its relative path. The model chip in the composer bar shows the current model and reasoning effort and opens the model menu. Drafts are kept per conversation in the browser.
+
+### Workspaces
+
+The workspace chip in the panel header opens workspace management. It shows the current SSH host and project directory and lists the saved host and workspace pairs with their execution mode and last-used time. Selecting another entry disconnects and reconnects to that workspace in its saved mode; removing an entry forgets it after a confirmation. **Add workspace** takes an SSH host alias and an absolute project directory, and **Browse…** walks the local file system to pick a directory; **Add and connect** saves the pair and opens a conversation in it. Switching is blocked while a turn is running.
+
 ### Slash commands
 
 Type `/` at the start of the message to open the **Commands** palette above the composer. The list filters as you type; use the arrow keys to choose, Enter to run the selected command, and Esc to close. The commands available are reported by the current connection:
@@ -95,7 +103,7 @@ Use Node.js 24 and run `npm ci`, `npm run check`, and `npm test`. Build with `np
 To exercise a built archive in an isolated DSH profile, use the CLI entry point for DSH 0.2.1-rc.5 and the archive for your platform. This runs the deterministic package smoke test with a mock SSH peer. It exercises native and compatibility modes without a Codex account or VPS.
 
 ```sh
-node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.6.0-windows.tgz
+node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.8.0-windows.tgz
 ```
 
 The CI matrix runs checks, unit tests, and the installed-package smoke test on Windows and macOS, then uploads the matching archives.

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { BridgeError, describe, isRecord } from './errors.js';
 import { resolveWorkspace, toolDefinitions } from './local-tools.js';
+import { collectWorkspaceEntries, filterWorkspaceEntries } from './mentions.js';
+import { listDirectories } from './workspaces.js';
 import { sshArguments } from './rpc.js';
 import { APPROVAL_POLICIES, MAX_CONNECTIONS, MAX_SAVED_THREADS, SANDBOXES } from './store.js';
 import { readThreadHistory, reasoningText } from './thread-history.js';
@@ -261,6 +263,7 @@ export class CodexBridge {
   #running = new Map();
   #approvals = new Map();
   #autoApprove = false;
+  #mentionCache;
   #calls;
   #shellTail = Promise.resolve();
   #retiring = new Set();
@@ -421,7 +424,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.6.0' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.8.0' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
@@ -810,6 +813,40 @@ export class CodexBridge {
       return {};
     }
     throw new BridgeError('invalid_request', 'Unknown conversation action.');
+  }
+
+  async mentionEntries({ query = '', limit = 60 } = {}) {
+    if (typeof query !== 'string' || query.length > 160) {
+      throw new BridgeError('invalid_request', 'Enter a shorter mention search.');
+    }
+    const size = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 200) : 60;
+    if (!this.binding) throw new BridgeError('not_connected', 'Connect to Codex first.');
+    const root = await resolveWorkspace(this.binding.workspace);
+    let cache = this.#mentionCache;
+    if (!cache || cache.root !== root || Date.now() - cache.at > 60_000) {
+      cache = { root, at: Date.now(), entries: await collectWorkspaceEntries(root) };
+      this.#mentionCache = cache;
+    }
+    const trimmed = query.trim();
+    // An empty query lists shallow entries first so the popup opens with useful, nearby paths.
+    const pool = trimmed
+      ? filterWorkspaceEntries(cache.entries, trimmed, size)
+      : cache.entries
+        .slice()
+        .sort((left, right) => left.path.split('/').length - right.path.split('/').length
+          || left.path.localeCompare(right.path))
+        .slice(0, size);
+    const entries = pool.map(entry => ({ path: entry.path, kind: entry.kind }));
+    const mcp = this.#connection?.details?.mcp ?? this.meta.mcp ?? [];
+    const plugins = (Array.isArray(mcp) ? mcp : [])
+      .filter(server => server?.runtimeStatus === 'connected' && typeof server.name === 'string')
+      .slice(0, 12)
+      .map(server => ({ name: server.name, kind: 'plugin', detail: (server.toolCount ?? 0) + ' tools' }));
+    return { entries, plugins };
+  }
+
+  async listDirectories({ path: candidate } = {}) {
+    return listDirectories(candidate ?? this.binding?.workspace);
   }
 
   async mcpServers() {

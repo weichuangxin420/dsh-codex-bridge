@@ -75,6 +75,8 @@ async function action(bridge, actionName, request) {
       case 'rename': result = await bridge.threadAction({ ...body, action: 'rename' }); break;
       case 'delete': result = await bridge.threadAction({ ...body, action: 'delete' }); break;
       case 'mcp': result = { servers: await bridge.mcpServers() }; break;
+      case 'mentions': result = await bridge.mentionEntries(body); break;
+      case 'directories': result = await bridge.listDirectories(body); break;
       case 'send': result = await bridge.send(body.text, body.images); break;
       case 'stop': await bridge.stop(); break;
       case 'approve': bridge.decide(body.id, body.allow); break;
@@ -192,7 +194,7 @@ export async function apply(ctx) {
     fetch: request => Promise.resolve(stateEvents(bridge, AbortSignal.any([request.signal, lifetime.signal]))),
   }));
   for (const key of ['connect', 'disconnect', 'send', 'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget',
-    'probe', 'prefs', 'compact', 'fork', 'thread', 'archive', 'unarchive', 'rename', 'delete', 'mcp']) {
+    'probe', 'prefs', 'compact', 'fork', 'thread', 'archive', 'unarchive', 'rename', 'delete', 'mcp', 'mentions', 'directories']) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: BASE + '/' + key, methods: ['POST'], requestBody: 'buffered',
       fetch: request => action(bridge, key, request),

@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       setup: 'Connect to Codex', setupHelp: 'Choose a host from your OpenSSH configuration and a project folder on this computer.',
       empty: 'Start with the project',
       emptyHelp: 'Ask Codex to inspect the project or propose a command to run on this computer.',
-      placeholder: 'Message Codex', send: 'Send', stop: 'Stop turn', you: 'You',
+      placeholder: 'Ask Codex anything. Type @ to use plugins or mention files.', send: 'Send', stop: 'Stop turn', you: 'You',
       run: 'Run on this computer', deny: 'Decline', output: 'Tool output',
       waiting: 'Awaiting approval', queued: 'Preparing', running: 'Running locally', completed: 'Completed',
       failed: 'Failed', declined: 'Declined', stopped: 'Stopped', truncated: 'Output shortened',
@@ -43,7 +43,37 @@ window.__ModuleLoader__.load({
       tokens: 'Tokens', cached: 'cached', context: 'Context', usage: 'Token usage',
       limitPrimary: '5h limit', limitSecondary: 'Weekly limit', noUsage: 'No usage yet',
       resume: 'Open conversation', currentConversation: 'Current conversation', started: 'started', youSuffix: '',
-      composerHint: 'Enter to send · Shift+Enter for a new line',
+      modelChip: 'Model and effort', modelMenu: 'Model and reasoning effort',
+      followUpMode: 'Follow-up mode',
+      followUpQueueHelp: 'Follow-ups wait until this turn finishes.',
+      followUpSteerHelp: 'Follow-ups interrupt this turn and steer it.',
+      followUpIdleHelp: 'Follow-up mode applies while Codex is running.',
+      queueTitle: 'Queued messages', queuedChip: 'Queued', queuedAfterInterrupt: 'After interrupt',
+      queuedCancel: 'Remove queued message', imagesOnly: 'Images only',
+      mentionTitle: 'Mention a file or plugin', mentionFiles: 'Files and directories',
+      mentionPlugins: 'Plugins', mentionLoading: 'Searching workspace…',
+      mentionEmpty: 'No matching files or plugins.',
+      mentionFailed: 'Could not load suggestions. Keep typing or send anyway.',
+      mentionHint: 'Up/down to choose · Enter to insert · Esc to close',
+      workspaces: 'Workspaces', currentWorkspace: 'Current workspace',
+      savedWorkspaces: 'Saved workspaces', switchWorkspace: 'Switch…',
+      disconnectWorkspace: 'Disconnect', removeWorkspace: 'Remove workspace',
+      removeWorkspaceConfirm: 'Remove this workspace?',
+      removeWorkspaceBody: 'Remove {workspace} ({alias}) from saved workspaces?',
+      addWorkspace: 'Add workspace', addAndConnect: 'Add and connect', browse: 'Browse…',
+      selectFolder: 'Select this folder', parentFolder: 'Parent folder',
+      loadingDirectories: 'Loading folders…', noWorkspaces: 'No saved workspaces yet.',
+      noCurrentWorkspace: 'Not connected to a workspace.',
+      hostAlias: 'Host alias', workspacePath: 'Workspace path',
+      workspacePathHelp: 'Enter an absolute path on this computer.',
+      nativeWorkspace: 'Native', switchBusy: 'Wait for the current turn to finish before switching workspaces.',
+      invalidWorkspacePath: 'Enter an absolute workspace path.', aliasRequired: 'Enter an SSH host alias.',
+      switchWorkspaceFailed: 'Could not switch workspace. Check the connection error.',
+      workspaceSwitched: 'Switched to {workspace}.', workspaceDisconnected: 'Disconnected.',
+      workspaceAdded: 'Workspace {workspace} added.', workspaceRemoved: 'Removed workspace {workspace}.',
+      workspaceLastUsed: 'Last used {time}',
+      queueFailed: 'Queued message could not be sent; it is back in the composer.',
+      noFolders: 'No subfolders here.',
       suggestInspect: 'Inspect this project', suggestExplain: 'Explain the code structure', suggestTests: 'Run the tests',
       reconnecting: 'Reconnecting…', reconnectLost: 'Connection lost. Reconnecting…',
       reconnectDetail: '(attempt {attempt}/{max}, {seconds}s)',
@@ -132,7 +162,7 @@ window.__ModuleLoader__.load({
       connected: '已连接', loading: '正在加载…', setup: '连接 Codex',
       setupHelp: '输入 OpenSSH 配置中的主机别名，并指定本机的项目目录。',
       empty: '从当前项目开始', emptyHelp: '可以让 Codex 查看项目，或提出要在本机运行的命令。',
-      placeholder: '发消息给 Codex', send: '发送', stop: '停止本轮', you: '你',
+      placeholder: '向 Codex 提出任何问题。输入 @ 使用插件或提及文件', send: '发送', stop: '停止本轮', you: '你',
       run: '在本机运行', deny: '拒绝', output: '工具输出',
       waiting: '等待审批', queued: '准备中', running: '在本机运行', completed: '已完成',
       failed: '失败', declined: '已拒绝', stopped: '已停止', truncated: '输出已截断',
@@ -162,7 +192,37 @@ window.__ModuleLoader__.load({
       tokens: 'Token', cached: '缓存', context: '上下文', usage: 'Token 用量',
       limitPrimary: '5 小时额度', limitSecondary: '本周额度', noUsage: '暂无用量',
       resume: '打开会话', currentConversation: '当前会话', started: '开始于', youSuffix: '',
-      composerHint: 'Enter 发送 · Shift+Enter 换行',
+      modelChip: '模型与推理档', modelMenu: '模型与推理档',
+      followUpMode: '跟进方式',
+      followUpQueueHelp: '跟进消息会等本轮结束后发送。',
+      followUpSteerHelp: '跟进消息会打断并引导当前回合。',
+      followUpIdleHelp: '仅在 Codex 运行中生效：排队或立即引导。',
+      queueTitle: '排队消息', queuedChip: '排队中', queuedAfterInterrupt: '打断后发送',
+      queuedCancel: '取消排队', imagesOnly: '仅图片',
+      mentionTitle: '提及文件或插件', mentionFiles: '文件与目录',
+      mentionPlugins: '插件', mentionLoading: '正在搜索工作区…',
+      mentionEmpty: '没有匹配的文件或插件。',
+      mentionFailed: '无法加载候选，可继续输入或直接发送。',
+      mentionHint: '↑↓ 选择 · Enter 插入 · Esc 关闭',
+      workspaces: '工作空间', currentWorkspace: '当前工作区',
+      savedWorkspaces: '已保存的工作区', switchWorkspace: '切换…',
+      disconnectWorkspace: '断开连接', removeWorkspace: '移除工作区',
+      removeWorkspaceConfirm: '移除这个工作区？',
+      removeWorkspaceBody: '从已保存工作区中移除 {workspace}（{alias}）？',
+      addWorkspace: '添加工作区', addAndConnect: '添加并连接', browse: '浏览…',
+      selectFolder: '选择此目录', parentFolder: '上级目录',
+      loadingDirectories: '正在加载目录…', noWorkspaces: '暂无已保存的工作区。',
+      noCurrentWorkspace: '当前未连接工作区。',
+      hostAlias: '主机别名', workspacePath: '工作区路径',
+      workspacePathHelp: '请输入本机的绝对路径。',
+      nativeWorkspace: '原生', switchBusy: '请等当前回合结束后再切换工作区。',
+      invalidWorkspacePath: '请输入绝对路径的工作区目录。', aliasRequired: '请输入 SSH 主机别名。',
+      switchWorkspaceFailed: '切换工作区失败，请查看连接错误。',
+      workspaceSwitched: '已切换到 {workspace}。', workspaceDisconnected: '已断开连接。',
+      workspaceAdded: '已添加工作区 {workspace}。', workspaceRemoved: '已移除工作区 {workspace}。',
+      workspaceLastUsed: '最近使用：{time}',
+      queueFailed: '排队的消息发送失败，已放回输入框。',
+      noFolders: '这里没有子目录。',
       suggestInspect: '看看项目结构', suggestExplain: '讲解代码结构', suggestTests: '跑一下测试',
       reconnecting: '正在重连…', reconnectLost: '连接中断，正在重连…',
       reconnectDetail: '（第 {attempt}/{max} 次，{seconds}s）',
@@ -255,6 +315,7 @@ window.__ModuleLoader__.load({
       failed: 'failed', declined: 'declined', stopped: 'stopped',
     };
     const MAX_IMAGES = 4;
+    const MAX_QUEUE_RETRIES = 2;
     const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
     const MAX_IMAGE_TOTAL = 10 * 1024 * 1024;
     const COMMAND_ORDER = ['compact', 'status', 'help', 'new', 'review'];
@@ -408,13 +469,97 @@ window.__ModuleLoader__.load({
       '.dshcb-note{margin:0 0 14px;color:var(--dsw-alias-label-secondary);font-size:12.5px;line-height:1.5;padding:8px 11px;border-radius:10px;background:var(--cb-surface);border:1px solid var(--cb-line);}',
       '.dshcb-footer{padding:12px 24px 14px;border-top:1px solid var(--cb-line);background:color-mix(in srgb,var(--cb-surface) 52%,transparent);}',
       '.dshcb-composer{width:min(100%,800px);margin:0 auto;}',
-      '.dshcb-compose-box{display:flex;flex-direction:column;gap:2px;border:1px solid var(--cb-line-strong);border-radius:16px;padding:10px 12px 9px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,transparent);transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;}',
-      '.dshcb-compose-box:focus-within{border-color:color-mix(in srgb,var(--cb-accent) 55%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--cb-accent) 14%,transparent);background:transparent;}',
-      '.dshcb-compose-box .dshcb-text{min-height:56px;max-height:220px;resize:none;padding:2px 2px 6px;border:0;background:transparent;box-shadow:none;line-height:1.55;font-size:14px;}',
+      '.dshcb-compose-box{display:flex;flex-direction:column;gap:6px;border:1px solid var(--cb-line-strong);border-radius:22px;padding:12px 12px 10px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 3%,transparent);transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;min-height:98px;}',
+      '.dshcb-compose-box:focus-within{border-color:color-mix(in srgb,var(--cb-accent) 30%,var(--cb-line-strong));box-shadow:0 0 0 2px color-mix(in srgb,var(--cb-accent) 8%,transparent);background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);}',
+      '.dshcb-compose-box .dshcb-text{min-height:24px;max-height:132px;resize:none;padding:2px 2px 4px;border:0;background:transparent;box-shadow:none;line-height:1.5;font-size:14px;field-sizing:content;overflow-y:auto;}',
       '.dshcb-compose-box .dshcb-text:focus{box-shadow:none;}',
-      '.dshcb-compose-bar{display:flex;align-items:center;gap:8px;}',
-      '.dshcb-kbd-hint{flex:1;font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      '.dshcb-send-btn{min-width:78px;}',
+      '.dshcb-prompt-row{display:flex;flex-direction:column;}',
+      '.dshcb-compose-bar{display:flex;align-items:center;gap:6px;height:44px;margin-top:auto;}',
+      '.dshcb-compose-tools{display:flex;align-items:center;gap:4px;min-width:0;}',
+      '.dshcb-compose-spacer{flex:1;}',
+      '.dshcb-send-btn{flex:none;width:34px;height:34px;min-width:34px;padding:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;}',
+      '.dshcb-send-btn:disabled{opacity:.4;}',
+      '.dshcb-stop-btn{border-radius:10px;background:color-mix(in srgb,var(--cb-error) 14%,transparent);color:var(--cb-error);border-color:color-mix(in srgb,var(--cb-error) 34%,transparent);}',
+      '.dshcb-stop-btn:hover:not(:disabled){background:color-mix(in srgb,var(--cb-error) 22%,transparent);}',
+      '.dshcb-tool-toggle{width:30px;height:30px;padding:0;border-radius:9px;}',
+      '.dshcb-tool-toggle[data-mode="steer"]:not(:disabled){color:var(--cb-accent);border-color:color-mix(in srgb,var(--cb-accent) 45%,transparent);background:color-mix(in srgb,var(--cb-accent) 10%,transparent);}',
+      '.dshcb-tool-toggle[data-idle="true"]{opacity:.55;}',
+      '.dshcb-model-wrap{position:relative;flex:none;max-width:46%;}',
+      '.dshcb-model-chip{display:inline-flex;align-items:baseline;gap:1px;max-width:100%;padding:5px 9px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;line-height:1.2;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s ease,border-color .15s ease,color .15s ease;}',
+      '.dshcb-model-chip:hover:not(:disabled){background:var(--cb-surface);border-color:var(--cb-line);color:var(--dsw-alias-label-primary);}',
+      '.dshcb-model-chip:disabled{opacity:.55;cursor:default;}',
+      '.dshcb-model-name{overflow:hidden;text-overflow:ellipsis;}',
+      '.dshcb-model-effort{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-model-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:6;width:min(320px,78vw);display:flex;flex-direction:column;gap:2px;padding:6px;border:1px solid var(--cb-line-strong);border-radius:14px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 18px 44px rgba(0,0,0,.3);animation:dshcb-in .16s ease;max-height:340px;overflow:auto;}',
+      '.dshcb-model-menu-head{font-size:10px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));padding:5px 8px 3px;}',
+      '.dshcb-model-menu-empty{padding:6px 8px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-model-option{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:7px 9px;border:0;border-radius:9px;background:transparent;color:inherit;font:inherit;cursor:pointer;}',
+      '.dshcb-model-option:hover,.dshcb-model-option[data-active="true"]{background:var(--cb-soft);}',
+      '.dshcb-model-option[data-active="true"] .dshcb-model-option-name{color:var(--cb-accent);}',
+      '.dshcb-model-option-name{font-size:12.5px;font-weight:600;}',
+      '.dshcb-model-option-desc{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));line-height:1.4;}',
+      '.dshcb-queue{display:flex;flex-direction:column;gap:4px;margin:0 0 7px;}',
+      '.dshcb-queue-title{font-size:10px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-queue-chip{display:flex;align-items:center;gap:7px;min-width:0;padding:4px 5px 4px 10px;border:1px solid var(--cb-line);border-radius:10px;background:var(--cb-surface);font-size:11.5px;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-queue-chip[data-mode="steer"]{border-color:color-mix(in srgb,var(--cb-accent) 34%,transparent);background:color-mix(in srgb,var(--cb-accent) 7%,transparent);}',
+      '.dshcb-queue-label{flex:none;font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--cb-accent);}',
+      '.dshcb-queue-chip[data-mode="steer"] .dshcb-queue-label{color:var(--cb-warn);}',
+      '.dshcb-queue-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary);}',
+      '.dshcb-queue-cancel{flex:none;width:22px;height:22px;padding:0;border-radius:6px;}',
+      '.dshcb-mention{position:absolute;left:0;right:0;bottom:calc(100% + 7px);z-index:5;display:flex;flex-direction:column;gap:1px;padding:6px;border:1px solid var(--cb-line-strong);border-radius:14px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 18px 44px rgba(0,0,0,.3);animation:dshcb-in .16s ease;max-height:320px;overflow:auto;}',
+      '.dshcb-mention-title{font-size:10px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));padding:4px 8px 3px;}',
+      '.dshcb-mention-head{font-size:10px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));padding:5px 8px 2px;}',
+      '.dshcb-mention-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer;min-width:0;}',
+      '.dshcb-mention-item svg{flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-mention-item:hover,.dshcb-mention-item[data-active="true"]{background:var(--cb-soft);}',
+      '.dshcb-mention-item[data-active="true"] svg{color:var(--cb-accent);}',
+      '.dshcb-mention-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--dsw-alias-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;}',
+      '.dshcb-mention-detail{flex:none;font-size:10.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-mention-empty{padding:9px 10px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));line-height:1.45;}',
+      '.dshcb-mention[data-failed="true"] .dshcb-mention-empty{color:var(--cb-error);}',
+      '.dshcb-mention-hint{padding:4px 8px 2px;font-size:10px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-workspace-chip{display:inline-flex;align-items:center;gap:5px;max-width:min(52vw,560px);padding:2px 8px 2px 6px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease;}',
+      '.dshcb-workspace-chip:hover{border-color:var(--cb-line);background:var(--cb-surface);color:var(--dsw-alias-label-primary);}',
+      '.dshcb-workspace-chip svg{flex:none;opacity:.8;}',
+      '.dshcb-workspace-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.dshcb-saved-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}',
+      '.dshcb-saved-manage{padding:2px 8px;font-size:10.5px;border-radius:7px;}',
+      '.dshcb-workspace-overlay{z-index:6;align-items:flex-start;padding:24px 12px;overflow:auto;}',
+      '.dshcb-browse-overlay{z-index:7;}',
+      '.dshcb-confirm-overlay{z-index:8;}',
+      '.dshcb-workspace-modal{width:min(560px,94%);max-height:calc(100% - 24px);}',
+      '.dshcb-workspace-section{display:flex;flex-direction:column;gap:8px;padding:10px 0 2px;border-top:1px solid var(--cb-line);}',
+      '.dshcb-workspace-section:first-of-type{border-top:0;padding-top:0;}',
+      '.dshcb-workspace-section-head{font-size:10.5px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-workspace-error{padding:8px 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cb-error) 30%,transparent);background:color-mix(in srgb,var(--cb-error) 8%,transparent);color:var(--cb-error);font-size:12px;line-height:1.45;overflow-wrap:anywhere;}',
+      '.dshcb-workspace-current{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--cb-line);border-radius:12px;background:var(--cb-surface);}',
+      '.dshcb-workspace-title{display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:650;overflow-wrap:anywhere;}',
+      '.dshcb-workspace-fullpath{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));overflow-wrap:anywhere;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.dshcb-workspace-row{display:flex;align-items:center;gap:6px;border:1px solid var(--cb-line);border-radius:12px;padding:6px 7px 6px 9px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 2%,transparent);transition:border-color .15s ease,background .15s ease;}',
+      '.dshcb-workspace-row:hover{border-color:color-mix(in srgb,var(--cb-accent) 32%,transparent);background:var(--cb-soft);}',
+      '.dshcb-workspace-row[data-current="true"]{border-color:color-mix(in srgb,var(--cb-accent) 52%,transparent);background:var(--cb-soft);}',
+      '.dshcb-workspace-main{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 8px;flex:1;min-width:0;padding:3px 2px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;}',
+      '.dshcb-workspace-main:disabled{cursor:default;opacity:.85;}',
+      '.dshcb-workspace-name{font-size:13px;font-weight:600;overflow-wrap:anywhere;}',
+      '.dshcb-workspace-alias{font-size:10.5px;padding:1px 6px;border-radius:999px;background:var(--cb-surface-hi);color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-workspace-row .dshcb-workspace-fullpath{flex-basis:100%;}',
+      '.dshcb-workspace-used{font-size:10.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-workspace-remove{flex:none;width:27px;height:27px;padding:0;border-radius:8px;}',
+      '.dshcb-workspace-add{display:flex;flex-direction:column;gap:2px;padding-top:4px;}',
+      '.dshcb-workspace-add .dshcb-label{margin:9px 0 0;font-weight:550;}',
+      '.dshcb-workspace-add .dshcb-label .dshcb-input{margin-top:5px;}',
+      '.dshcb-workspace-path-row{display:flex;gap:6px;align-items:center;margin-top:5px;}',
+      '.dshcb-workspace-path-row .dshcb-input{margin-top:0;flex:1;}',
+      '.dshcb-workspace-add .dshcb-hint{margin:6px 0 0;}',
+      '.dshcb-workspace-add .dshcb-actions{margin-top:10px;}',
+      '.dshcb-browse-modal{width:min(520px,94%);}',
+      '.dshcb-browse-path{padding:7px 10px;border:1px solid var(--cb-line);border-radius:9px;background:var(--cb-surface);font-family:var(--dsw-alias-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;overflow-wrap:anywhere;}',
+      '.dshcb-browse-list{display:flex;flex-direction:column;gap:1px;max-height:300px;overflow:auto;padding:2px;}',
+      '.dshcb-browse-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:12.5px;text-align:left;cursor:pointer;min-width:0;}',
+      '.dshcb-browse-item svg{flex:none;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-browse-item:hover{background:var(--cb-soft);}',
+      '.dshcb-browse-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.dshcb-browse-empty{padding:10px 8px;font-size:12px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
       '.dshcb-status{width:min(100%,800px);margin:9px auto 0;display:flex;gap:7px;flex-wrap:wrap;align-items:center;font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
       '.dshcb-meter{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:999px;background:var(--cb-surface);}',
       '.dshcb-meter-track{width:42px;height:4px;border-radius:999px;background:var(--cb-line);overflow:hidden;}',
@@ -434,7 +579,7 @@ window.__ModuleLoader__.load({
       '.dshcb-thread:disabled{opacity:.55;cursor:default;}',
       '.dshcb-thread-name{font-size:13px;font-weight:600;overflow-wrap:anywhere;}',
       '.dshcb-thread-meta{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
-      '@media(max-width:560px){.dshcb-head,.dshcb-toolbar,.dshcb-footer{padding-inline:14px}.dshcb-reconnect{margin:8px 14px 0}.dshcb-flow{padding:16px 14px 20px}.dshcb-card{margin:8px auto;padding:18px}.dshcb-meta{gap:5px}.dshcb-brand{gap:9px}.dshcb-logo{width:30px;height:30px}.dshcb-sub{max-width:42vw}.dshcb-compose-bar .dshcb-kbd-hint{display:none}.dshcb-status{font-size:10.5px}}',
+      '@media(max-width:560px){.dshcb-head,.dshcb-toolbar,.dshcb-footer{padding-inline:14px}.dshcb-reconnect{margin:8px 14px 0}.dshcb-flow{padding:16px 14px 20px}.dshcb-card{margin:8px auto;padding:18px}.dshcb-meta{gap:5px}.dshcb-brand{gap:9px}.dshcb-logo{width:30px;height:30px}.dshcb-sub{max-width:42vw}.dshcb-status{font-size:10.5px}}',
       '.dshcb-probe{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;margin:0 0 15px;padding:8px 11px;border-radius:10px;border:1px solid var(--cb-line);background:var(--cb-surface);font-size:12px;line-height:1.45;overflow-wrap:anywhere;}',
       '.dshcb-probe[data-ok="true"]{color:var(--cb-success);border-color:color-mix(in srgb,var(--cb-success) 28%,transparent);background:color-mix(in srgb,var(--cb-success) 8%,transparent);}',
       '.dshcb-probe[data-ok="false"]{color:var(--cb-error);border-color:color-mix(in srgb,var(--cb-error) 30%,transparent);background:color-mix(in srgb,var(--cb-error) 8%,transparent);}',
@@ -601,6 +746,9 @@ window.__ModuleLoader__.load({
       warn: 'M12 3 22 20H2L12 3ZM12 9v5M12 17.5h.01',
       signal: 'M4 17v3M8 13v7M12 9v11M16 5v15',
       shield: 'M12 3 5 6v5c0 4.6 3 7.6 7 9 4-1.4 7-4.4 7-9V6l-7-3ZM9.5 12l1.8 1.8L15 10',
+      arrowUp: 'M12 19V5M5.5 11.5 12 5l6.5 6.5',
+      hand: 'M7.5 12V5.8a1.3 1.3 0 0 1 2.6 0V11m0-6.5a1.3 1.3 0 0 1 2.6 0V11m0-5.2a1.3 1.3 0 0 1 2.6 0v6.4l1.9-1.6a1.4 1.4 0 0 1 2.2 1.1v3.2A6.5 6.5 0 0 1 12.9 21h-2.4a6 6 0 0 1-3.9-1.5L3.5 16.6a1.4 1.4 0 0 1 2-2l2 2',
+      folder: 'M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-11Z',
     };
     const toolIcons = {
       local_git_status: 'git', local_list_files: 'file', local_read_file: 'file',
@@ -820,6 +968,36 @@ window.__ModuleLoader__.load({
         })));
     }
 
+    function readStoredDraft(key) {
+      try {
+        if (typeof localStorage === 'undefined' || !localStorage) return '';
+        const text = localStorage.getItem(key);
+        return typeof text === 'string' ? text : '';
+      } catch {
+        return '';
+      }
+    }
+
+    function writeStoredDraft(key, text) {
+      try {
+        if (typeof localStorage === 'undefined' || !localStorage) return;
+        if (text) localStorage.setItem(key, text);
+        else localStorage.removeItem(key);
+      } catch {
+        // Draft persistence is best effort.
+      }
+    }
+
+    function quoteMentionPath(value) {
+      const text = String(value ?? '');
+      return /\s/.test(text) ? '"' + text.replace(/"/g, '') + '"' : text;
+    }
+
+    function shortEffortLabel(value) {
+      const text = String(value ?? '');
+      return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+    }
+
     function FeedImage({ item, t, preview, onOpen }) {
       const caption = item.name || t('image');
       // The host persists image items without their data URL; live previews come from the
@@ -867,6 +1045,20 @@ window.__ModuleLoader__.load({
       const hours = Math.round(minutes / 60);
       if (hours < 24) return hours + 'h ago';
       return Math.round(hours / 24) + 'd ago';
+    }
+
+    function workspaceBasename(value) {
+      const text = String(value ?? '').replace(/[\\/]+$/, '');
+      const segments = text.split(/[\\/]/);
+      return segments[segments.length - 1] || text || '/';
+    }
+
+    function isAbsoluteWorkspacePath(value) {
+      return /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(String(value ?? '').trim());
+    }
+
+    function lastUsedLabel(value) {
+      return Number.isFinite(value) ? relativeTime(value / 1000) : '';
     }
 
     function ToolOutput({ output, value, t }) {
@@ -1037,6 +1229,17 @@ window.__ModuleLoader__.load({
       const [openReasoning, setOpenReasoning] = useState({});
       const [reasoningElapsed, setReasoningElapsed] = useState({});
       const [autoApprove, setAutoApprove] = useState(false);
+      const [followUpMode, setFollowUpMode] = useState('queue');
+      const [queued, setQueued] = useState([]);
+      const [modelMenu, setModelMenu] = useState(false);
+      const [mention, setMention] = useState(null);
+      const [queuePulse, setQueuePulse] = useState(0);
+      const [workspaceOpen, setWorkspaceOpen] = useState(false);
+      const [workspaceBusy, setWorkspaceBusy] = useState(null);
+      const [workspaceError, setWorkspaceError] = useState(null);
+      const [addAlias, setAddAlias] = useState('');
+      const [addPath, setAddPath] = useState('');
+      const [browse, setBrowse] = useState(null);
       const seeded = useRef(false);
       const autoConnect = useRef(null);
       const refreshedConnection = useRef(null);
@@ -1049,6 +1252,12 @@ window.__ModuleLoader__.load({
       const composerRef = useRef(null);
       const fileInput = useRef(null);
       const reasoningStart = useRef({});
+      const draftKey = useRef(null);
+      const mentionTimer = useRef(null);
+      const awaitingQueuedSend = useRef(false);
+      const lastThread = useRef(null);
+      const mentionSeq = useRef(0);
+      const browseSeq = useRef(0);
 
       const state = typeof snapshot?.status === 'string' ? snapshot.status : null;
       const connected = state === 'connected';
@@ -1115,6 +1324,17 @@ window.__ModuleLoader__.load({
       const slashMatches = slashText === null ? [] : availableCommands().filter(id => id.startsWith(slashText));
       const paletteOpen = slashText !== null && !paletteDismissed && slashMatches.length > 0;
       const paletteSelection = Math.min(paletteIndex, Math.max(0, slashMatches.length - 1));
+      const mentionOptions = mention ? [
+        ...(Array.isArray(mention.entries) ? mention.entries : []).map(entry => ({
+          kind: entry.kind === 'dir' ? 'dir' : 'file', entry, key: 'mention-file-' + entry.path,
+        })),
+        ...(Array.isArray(mention.plugins) ? mention.plugins : []).map(plugin => ({
+          kind: 'plugin', entry: plugin, key: 'mention-plugin-' + plugin.name,
+        })),
+      ] : [];
+      const mentionSelection = Math.min(mention?.selected ?? 0, Math.max(0, mentionOptions.length - 1));
+      const mentionFiles = mentionOptions.filter(option => option.kind !== 'plugin');
+      const mentionPlugins = mentionOptions.filter(option => option.kind === 'plugin');
 
       function availableCommands() {
         const listed = Array.isArray(capabilities.slash)
@@ -1161,16 +1381,50 @@ window.__ModuleLoader__.load({
       }, []);
 
       useEffect(() => {
-        if ((!statusOpen && !confirm && !lightbox) || typeof document === 'undefined') return;
+        if ((!statusOpen && !confirm && !lightbox && !workspaceOpen && !browse && !modelMenu)
+          || typeof document === 'undefined') return;
         const dismiss = event => {
           if (event.key !== 'Escape') return;
+          // Escape only closes the topmost surface, never a whole stack at once.
+          if (confirm) {
+            setConfirm(null);
+            return;
+          }
+          if (browse) {
+            closeBrowse();
+            return;
+          }
+          if (workspaceOpen) {
+            closeWorkspaceManager();
+            return;
+          }
+          if (lightbox) {
+            setLightbox(null);
+            return;
+          }
+          if (modelMenu) {
+            setModelMenu(false);
+            return;
+          }
           setStatusOpen(false);
-          setConfirm(null);
-          setLightbox(null);
         };
         document.addEventListener('keydown', dismiss);
         return () => document.removeEventListener('keydown', dismiss);
-      }, [statusOpen, confirm, lightbox]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [statusOpen, confirm, lightbox, workspaceOpen, browse, modelMenu]);
+
+      useEffect(() => {
+        // Clicking outside the model/effort popover dismisses it.
+        if (!modelMenu || typeof document === 'undefined') return;
+        const dismiss = event => {
+          const target = event?.target;
+          if (target?.closest?.('.dshcb-model-wrap')) return;
+          setModelMenu(false);
+        };
+        document.addEventListener('mousedown', dismiss);
+        return () => document.removeEventListener('mousedown', dismiss);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [modelMenu]);
 
       useEffect(() => {
         if (!drawer || !connected || mcpAutoLoaded.current || snapshot?.mcp != null) return;
@@ -1256,6 +1510,99 @@ window.__ModuleLoader__.load({
       }, [snapshot?.settings?.autoApprove]);
 
       useEffect(() => {
+        // Drafts belong to a conversation, so restore the right one when it changes.
+        const key = composerDraftKey();
+        const threadNow = typeof binding?.threadId === 'string' ? binding.threadId : '';
+        const threadBefore = lastThread.current;
+        lastThread.current = threadNow;
+        const previousKey = draftKey.current;
+        draftKey.current = key;
+        // The conversation id of a brand-new chat only arrives after its first send. Text
+        // typed while that send was in flight belongs to the new conversation, so migrate
+        // it under the new draft key instead of replacing it with the (empty) stored draft.
+        const firstThread = threadBefore === '' && threadNow !== '';
+        if (firstThread && draft.trim()) {
+          writeStoredDraft(key, draft);
+          if (previousKey) writeStoredDraft(previousKey, '');
+        } else {
+          setDraft(readStoredDraft(key));
+        }
+        closeMention();
+        setModelMenu(false);
+        // Only a real conversation switch drops queued follow-ups. A brand-new thread id
+        // that appears after the first send of a new chat must not eat a queue built
+        // while that turn was running.
+        const switched = threadBefore !== null && threadBefore !== threadNow
+          && !(threadBefore === '' && threadNow !== '');
+        if (switched) setQueued([]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [binding?.threadId, binding?.alias, binding?.workspace]);
+
+      useEffect(() => {
+        if (busy) return;
+        // The follow-up gesture only matters while a turn is running; forget it afterwards.
+        awaitingQueuedSend.current = false;
+        setFollowUpMode('queue');
+      }, [busy]);
+
+      useEffect(() => {
+        if (busy || !connected || streamError || controlBusy || isBusy('send')) return;
+        if (inFlight.current.has('send')) return;
+        if (awaitingQueuedSend.current || !queued.length) return;
+        const first = queued[0];
+        setQueued(list => list.slice(1));
+        awaitingQueuedSend.current = true;
+        const pulse = delay => {
+          if (typeof setTimeout !== 'function') {
+            awaitingQueuedSend.current = false;
+            return;
+          }
+          setTimeout(() => {
+            awaitingQueuedSend.current = false;
+            setQueuePulse(value => (value + 1) % 1000000);
+          }, delay);
+        };
+        void sendPayload(first.text, first.images, {
+          restoreText: first.text, restoreEntries: first.entries, keepOnFailure: true,
+        }).then(ok => {
+          if (ok) {
+            // The next queued item waits for the host to report busy=true then false. If
+            // the turn finished so fast that no busy snapshot arrived, this fallback pulse
+            // lets the remaining items drain instead of waiting forever.
+            pulse(1200);
+            return;
+          }
+          const attempts = (first.attempts ?? 0) + 1;
+          if (attempts > MAX_QUEUE_RETRIES) {
+            // Give up on this item, but keep the user's text and let later items continue.
+            restoreComposerInput(first.text, first.entries);
+            pushNotice(t('queueFailed'), 'error');
+            pulse(800);
+            return;
+          }
+          // Retry the failed item at the head of the queue so later items cannot overtake
+          // it; the pulse drives the retry after a short backoff.
+          setQueued(list => [{ ...first, attempts }, ...list]);
+          awaitingQueuedSend.current = true;
+          pulse(800);
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [busy, connected, streamError, controlBusy, queued.length, queuePulse]);
+
+      useEffect(() => {
+        // Clicking outside the mention popup dismisses it.
+        if (!mention || typeof document === 'undefined') return;
+        const dismiss = event => {
+          const target = event?.target;
+          if (target?.closest?.('.dshcb-mention') || target?.closest?.('.dshcb-compose-area')) return;
+          closeMention();
+        };
+        document.addEventListener('mousedown', dismiss);
+        return () => document.removeEventListener('mousedown', dismiss);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [mention]);
+
+      useEffect(() => {
         // Remember how long a reasoning block ran so the collapsed summary can show it.
         const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
         const durations = {};
@@ -1319,6 +1666,7 @@ window.__ModuleLoader__.load({
         try {
           const { ok, value } = await post(action, data);
           if (!ok) {
+            if (typeof options.onError === 'function') options.onError(value);
             if (options.notice) pushNotice(errorText(t, value), 'error');
             else setError(value);
             return null;
@@ -1366,6 +1714,7 @@ window.__ModuleLoader__.load({
           }
           stickToEnd.current = true;
         }
+        return value;
       }
 
       async function retryReconnect() {
@@ -1379,32 +1728,189 @@ window.__ModuleLoader__.load({
         });
       }
 
-      async function send() {
-        const text = draft.trim();
-        const images = attachments.map(entry => ({ name: entry.name, mime: entry.mime, dataUrl: entry.dataUrl }));
-        if (!connected || busy || controlBusy || streamError || isBusy('send')) return;
-        if (!text && !images.length) return;
-        if (!images.length && text.startsWith('/')) {
-          const exact = text.slice(1).split(/\s+/)[0].toLowerCase();
-          if (availableCommands().includes(exact)) {
-            await executeCommand(exact);
-            return;
-          }
+      function composerDraftKey() {
+        const threadId = typeof binding?.threadId === 'string' && binding.threadId ? binding.threadId : '';
+        const host = (typeof binding?.alias === 'string' && binding.alias) || alias || '';
+        const root = (typeof binding?.workspace === 'string' && binding.workspace) || workspace || '';
+        return 'dshcb:draft:' + (threadId || [host, root].filter(Boolean).join('@') || 'unsaved');
+      }
+
+      function persistDraft(value) {
+        if (!draftKey.current) draftKey.current = composerDraftKey();
+        writeStoredDraft(draftKey.current, value);
+      }
+
+      function closeMention() {
+        mentionSeq.current += 1;
+        if (mentionTimer.current && typeof clearTimeout === 'function') clearTimeout(mentionTimer.current);
+        mentionTimer.current = null;
+        setMention(null);
+      }
+
+      function clearComposerInput() {
+        setDraft('');
+        writeStoredDraft(draftKey.current || composerDraftKey(), '');
+        setAttachments([]);
+        setAttachmentError(null);
+        setPaletteDismissed(false);
+        setPaletteIndex(0);
+        closeMention();
+      }
+
+      function restoreComposerInput(text, entries) {
+        if (text) {
+          setDraft(current => (current.trim() ? current : text));
+          writeStoredDraft(draftKey.current || composerDraftKey(), text);
         }
-        if (paletteOpen && slashMatches.length) {
-          await executeCommand(slashMatches[paletteSelection]);
-          return;
+        if (Array.isArray(entries) && entries.length) {
+          setAttachments(current => {
+            const known = new Set(current.map(entry => entry.id));
+            return [...entries.filter(entry => !known.has(entry.id)), ...current];
+          });
         }
+      }
+
+      async function sendPayload(text, images, options = {}) {
         stickToEnd.current = true;
         setAttachmentError(null);
-        const sentIds = new Set(attachments.map(entry => entry.id));
         const value = await request('send', {
-          ...(text ? { text } : {}), ...(images.length ? { images } : {}),
+          ...(text ? { text } : {}), ...(images && images.length ? { images } : {}),
         });
         if (value) {
           mergeImagePreviews(value.images);
-          if (text) setDraft(current => current.trim() === text ? '' : current);
-          setAttachments(list => list.filter(entry => !sentIds.has(entry.id)));
+          return true;
+        }
+        // A failed action must never cost the user their draft.
+        if (!options.keepOnFailure && (options.restoreText || options.restoreEntries?.length)) {
+          restoreComposerInput(options.restoreText || '', options.restoreEntries);
+        }
+        return false;
+      }
+
+      function enqueueMessage(text, images, entries) {
+        const mode = followUpMode === 'steer' ? 'steer' : 'queue';
+        const item = {
+          id: 'queued-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
+          text, images, entries, mode,
+        };
+        setQueued(list => [...list, item]);
+        clearComposerInput();
+        // Steering interrupts the running turn first; the message itself still waits in
+        // the queue until the snapshot reports that the turn is over.
+        if (mode === 'steer' && !isBusy('stop')) {
+          let failure = null;
+          void request('stop', {}, { onError: value => { failure = value; } }).then(value => {
+            if (!value && failure) {
+              setFollowUpMode('queue');
+              pushNotice(errorText(t, failure), 'error');
+            }
+          });
+        }
+      }
+
+      function cancelQueued(id) {
+        setQueued(list => list.filter(item => item.id !== id));
+      }
+
+      async function submitComposer() {
+        if (!connected || streamError) return;
+        const text = draft.trim();
+        const entries = attachments;
+        const images = entries.map(entry => ({ name: entry.name, mime: entry.mime, dataUrl: entry.dataUrl }));
+        if (!text && !images.length) return;
+        if (!busy) {
+          if (!images.length && text.startsWith('/')) {
+            const exact = text.slice(1).split(/\s+/)[0].toLowerCase();
+            if (availableCommands().includes(exact)) {
+              await executeCommand(exact);
+              return;
+            }
+          }
+          if (paletteOpen && slashMatches.length) {
+            await executeCommand(slashMatches[paletteSelection]);
+            return;
+          }
+        }
+        if (busy) {
+          enqueueMessage(text, images, entries);
+          return;
+        }
+        if (controlBusy || isBusy('send')) return;
+        clearComposerInput();
+        await sendPayload(text, images, { restoreText: text, restoreEntries: entries });
+      }
+
+      function scheduleMentionFetch(query, tokenStart, seq) {
+        if (mentionTimer.current && typeof clearTimeout === 'function') clearTimeout(mentionTimer.current);
+        const run = () => {
+          mentionTimer.current = null;
+          void fetchMentions(query, tokenStart, seq);
+        };
+        if (typeof setTimeout === 'function') mentionTimer.current = setTimeout(run, 150);
+        else run();
+      }
+
+      async function fetchMentions(query, tokenStart, seq) {
+        const { ok, value } = await post('mentions', { query });
+        setMention(current => {
+          // Only the newest request for the current token may apply; an older query that
+          // resolves late must never overwrite fresher suggestions.
+          if (!current || current.seq !== seq || current.tokenStart !== tokenStart) return current;
+          if (!ok) return { ...current, loading: false, failed: true, entries: [], plugins: [] };
+          return {
+            ...current, loading: false, failed: false,
+            entries: Array.isArray(value?.entries) ? value.entries : [],
+            plugins: Array.isArray(value?.plugins) ? value.plugins : [],
+          };
+        });
+      }
+
+      function syncMention(value, cursor) {
+        const text = String(value ?? '');
+        const caret = Number.isInteger(cursor) ? Math.max(0, Math.min(cursor, text.length)) : text.length;
+        const match = /(^|\s)@([^\s@]*)$/.exec(text.slice(0, caret));
+        if (!match || !connected) {
+          if (mention) closeMention();
+          return;
+        }
+        const query = match[2];
+        const tokenStart = caret - query.length - 1;
+        const sameToken = Boolean(mention && mention.tokenStart === tokenStart);
+        mentionSeq.current += 1;
+        const seq = mentionSeq.current;
+        setMention(current => ({
+          tokenStart, end: caret, query, seq, selected: 0, loading: true, failed: false,
+          entries: sameToken ? (current?.entries ?? []) : [],
+          plugins: sameToken ? (current?.plugins ?? []) : [],
+        }));
+        scheduleMentionFetch(query, tokenStart, seq);
+      }
+
+      function insertMention(option) {
+        if (!mention || !option) return;
+        let token;
+        if (option.kind === 'plugin') token = '@' + option.entry.name;
+        else {
+          const target = option.entry.path + (option.kind === 'dir' ? '/' : '');
+          token = '@' + quoteMentionPath(target);
+        }
+        const next = draft.slice(0, mention.tokenStart) + token + ' ' + draft.slice(mention.end);
+        const caret = mention.tokenStart + token.length + 1;
+        setDraft(next);
+        persistDraft(next);
+        closeMention();
+        setPaletteDismissed(true);
+        if (typeof setTimeout === 'function') {
+          setTimeout(() => {
+            const element = composerRef.current;
+            if (!element) return;
+            try {
+              element.focus();
+              if (typeof element.setSelectionRange === 'function') element.setSelectionRange(caret, caret);
+            } catch {
+              // Selection is a progressive enhancement.
+            }
+          }, 0);
         }
       }
 
@@ -1706,6 +2212,23 @@ window.__ModuleLoader__.load({
         if (current.kind === 'delete' && current.thread?.id) {
           const value = await request('delete', { threadId: current.thread.id });
           if (value) await reloadThreads();
+          return;
+        }
+        if (current.kind === 'forgetWorkspace' && current.entry) {
+          const entry = current.entry;
+          const isCurrent = workspaceEntryIsCurrent(entry);
+          setWorkspaceBusy('forget');
+          try {
+            if (isCurrent && connected && !(await disconnectForWorkspace())) return;
+            const value = await request('forget', { alias: entry.alias, workspace: entry.workspace });
+            if (value) {
+              pushNotice(fill(t('workspaceRemoved'), { workspace: workspaceBasename(entry.workspace) }));
+            } else {
+              setWorkspaceError(t('switchWorkspaceFailed'));
+            }
+          } finally {
+            setWorkspaceBusy(null);
+          }
         }
       }
 
@@ -1734,14 +2257,206 @@ window.__ModuleLoader__.load({
         await request('model', { model: binding.model, effort });
       }
 
-      const surfaceHint = binding && (connected || connecting || reconnecting || reconnectView)
-        ? [binding.alias, binding.workspace].filter(Boolean).join(' \u00b7 ')
-        : t('setup');
+      function workspaceEntryIsCurrent(entry) {
+        return Boolean(binding && entry
+          && entry.alias === binding.alias && entry.workspace === binding.workspace);
+      }
+
+      function closeBrowse() {
+        // Invalidate any in-flight directory request so a late response cannot revive
+        // the popup or overwrite a newer navigation.
+        browseSeq.current += 1;
+        setBrowse(null);
+      }
+
+      function closeWorkspaceManager() {
+        setWorkspaceOpen(false);
+        closeBrowse();
+        setWorkspaceError(null);
+        setWorkspaceBusy(null);
+      }
+
+      async function disconnectForWorkspace() {
+        let failure = null;
+        const stopped = await request('disconnect', {}, {
+          onError: value => { failure = value; },
+        });
+        if (!stopped) {
+          setWorkspaceError(errorText(t, failure ?? { code: 'operation_failed' }));
+        }
+        return stopped;
+      }
+
+      function openWorkspaceManager() {
+        setConfirm(null);
+        setWorkspaceError(null);
+        setWorkspaceBusy(null);
+        setWorkspaceOpen(true);
+        setAddAlias(binding?.alias || saved[0]?.alias || alias || '');
+        setAddPath(binding?.workspace || workspace || '');
+      }
+
+      function beginWorkspaceSwitch() {
+        if (busy || connecting || reconnecting || controlBusy) {
+          setWorkspaceError(t('switchBusy'));
+          return;
+        }
+        setWorkspaceError(null);
+        void openDirectoryBrowser();
+      }
+
+      async function switchWorkspace(entry) {
+        if (!entry || workspaceBusy) return;
+        if (busy) {
+          setWorkspaceError(t('switchBusy'));
+          return;
+        }
+        setWorkspaceError(null);
+        setWorkspaceBusy('switch');
+        try {
+          if (connected && !(await disconnectForWorkspace())) return;
+          const value = await connect({
+            alias: entry.alias, workspace: entry.workspace, native: entry.native === true,
+            ...(typeof entry.approvalPolicy === 'string' && entry.approvalPolicy
+              ? { approvalPolicy: entry.approvalPolicy } : {}),
+            ...(typeof entry.sandbox === 'string' && entry.sandbox
+              ? { sandbox: entry.sandbox } : {}),
+          });
+          if (!value) {
+            setWorkspaceError(t('switchWorkspaceFailed'));
+            return;
+          }
+          // A saved connection remembers its model/effort pair; restore it after the
+          // workspace opens without blocking the switch if the model list changed.
+          if (typeof entry.model === 'string' && entry.model) {
+            let failure = null;
+            const applied = await request('model', {
+              model: entry.model,
+              ...(typeof entry.effort === 'string' && entry.effort ? { effort: entry.effort } : {}),
+            }, { onError: errorValue => { failure = errorValue; } });
+            if (!applied) pushNotice(errorText(t, failure ?? { code: 'operation_failed' }), 'error');
+          }
+          setWorkspaceOpen(false);
+          pushNotice(fill(t('workspaceSwitched'), { workspace: workspaceBasename(entry.workspace) }));
+        } finally {
+          setWorkspaceBusy(null);
+        }
+      }
+
+      async function disconnectWorkspace() {
+        if (workspaceBusy) return;
+        setWorkspaceError(null);
+        setWorkspaceBusy('disconnect');
+        try {
+          const value = await request('disconnect');
+          if (!value) {
+            setWorkspaceError(t('switchWorkspaceFailed'));
+            return;
+          }
+          setWorkspaceOpen(false);
+          pushNotice(t('workspaceDisconnected'));
+        } finally {
+          setWorkspaceBusy(null);
+        }
+      }
+
+      async function addWorkspaceEntry(event) {
+        event?.preventDefault?.();
+        if (workspaceBusy || busy) {
+          setWorkspaceError(t('switchBusy'));
+          return;
+        }
+        const host = addAlias.trim();
+        const root = addPath.trim();
+        if (!host) {
+          setWorkspaceError(t('aliasRequired'));
+          return;
+        }
+        if (!root || !isAbsoluteWorkspacePath(root)) {
+          setWorkspaceError(t('invalidWorkspacePath'));
+          return;
+        }
+        setWorkspaceError(null);
+        setWorkspaceBusy('add');
+        try {
+          // The host refuses a second connect while a connection is live; switching to
+          // the newly added workspace therefore disconnects first, exactly like saved
+          // workspace switching. A failed disconnect aborts the add with the host error.
+          if (connected && !(await disconnectForWorkspace())) return;
+          const value = await connect({ alias: host, workspace: root, native: true, fresh: true });
+          if (!value) {
+            setWorkspaceError(t('switchWorkspaceFailed'));
+            return;
+          }
+          setWorkspaceOpen(false);
+          setAddPath('');
+          pushNotice(fill(t('workspaceAdded'), { workspace: workspaceBasename(root) }));
+        } finally {
+          setWorkspaceBusy(null);
+        }
+      }
+
+      function askRemoveWorkspace(entry) {
+        if (!entry || workspaceBusy) return;
+        setConfirm({ kind: 'forgetWorkspace', entry });
+      }
+
+      async function openDirectoryBrowser() {
+        browseSeq.current += 1;
+        setBrowse({ loading: true, path: '', parent: null, entries: [], error: null });
+        const start = isAbsoluteWorkspacePath(addPath) ? addPath.trim() : '';
+        await loadDirectories(start);
+      }
+
+      async function loadDirectories(target) {
+        browseSeq.current += 1;
+        const seq = browseSeq.current;
+        setBrowse(current => current ? {
+          loading: true,
+          path: current.path || target || '',
+          parent: current.parent ?? null,
+          entries: current.entries ?? [],
+          error: null,
+        } : current);
+        const { ok, value } = await post('directories', target ? { path: target } : {});
+        // A closed/reopened browser or a newer navigation means this response is stale.
+        if (seq !== browseSeq.current) return;
+        if (!ok) {
+          setBrowse(current => ({
+            loading: false,
+            path: current?.path || target || '',
+            parent: current?.parent ?? null,
+            entries: [],
+            error: errorText(t, value),
+          }));
+          return;
+        }
+        setBrowse({
+          loading: false,
+          path: typeof value?.path === 'string' ? value.path : (target || ''),
+          parent: typeof value?.parent === 'string' && value.parent ? value.parent : null,
+          entries: Array.isArray(value?.entries)
+            ? value.entries.filter(entry => entry && typeof entry.path === 'string') : [],
+          error: null,
+        });
+      }
+
+      function chooseBrowseDirectory() {
+        if (!browse || browse.loading || browse.error || !browse.path) return;
+        setAddPath(browse.path);
+        setWorkspaceError(null);
+        closeBrowse();
+      }
 
       function savedList() {
         if (!saved.length) return null;
         return h('div', { className: 'dshcb-saved' },
-          h('div', { className: 'dshcb-saved-head' }, t('savedConnections')),
+          h('div', { className: 'dshcb-saved-head' },
+            h('span', null, t('savedConnections')),
+            button(t('workspaces'), {
+              className: 'dshcb-ghost dshcb-saved-manage', icon: 'folder',
+              onClick: () => openWorkspaceManager(),
+            })),
           saved.map(entry => {
             const policySummary = [entry.approvalPolicy, entry.sandbox].some(Boolean)
               ? [entry.approvalPolicy ? labelFor(t, policyLabels, entry.approvalPolicy) : null,
@@ -1861,6 +2576,7 @@ window.__ModuleLoader__.load({
             disabled: controlBusy || streamError || connecting || isBusy('probe') || !alias.trim(),
             onClick: () => void probeAlias(alias),
           }),
+          button(t('workspaces'), { icon: 'folder', onClick: () => openWorkspaceManager() }),
           binding && button(t('newThread'), {
             disabled: controlBusy || streamError || connecting || !alias.trim() || !workspace.trim(),
             onClick: () => void connect({ fresh: true }),
@@ -1875,7 +2591,17 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dshcb-title-row' },
                 h('h1', null, t('panel')),
                 connected && binding?.native && h('span', { className: 'dshcb-badge dshcb-badge-accent' }, t('nativeActive'))),
-              h('span', { className: 'dshcb-sub', title: binding?.workspace || '' }, surfaceHint))),
+              h('button', {
+                type: 'button', className: 'dshcb-workspace-chip',
+                title: binding
+                  ? [binding.workspace, binding.alias].filter(Boolean).join(' \u00b7 ')
+                  : t('workspaces'),
+                'aria-label': t('workspaces'),
+                onClick: () => openWorkspaceManager(),
+              },
+              glyph('folder', 12),
+              h('span', { className: 'dshcb-workspace-chip-name' },
+                binding?.workspace ? workspaceBasename(binding.workspace) : t('workspaces'))))),
           h('div', { className: 'dshcb-meta' },
             account?.planType && h('span', { className: 'dshcb-badge dshcb-badge-accent' }, account.planType),
             h('span', { className: 'dshcb-state', 'data-connected': connected, 'data-connecting': connecting || reconnecting, role: 'status' },
@@ -1885,29 +2611,6 @@ window.__ModuleLoader__.load({
               disabled: isBusy('disconnect') || (!connecting && !reconnecting && controlBusy),
               onClick: () => void request('disconnect'),
             })));
-      }
-
-      function modelSelect() {
-        return h('select', {
-          className: 'dshcb-select', value: binding?.model ?? '', 'aria-label': t('model'),
-          disabled: controlBusy || isBusy('model') || !models.length,
-          onChange: event => void chooseModel(event.target.value),
-        },
-        !models.length && h('option', { value: binding?.model ?? '' }, binding?.model || t('noModels')),
-        models.length > 0 && !binding?.model && h('option', { value: '' }, t('selectModel')),
-        models.length > 0 && binding?.model && !currentModel && h('option', { value: binding.model }, binding.model),
-        models.map(model => h('option', { key: model.id, value: model.id },
-          model.displayName + (model.isDefault ? ' \u2605' : ''))));
-      }
-
-      function effortSelect() {
-        return h('select', {
-          className: 'dshcb-select', value: binding?.effort ?? '', 'aria-label': t('effort'),
-          disabled: controlBusy || isBusy('model') || !efforts.length,
-          onChange: event => void chooseEffort(event.target.value),
-        },
-        !efforts.length && h('option', { value: binding?.effort ?? '' }, binding?.effort || '\u2014'),
-        efforts.map(effort => h('option', { key: effort.id, value: effort.id }, effort.id)));
       }
 
       function approvalSelect() {
@@ -1936,12 +2639,6 @@ window.__ModuleLoader__.load({
           : null;
         return h('div', { className: 'dshcb-toolbar' },
           h('div', { className: 'dshcb-controls' },
-            h('div', { className: 'dshcb-control' },
-              h('span', { className: 'dshcb-control-label' }, t('model')),
-              h('div', { className: 'dshcb-select-wrap' }, modelSelect())),
-            h('div', { className: 'dshcb-control' },
-              h('span', { className: 'dshcb-control-label' }, t('effort')),
-              h('div', { className: 'dshcb-select-wrap' }, effortSelect())),
             h('div', { className: 'dshcb-control' },
               h('span', { className: 'dshcb-control-label' }, t('approvalPolicy')),
               h('div', { className: 'dshcb-select-wrap' }, approvalSelect())),
@@ -2055,124 +2752,273 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dshcb-palette-desc' }, t(commandKeys[id])))));
       }
 
-      function composer() {
-        const sendDisabled = streamError || busy || controlBusy || isBusy('send')
-          || (!draft.trim() && !attachments.length);
-        return h('form', {
-          className: 'dshcb-composer',
-          onSubmit: event => {
-            event.preventDefault();
-            void send();
+      function queuedChips() {
+        if (!queued.length) return null;
+        return h('div', { className: 'dshcb-queue', role: 'list', 'aria-label': t('queueTitle') },
+          h('span', { className: 'dshcb-queue-title' }, t('queueTitle')),
+          queued.map(entry => h('div', {
+            key: entry.id, className: 'dshcb-queue-chip', role: 'listitem',
+            'data-mode': entry.mode,
+          },
+          h('span', { className: 'dshcb-queue-label' },
+            t(entry.mode === 'steer' ? 'queuedAfterInterrupt' : 'queuedChip')),
+          h('span', { className: 'dshcb-queue-text', title: entry.text }, entry.text || t('imagesOnly')),
+          button(null, {
+            className: 'dshcb-ghost dshcb-queue-cancel', icon: 'close',
+            title: t('queuedCancel'), 'aria-label': t('queuedCancel'),
+            onClick: () => cancelQueued(entry.id),
+          }))));
+      }
+
+      function mentionOptionRow(option, index) {
+        const active = index === mentionSelection;
+        const isPlugin = option.kind === 'plugin';
+        return h('button', {
+          key: option.key, type: 'button', role: 'option', 'aria-selected': active,
+          'data-active': active ? 'true' : 'false', className: 'dshcb-mention-item',
+          onMouseDown: event => event.preventDefault(),
+          onClick: () => insertMention(option),
+        },
+        glyph(isPlugin ? 'spark' : (option.kind === 'dir' ? 'folder' : 'file'), 14),
+        h('span', { className: 'dshcb-mention-path' },
+          isPlugin ? option.entry.name : option.entry.path),
+        isPlugin && h('span', { className: 'dshcb-mention-detail' },
+          option.entry.detail || t('mentionPlugins')));
+      }
+
+      function mentionPanel() {
+        if (!mention) return null;
+        const section = (title, list) => list.length
+          ? [h('div', { key: 'mention-head-' + title, className: 'dshcb-mention-head' }, title),
+            ...list.map(option => mentionOptionRow(option, mentionOptions.indexOf(option)))]
+          : [];
+        return h('div', {
+          className: 'dshcb-mention', role: 'listbox', 'aria-label': t('mentionTitle'),
+          'data-failed': mention.failed ? 'true' : 'false',
+        },
+        h('div', { className: 'dshcb-mention-title' },
+          t('mentionTitle'), mention.loading ? ' \u2026' : ''),
+        mention.loading && !mentionOptions.length
+          && h('div', { className: 'dshcb-mention-empty' }, t('mentionLoading')),
+        !mention.loading && mention.failed
+          && h('div', { className: 'dshcb-mention-empty', role: 'alert' }, t('mentionFailed')),
+        !mention.loading && !mention.failed && !mentionOptions.length
+          && h('div', { className: 'dshcb-mention-empty' }, t('mentionEmpty')),
+        ...section(t('mentionFiles'), mentionFiles),
+        ...section(t('mentionPlugins'), mentionPlugins),
+        mentionOptions.length > 0 && h('div', { className: 'dshcb-mention-hint' }, t('mentionHint')));
+      }
+
+      function modelChip() {
+        const label = currentModel?.displayName || binding?.model || t('model');
+        const effortId = binding?.effort || currentModel?.defaultEffort || '';
+        const effortLabel = shortEffortLabel(effortId);
+        return h('div', { className: 'dshcb-model-wrap' },
+          h('button', {
+            type: 'button', className: 'dshcb-model-chip', 'aria-label': t('modelChip'),
+            'aria-haspopup': 'menu', 'aria-expanded': modelMenu ? 'true' : 'false',
+            disabled: !connected || controlBusy || isBusy('model'),
+            title: [label, effortLabel].filter(Boolean).join(' \u00b7 '),
+            onClick: () => setModelMenu(open => !open),
+          },
+          h('span', { className: 'dshcb-model-name' }, label),
+          effortLabel && h('span', { className: 'dshcb-model-effort' }, ' \u00b7 ' + effortLabel)),
+          modelMenu && modelMenuPanel());
+      }
+
+      function modelMenuPanel() {
+        const option = (value, key) => h('button', {
+          key, type: 'button', role: 'menuitemradio',
+          'aria-checked': value.id === (key.startsWith('effort-') ? binding?.effort : binding?.model)
+            ? 'true' : 'false',
+          'data-active': value.id === (key.startsWith('effort-') ? binding?.effort : binding?.model)
+            ? 'true' : 'false',
+          className: 'dshcb-model-option',
+          onMouseDown: event => event.preventDefault(),
+          onClick: () => {
+            setModelMenu(false);
+            if (key.startsWith('effort-')) void chooseEffort(value.id);
+            else void chooseModel(value.id);
           },
         },
-        h('div', { className: 'dshcb-compose-area' },
-          paletteOpen && palettePanel(),
-          h('input', {
-            ref: fileInput, type: 'file', accept: 'image/*', multiple: true, tabIndex: -1,
-            style: { display: 'none' }, 'aria-hidden': true,
-            onChange: event => {
-              const files = event.target?.files;
-              if (event.target && 'value' in event.target) event.target.value = '';
-              void addFiles(files);
-            },
-          }),
-          attachmentError && h('div', { className: 'dshcb-attach-error', role: 'alert' }, t(attachmentError)),
-          h('div', {
-            className: 'dshcb-compose-box', 'data-dragging': dragging ? 'true' : 'false',
-            onDragOver: event => {
-              event.preventDefault();
-              if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-              if (!dragging) setDragging(true);
-            },
-            onDragLeave: () => setDragging(false),
-            onDrop: event => {
-              event.preventDefault();
-              setDragging(false);
-              void addFiles(event.dataTransfer?.files);
-            },
-          },
-          attachments.length > 0 && h('div', { className: 'dshcb-attachments' },
-            attachments.map(entry => h('div', { key: entry.id, className: 'dshcb-attachment' },
-              h('img', { className: 'dshcb-attachment-thumb', src: entry.dataUrl, alt: entry.name }),
-              h('div', { className: 'dshcb-attachment-meta' },
-                h('span', { className: 'dshcb-attachment-name', title: entry.name }, entry.name),
-                entry.size > 0 && h('span', { className: 'dshcb-attachment-size' }, formatBytes(entry.size))),
-              button(null, {
-                className: 'dshcb-ghost dshcb-attachment-remove', icon: 'close',
-                title: t('imageRemove'), 'aria-label': t('imageRemove') + ': ' + entry.name,
-                onClick: () => removeAttachment(entry.id),
-              })))),
-          h('textarea', {
-            className: 'dshcb-text', rows: 2, maxLength: 12000, value: draft, ref: composerRef,
-            'aria-label': t('placeholder'), placeholder: t('placeholder'),
-            onChange: event => {
-              setDraft(event.target.value);
-              setPaletteDismissed(false);
-              setPaletteIndex(0);
-            },
-            onPaste: event => {
-              const clipboard = event.clipboardData;
-              if (!clipboard) return;
-              const files = [];
-              for (const item of Array.from(clipboard.items ?? [])) {
-                if (!item || item.kind !== 'file' || !String(item.type ?? '').startsWith('image/')) continue;
-                const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
-                if (file) files.push(file);
-              }
-              if (!files.length) {
-                for (const file of Array.from(clipboard.files ?? [])) {
-                  if (file && String(file.type ?? '').startsWith('image/')) files.push(file);
-                }
-              }
-              if (!files.length) return;
-              event.preventDefault?.();
-              void addFiles(files);
-            },
-            onKeyDown: event => {
-              if (event.nativeEvent?.isComposing) return;
-              if (paletteOpen && slashMatches.length) {
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault();
-                  setPaletteIndex((paletteSelection + 1) % slashMatches.length);
-                  return;
-                }
-                if (event.key === 'ArrowUp') {
-                  event.preventDefault();
-                  setPaletteIndex((paletteSelection - 1 + slashMatches.length) % slashMatches.length);
-                  return;
-                }
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  setPaletteDismissed(true);
-                  return;
-                }
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault();
-                  void executeCommand(slashMatches[paletteSelection]);
-                  return;
-                }
-              }
-              if (event.key !== 'Enter' || event.shiftKey) return;
-              event.preventDefault();
-              void send();
-            },
-          }),
-          h('div', { className: 'dshcb-compose-bar' },
-            button(null, {
-              className: 'dshcb-ghost dshcb-attach-btn', icon: 'attach',
-              title: t('attachImage'), 'aria-label': t('attachImage'),
-              disabled: controlBusy || isBusy('send') || attachments.length >= MAX_IMAGES,
-              onClick: () => fileInput.current?.click(),
+        h('span', { className: 'dshcb-model-option-name' },
+          key.startsWith('effort-') ? shortEffortLabel(value.id) : (value.displayName || value.id)),
+        value.description && h('span', { className: 'dshcb-model-option-desc' }, value.description));
+        return h('div', { className: 'dshcb-model-menu', role: 'menu', 'aria-label': t('modelMenu') },
+          h('div', { className: 'dshcb-model-menu-head' }, t('model')),
+          models.length === 0 && h('div', { className: 'dshcb-model-menu-empty' }, t('noModels')),
+          models.map(model => option(model, 'model-' + model.id)),
+          efforts.length > 0 && h('div', { className: 'dshcb-model-menu-head' }, t('effort')),
+          efforts.map(effort => option(effort, 'effort-' + effort.id)));
+      }
+
+      function composer() {
+        const hasInput = Boolean(draft.trim()) || attachments.length > 0;
+        const stopMode = busy && !hasInput;
+        const sendDisabled = streamError || (!hasInput && !busy) || controlBusy
+          || (!busy && isBusy('send'));
+        return h('div', { className: 'dshcb-composer' },
+          h('div', { className: 'dshcb-compose-area' },
+            mention && mentionPanel(),
+            paletteOpen && palettePanel(),
+            h('input', {
+              ref: fileInput, type: 'file', accept: 'image/*', multiple: true, tabIndex: -1,
+              style: { display: 'none' }, 'aria-hidden': true,
+              onChange: event => {
+                const files = event.target?.files;
+                if (event.target && 'value' in event.target) event.target.value = '';
+                void addFiles(files);
+              },
             }),
-            h('span', { className: 'dshcb-kbd-hint' }, t('composerHint')),
-            busy && button(t('stop'), {
-              className: 'dshcb-ghost', icon: 'stop', disabled: isBusy('stop'),
-              onClick: () => void request('stop'),
-            }),
-            !busy && button(t('send'), {
-              type: 'submit', className: 'dshcb-send-btn', icon: 'send',
-              disabled: sendDisabled,
-            }, true, true)))));
+            attachmentError && h('div', { className: 'dshcb-attach-error', role: 'alert' }, t(attachmentError)),
+            queuedChips(),
+            h('div', {
+              className: 'dshcb-compose-box', 'data-dragging': dragging ? 'true' : 'false',
+              onDragOver: event => {
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+                if (!dragging) setDragging(true);
+              },
+              onDragLeave: () => setDragging(false),
+              onDrop: event => {
+                event.preventDefault();
+                setDragging(false);
+                void addFiles(event.dataTransfer?.files);
+              },
+            },
+            attachments.length > 0 && h('div', { className: 'dshcb-attachments' },
+              attachments.map(entry => h('div', { key: entry.id, className: 'dshcb-attachment' },
+                h('img', { className: 'dshcb-attachment-thumb', src: entry.dataUrl, alt: entry.name }),
+                h('div', { className: 'dshcb-attachment-meta' },
+                  h('span', { className: 'dshcb-attachment-name', title: entry.name }, entry.name),
+                  entry.size > 0 && h('span', { className: 'dshcb-attachment-size' }, formatBytes(entry.size))),
+                button(null, {
+                  className: 'dshcb-ghost dshcb-attachment-remove', icon: 'close',
+                  title: t('imageRemove'), 'aria-label': t('imageRemove') + ': ' + entry.name,
+                  onClick: () => removeAttachment(entry.id),
+                })))),
+            h('div', { className: 'dshcb-prompt-row' },
+              h('textarea', {
+                className: 'dshcb-text', rows: 1, maxLength: 12000, value: draft, ref: composerRef,
+                'aria-label': t('placeholder'), placeholder: t('placeholder'),
+                onChange: event => {
+                  const value = event.target.value;
+                  setDraft(value);
+                  persistDraft(value);
+                  setPaletteDismissed(false);
+                  setPaletteIndex(0);
+                  syncMention(value, event.target.selectionStart);
+                },
+                onPaste: event => {
+                  const clipboard = event.clipboardData;
+                  if (!clipboard) return;
+                  const files = [];
+                  for (const item of Array.from(clipboard.items ?? [])) {
+                    if (!item || item.kind !== 'file' || !String(item.type ?? '').startsWith('image/')) continue;
+                    const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
+                    if (file) files.push(file);
+                  }
+                  if (!files.length) {
+                    for (const file of Array.from(clipboard.files ?? [])) {
+                      if (file && String(file.type ?? '').startsWith('image/')) files.push(file);
+                    }
+                  }
+                  if (!files.length) return;
+                  event.preventDefault?.();
+                  void addFiles(files);
+                },
+                onKeyDown: event => {
+                  if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return;
+                  if (mention && mentionOptions.length) {
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      setMention(current => current ? {
+                        ...current,
+                        selected: ((current.selected ?? 0) + 1) % mentionOptions.length,
+                      } : current);
+                      return;
+                    }
+                    if (event.key === 'ArrowUp') {
+                      event.preventDefault();
+                      setMention(current => current ? {
+                        ...current,
+                        selected: ((current.selected ?? 0) - 1 + mentionOptions.length) % mentionOptions.length,
+                      } : current);
+                      return;
+                    }
+                    if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+                      event.preventDefault();
+                      insertMention(mentionOptions[mentionSelection]);
+                      return;
+                    }
+                  }
+                  if (mention && event.key === 'Escape') {
+                    event.preventDefault();
+                    closeMention();
+                    return;
+                  }
+                  if (paletteOpen && slashMatches.length) {
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      setPaletteIndex((paletteSelection + 1) % slashMatches.length);
+                      return;
+                    }
+                    if (event.key === 'ArrowUp') {
+                      event.preventDefault();
+                      setPaletteIndex((paletteSelection - 1 + slashMatches.length) % slashMatches.length);
+                      return;
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault();
+                      setPaletteDismissed(true);
+                      return;
+                    }
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      void executeCommand(slashMatches[paletteSelection]);
+                      return;
+                    }
+                  }
+                  if (event.key !== 'Enter') return;
+                  const modified = event.metaKey || event.ctrlKey;
+                  if (!modified && event.shiftKey) return;
+                  event.preventDefault();
+                  void submitComposer();
+                },
+              })),
+            h('div', { className: 'dshcb-compose-bar' },
+              h('div', { className: 'dshcb-compose-tools' },
+                button(null, {
+                  className: 'dshcb-ghost dshcb-attach-btn', icon: 'plus',
+                  title: t('attachImage'), 'aria-label': t('attachImage'),
+                  disabled: controlBusy || isBusy('send') || attachments.length >= MAX_IMAGES,
+                  onClick: () => fileInput.current?.click(),
+                }),
+                button(null, {
+                  className: 'dshcb-tool-toggle', icon: 'hand',
+                  title: busy
+                    ? t(followUpMode === 'steer' ? 'followUpSteerHelp' : 'followUpQueueHelp')
+                    : t('followUpIdleHelp'),
+                  'aria-label': t('followUpMode'),
+                  'aria-pressed': followUpMode === 'steer' ? 'true' : 'false',
+                  'data-mode': followUpMode,
+                  'data-idle': busy ? 'false' : 'true',
+                  onClick: () => setFollowUpMode(mode => (mode === 'steer' ? 'queue' : 'steer')),
+                })),
+              h('div', { className: 'dshcb-compose-spacer' }),
+              modelChip(),
+              stopMode
+                ? button(null, {
+                  className: 'dshcb-send-btn dshcb-stop-btn', icon: 'stop',
+                  title: t('stop'), 'aria-label': t('stop'),
+                  disabled: controlBusy || isBusy('stop'),
+                  onClick: () => void request('stop'),
+                }, true, true)
+                : button(null, {
+                  className: 'dshcb-send-btn', icon: 'arrowUp',
+                  title: t('send'), 'aria-label': t('send'), disabled: sendDisabled,
+                  onClick: () => void submitComposer(),
+                }, true, true)))));
       }
 
       function statusLine() {
@@ -2192,6 +3038,151 @@ window.__ModuleLoader__.load({
             notice, errorHint && h('span', { className: 'dshcb-probe-hint' }, errorHint)),
           connected && composer(),
           connected && statusLine());
+      }
+
+      function workspaceOverlay() {
+        if (!workspaceOpen) return null;
+        const entries = saved;
+        const current = binding && (connected || connecting || reconnecting || reconnectView) ? binding : null;
+        const hostError = error ? errorText(t, error) : '';
+        const inlineError = workspaceError
+          ? (hostError && hostError !== workspaceError ? workspaceError + ' ' + hostError : workspaceError)
+          : hostError;
+        const busyBlocked = busy || connecting || reconnecting || workspaceBusy !== null
+          || controlBusy || streamError;
+        return h('div', {
+          className: 'dshcb-overlay dshcb-overlay-center dshcb-workspace-overlay', role: 'dialog',
+          'aria-modal': 'true', 'aria-label': t('workspaces'),
+          onClick: event => { if (event.target === event.currentTarget) closeWorkspaceManager(); },
+        },
+        h('div', { className: 'dshcb-modal dshcb-workspace-modal' },
+          h('div', { className: 'dshcb-modal-head' },
+            h('strong', null, t('workspaces')),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'close', 'aria-label': t('close'),
+              onClick: () => closeWorkspaceManager(),
+            })),
+          inlineError && h('div', { className: 'dshcb-workspace-error', role: 'alert' }, inlineError),
+          h('div', { className: 'dshcb-workspace-section' },
+            h('div', { className: 'dshcb-workspace-section-head' }, t('currentWorkspace')),
+            current
+              ? h('div', { className: 'dshcb-workspace-current' },
+                h('div', { className: 'dshcb-workspace-title' },
+                  workspaceBasename(current.workspace),
+                  current.native && h('span', { className: 'dshcb-badge dshcb-badge-accent' },
+                    t('nativeWorkspace'))),
+                h('div', { className: 'dshcb-workspace-fullpath', title: current.workspace },
+                  [current.alias, current.workspace].filter(Boolean).join(' \u00b7 ')),
+                h('div', { className: 'dshcb-actions' },
+                  button(t('switchWorkspace'), {
+                    icon: 'folder', disabled: busyBlocked,
+                    onClick: () => beginWorkspaceSwitch(),
+                  }),
+                  connected && button(t('disconnectWorkspace'), {
+                    className: 'dshcb-ghost',
+                    disabled: busyBlocked || isBusy('disconnect'),
+                    onClick: () => void disconnectWorkspace(),
+                  })))
+              : h('p', { className: 'dshcb-note' }, t('noCurrentWorkspace')),
+            busy && h('p', { className: 'dshcb-note' }, t('switchBusy'))),
+          h('div', { className: 'dshcb-workspace-section' },
+            h('div', { className: 'dshcb-workspace-section-head' }, t('savedWorkspaces')),
+            !entries.length && h('p', { className: 'dshcb-note' }, t('noWorkspaces')),
+            entries.map(entry => {
+              const isCurrent = workspaceEntryIsCurrent(entry);
+              return h('div', {
+                key: entry.alias + '\u0000' + entry.workspace,
+                className: 'dshcb-workspace-row',
+                'data-current': isCurrent ? 'true' : 'false',
+              },
+              h('button', {
+                type: 'button', className: 'dshcb-workspace-main',
+                disabled: isCurrent || busyBlocked, title: entry.workspace,
+                onClick: () => void switchWorkspace(entry),
+              },
+              h('span', { className: 'dshcb-workspace-name' }, workspaceBasename(entry.workspace)),
+              h('span', { className: 'dshcb-workspace-alias' }, entry.alias),
+              entry.native && h('span', { className: 'dshcb-badge dshcb-badge-accent' },
+                t('nativeWorkspace')),
+              h('span', { className: 'dshcb-workspace-fullpath' }, entry.workspace),
+              Number.isFinite(entry.lastUsedAt) && h('span', { className: 'dshcb-workspace-used' },
+                fill(t('workspaceLastUsed'), { time: lastUsedLabel(entry.lastUsedAt) }))),
+              button(null, {
+                className: 'dshcb-ghost dshcb-workspace-remove', icon: 'trash',
+                'aria-label': t('removeWorkspace') + ': ' + workspaceBasename(entry.workspace),
+                title: t('removeWorkspace'),
+                disabled: busyBlocked,
+                onClick: () => askRemoveWorkspace(entry),
+              }));
+            })),
+          h('form', {
+            className: 'dshcb-workspace-add',
+            onSubmit: event => void addWorkspaceEntry(event),
+          },
+          h('div', { className: 'dshcb-workspace-section-head' }, t('addWorkspace')),
+          h('label', { className: 'dshcb-label' }, t('hostAlias'),
+            h('input', {
+              className: 'dshcb-input', value: addAlias, list: 'dshcb-workspace-aliases',
+              autoComplete: 'off', spellCheck: false, placeholder: 'codex-vps', maxLength: 128,
+              onChange: event => setAddAlias(event.target.value),
+            }),
+            h('datalist', { id: 'dshcb-workspace-aliases' },
+              [...new Set(entries.map(entry => entry.alias).filter(Boolean))].map(name =>
+                h('option', { key: name, value: name })))),
+          h('label', { className: 'dshcb-label' }, t('workspacePath'),
+            h('div', { className: 'dshcb-workspace-path-row' },
+              h('input', {
+                className: 'dshcb-input', value: addPath, autoComplete: 'off', spellCheck: false,
+                placeholder: '/path/to/project', maxLength: 2048,
+                onChange: event => setAddPath(event.target.value),
+              }),
+              button(t('browse'), {
+                className: 'dshcb-ghost', icon: 'folder',
+                disabled: workspaceBusy !== null,
+                onClick: () => void openDirectoryBrowser(),
+              }))),
+          h('p', { className: 'dshcb-hint' }, t('workspacePathHelp')),
+          h('div', { className: 'dshcb-actions' },
+            button(t('addAndConnect'), { type: 'submit', disabled: busyBlocked }, true, true),
+            button(t('cancel'), { className: 'dshcb-ghost', onClick: () => closeWorkspaceManager() })))));
+      }
+
+      function browseOverlay() {
+        if (!browse) return null;
+        return h('div', {
+          className: 'dshcb-overlay dshcb-overlay-center dshcb-browse-overlay', role: 'dialog',
+          'aria-modal': 'true', 'aria-label': t('selectFolder'),
+          onClick: event => { if (event.target === event.currentTarget) closeBrowse(); },
+        },
+        h('div', { className: 'dshcb-modal dshcb-browse-modal' },
+          h('div', { className: 'dshcb-modal-head' },
+            h('strong', null, t('selectFolder')),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'close', 'aria-label': t('close'),
+              onClick: () => closeBrowse(),
+            })),
+          h('div', { className: 'dshcb-browse-path', title: browse.path || '' },
+            browse.path || t('loadingDirectories')),
+          browse.loading && h('div', { className: 'dshcb-browse-empty' }, t('loadingDirectories')),
+          browse.error && h('div', { className: 'dshcb-workspace-error', role: 'alert' }, browse.error),
+          !browse.loading && !browse.error && !browse.entries.length
+            && h('div', { className: 'dshcb-browse-empty' }, t('noFolders')),
+          !browse.loading && !browse.error && h('div', { className: 'dshcb-browse-list' },
+            browse.parent && h('button', {
+              type: 'button', className: 'dshcb-browse-item',
+              onClick: () => void loadDirectories(browse.parent),
+            }, glyph('arrowUp', 14), h('span', null, t('parentFolder'))),
+            browse.entries.map(entry => h('button', {
+              key: entry.path, type: 'button', className: 'dshcb-browse-item',
+              title: entry.path,
+              onClick: () => void loadDirectories(entry.path),
+            }, glyph('folder', 14), h('span', null, entry.name || workspaceBasename(entry.path))))),
+          h('div', { className: 'dshcb-actions' },
+            button(t('selectFolder'), {
+              disabled: browse.loading || Boolean(browse.error) || !browse.path,
+              onClick: () => chooseBrowseDirectory(),
+            }, true, true),
+            button(t('cancel'), { className: 'dshcb-ghost', onClick: () => closeBrowse() }))));
       }
 
       function statusOverlay() {
@@ -2242,12 +3233,19 @@ window.__ModuleLoader__.load({
       function confirmOverlay() {
         if (!confirm) return null;
         const kind = confirm.kind;
-        const title = kind === 'sandbox' ? t('dangerConfirmTitle')
-          : kind === 'autoApprove' ? t('autoApproveConfirmTitle') : t('deleteTitle');
-        const body = kind === 'sandbox' ? t('dangerConfirmBody')
-          : kind === 'autoApprove' ? t('autoApproveConfirmBody') : t('deleteBody');
-        const confirmLabel = kind === 'sandbox' ? t('confirm')
-          : kind === 'autoApprove' ? t('autoApproveEnable') : t('deleteConfirm');
+        const title = kind === 'forgetWorkspace' ? t('removeWorkspaceConfirm')
+          : kind === 'sandbox' ? t('dangerConfirmTitle')
+            : kind === 'autoApprove' ? t('autoApproveConfirmTitle') : t('deleteTitle');
+        const body = kind === 'forgetWorkspace'
+          ? fill(t('removeWorkspaceBody'), {
+            workspace: workspaceBasename(confirm.entry?.workspace),
+            alias: confirm.entry?.alias ?? '',
+          })
+          : kind === 'sandbox' ? t('dangerConfirmBody')
+            : kind === 'autoApprove' ? t('autoApproveConfirmBody') : t('deleteBody');
+        const confirmLabel = kind === 'forgetWorkspace' ? t('removeWorkspace')
+          : kind === 'sandbox' ? t('confirm')
+            : kind === 'autoApprove' ? t('autoApproveEnable') : t('deleteConfirm');
         return h('div', {
           className: 'dshcb-overlay dshcb-overlay-center dshcb-confirm-overlay', role: 'dialog',
           'aria-modal': 'true', 'aria-label': title,
@@ -2262,7 +3260,7 @@ window.__ModuleLoader__.load({
           h('p', null, body),
           h('div', { className: 'dshcb-actions' },
             button(confirmLabel, {
-              disabled: isBusy('prefs'),
+              disabled: isBusy('prefs') || (kind === 'forgetWorkspace' && workspaceBusy !== null),
               onClick: () => void confirmAction(),
             }, true, true),
             button(t('cancel'), { className: 'dshcb-ghost', onClick: () => setConfirm(null) }))));
@@ -2440,6 +3438,8 @@ window.__ModuleLoader__.load({
         statusOpen && statusOverlay(),
         drawer && drawerOverlay(),
         lightbox && lightboxOverlay(),
+        workspaceOpen && workspaceOverlay(),
+        browse && browseOverlay(),
         confirm && confirmOverlay());
 
     }
