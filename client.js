@@ -118,9 +118,9 @@ window.__ModuleLoader__.load({
       unknown_test_preset: 'The test preset is unknown.', unknown_tool: 'That tool is not available.',
       unsupported_request: 'The Codex host does not support this request.',
       autoApprove: 'Auto-approve local commands', autoApproveShort: 'Auto-approve',
-      autoApproveHelp: 'Run local commands without asking. Only enable this for a connection you fully trust.',
+      autoApproveHelp: 'Run local commands without asking in every connection of this DSH profile. Only enable it for hosts and workspaces you fully trust.',
       autoApproveConfirmTitle: 'Auto-approve every local command?',
-      autoApproveConfirmBody: 'Codex will run local commands without asking, including writing or deleting files and network operations. Only enable this for a connection you fully trust.',
+      autoApproveConfirmBody: 'Codex will run local commands without asking in every connection of this DSH profile, including writing or deleting files and network operations. Only enable it for hosts and workspaces you fully trust.',
       autoApproveEnable: 'Enable auto-approve', autoApproveOn: 'Auto-approve on', autoApproveOff: 'Auto-approve off',
       autoApproveSavedOn: 'Auto-approve enabled', autoApproveSavedOff: 'Auto-approve disabled',
       autoApproved: 'Auto-approved', allow: 'Allow',
@@ -237,9 +237,9 @@ window.__ModuleLoader__.load({
       unknown_test_preset: '未知的测试预设。', unknown_tool: '该工具不可用。',
       unsupported_request: 'Codex 主机不支持该请求。',
       autoApprove: '自动批准本机命令', autoApproveShort: '自动批准',
-      autoApproveHelp: '不再询问即运行本机命令。仅在你完全信任该连接时开启。',
+      autoApproveHelp: '对本 DSH profile 内的所有连接都不再询问即运行本机命令。仅在你完全信任这些主机和工作区时开启。',
       autoApproveConfirmTitle: '自动批准所有本机命令？',
-      autoApproveConfirmBody: '自动批准所有本机命令（包括写文件/删除/网络操作），仅在你完全信任该连接时开启。',
+      autoApproveConfirmBody: '对本 DSH profile 内的所有连接自动批准本机命令（包括写文件/删除/网络操作），仅在你完全信任这些主机和工作区时开启。',
       autoApproveEnable: '开启自动批准', autoApproveOn: '自动批准已开启', autoApproveOff: '自动批准已关闭',
       autoApproveSavedOn: '已开启自动批准', autoApproveSavedOff: '已关闭自动批准',
       autoApproved: '自动批准', allow: '允许',
@@ -1559,7 +1559,7 @@ window.__ModuleLoader__.load({
       }
 
       function toggleAutoApprove() {
-        if (controlBusy || busy || streamError || isBusy('prefs')) return;
+        if (controlBusy || streamError || isBusy('prefs')) return;
         if (autoApprove) {
           void applyAutoApprove(false);
           return;
@@ -1568,7 +1568,8 @@ window.__ModuleLoader__.load({
       }
 
       function autoApproveControl() {
-        const disabled = controlBusy || busy || streamError || isBusy('prefs');
+        // The host allows changing this during a turn, and turning it off is always safe.
+        const disabled = controlBusy || streamError || isBusy('prefs');
         return h('div', { className: 'dshcb-auto-approve', 'data-on': autoApprove ? 'true' : 'false' },
           h('span', { className: 'dshcb-auto-approve-label' },
             glyph('shield', 12), t('autoApproveShort')),

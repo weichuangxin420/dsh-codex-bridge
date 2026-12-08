@@ -1056,6 +1056,13 @@ test('assistant messages render safe Markdown blocks and inline formatting', () 
     '[site](https://example.com/docs)',
     '',
     '[bad](javascript:alert(1))',
+    '[data](data:text/html,hi)',
+    '[vb](vbscript:msgbox(1))',
+    '[caps](JAVASCRIPT:alert(1))',
+    '[space]( javascript:alert(1))',
+    '[relative](//evil.example/path)',
+    '',
+    '<img src=x onerror=alert(1)>',
     '',
     '```js',
     'const value = 1;',
@@ -1086,8 +1093,11 @@ test('assistant messages render safe Markdown blocks and inline formatting', () 
   assert.equal(anchored[0].props.rel, 'noreferrer noopener');
   // Unsafe schemes stay inert text and never become links.
   assert.equal(findAll(tree, element => element.type === 'a'
-    && String(element.props.href).startsWith('javascript')).length, 0);
+    && /^(javascript|data|vbscript|\/\/)/iu.test(String(element.props.href))).length, 0);
+  // Raw HTML and unsupported image syntax are rendered as inert text.
+  assert.ok(containsText(tree, '<img src=x onerror=alert(1)>'));
   assert.ok(containsText(tree, 'bad'));
+  assert.ok(containsText(tree, 'relative'));
 });
 
 test('reasoning starts expanded and auto-collapses with a duration once completed', async () => {
@@ -1188,14 +1198,18 @@ test('auto-approve asks for confirmation, persists through prefs, and rolls back
   assert.deepEqual(panel.calls.filter(call => call.action === 'prefs').at(-1).body, { autoApprove: false });
   assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'false');
 
-  // Connected panels expose the same switch in the toolbar, disabled while a turn runs.
+  // Connected panels expose the same switch, and the host allows changing it mid-turn.
   panel.update({ ...connection, busy: false, settings: { connections: [], autoApprove: true } });
   view = await settle(panel, 1);
   assert.equal(byAria(view, 'Auto-approve local commands').props.disabled, false);
   assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'true');
   panel.update({ ...connection, busy: true, items: [], settings: { connections: [], autoApprove: true } });
   view = await settle(panel, 1);
-  assert.equal(byAria(view, 'Auto-approve local commands').props.disabled, true);
+  assert.equal(byAria(view, 'Auto-approve local commands').props.disabled, false);
+  byAria(view, 'Auto-approve local commands').props.onClick();
+  view = await settle(panel, 1);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'prefs').at(-1).body, { autoApprove: false });
+  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'false');
   // Restore the disconnected panel so the rollback scenario below can enable the switch.
   panel.update({
     status: 'disconnected', connectionId: null, binding: null, items: [],

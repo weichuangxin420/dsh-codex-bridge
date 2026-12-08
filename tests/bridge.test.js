@@ -300,6 +300,14 @@ test('auto-approve skips the local command approval card', async t => {
   assert.equal(item.autoApproved, true);
   assert.equal(item.status, 'completed');
   assert.equal(bridge.snapshot().items.some(entry => entry.status === 'approval'), false);
+  // Turning it off restores the approval card for the next action.
+  bridge.prefs({ autoApprove: false });
+  const pending = rpc.invoke('auto-command-off', 'local_run_command', { command: 'node --version' });
+  const approval = await until(bridge, state => state.items.find(entry => entry.status === 'approval'));
+  assert.equal(executions, 1);
+  bridge.decide(approval.id, true);
+  await pending;
+  assert.equal(executions, 2);
 });
 
 test('approvals precede execution and a repeated call returns the recorded result', async t => {
@@ -754,6 +762,7 @@ test('updates approval and sandbox preferences for the next turn', async t => {
   assert.deepEqual(native.bridge.snapshot().capabilities.sandboxes, ['workspace-write']);
   assert.deepEqual(native.bridge.snapshot().capabilities.approvalPolicies, ['never']);
   assert.throws(() => native.bridge.prefs({ approvalPolicy: 'on-request' }), /desktop approval flow/u);
+  assert.throws(() => bridge.prefs({}), /approval policy, sandbox policy, or auto-approve/u);
 });
 
 test('stores the auto-approve preference even without a live connection', async t => {
@@ -791,7 +800,13 @@ test('auto-approved desktop operations run without an approval prompt', async t 
   assert.deepEqual(bridge.prefs({ autoApprove: true }),
     { approvalPolicy: 'never', sandbox: 'workspace-write', autoApprove: true });
   const signal = new AbortController().signal;
+  const opened = rpc.calls.findLast(call => call.method === 'thread/start' || call.method === 'thread/resume');
+  assert.equal(opened.params.sandbox, 'workspace-write');
+  assert.equal(opened.params.approvalPolicy, 'never');
   await bridge.send('Edit my local file');
+  const turnStart = rpc.calls.findLast(call => call.method === 'turn/start');
+  assert.equal(turnStart.params.approvalPolicy, undefined);
+  assert.equal(turnStart.params.sandboxPolicy, undefined);
   const pending = rpc.approveNative({
     name: 'native_file_change', path: 'fixture.txt',
     change: { action: 'write', before: 'before\n', after: 'after\n' },
