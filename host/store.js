@@ -8,7 +8,7 @@ export const MAX_SAVED_THREADS = 96;
 export const APPROVAL_POLICIES = ['untrusted', 'on-request', 'never'];
 export const SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'];
 
-export const emptyState = () => ({ version: 4, binding: null, items: [], calls: [], settings: { connections: [], threads: [] }, meta: null });
+export const emptyState = () => ({ version: 4, binding: null, items: [], calls: [], settings: { connections: [], threads: [], autoApprove: false }, meta: null });
 
 function validBinding(binding) {
   return binding === null || isRecord(binding)
@@ -34,7 +34,8 @@ function validConnection(entry) {
 
 function validSettings(settings) {
   return isRecord(settings) && (settings.connections === undefined || Array.isArray(settings.connections)
-    && settings.connections.every(validConnection));
+    && settings.connections.every(validConnection))
+    && (settings.autoApprove === undefined || typeof settings.autoApprove === 'boolean');
 }
 
 function validThread(entry) {
@@ -102,7 +103,7 @@ export class BridgeStore {
       }
       return {
         version: 4, binding, items: state.items, calls,
-        settings: { connections: [], threads: currentThread(binding, state.items, null) }, meta: null,
+        settings: { connections: [], threads: currentThread(binding, state.items, null), autoApprove: false }, meta: null,
       };
     }
     if (state.version === 2) {
@@ -113,7 +114,7 @@ export class BridgeStore {
       }
       return {
         version: 4, binding: state.binding, items: state.items, calls: state.calls,
-        settings: { connections, threads: currentThread(state.binding, state.items, null) }, meta: null,
+        settings: { connections, threads: currentThread(state.binding, state.items, null), autoApprove: false }, meta: null,
       };
     }
     const settings = state.settings ?? { connections: [] };
@@ -125,6 +126,7 @@ export class BridgeStore {
       settings: {
         connections: settings.connections ?? [],
         threads: state.version === 4 ? settings.threads : currentThread(state.binding, state.items, state.meta),
+        autoApprove: settings.autoApprove === true,
       },
       meta: state.meta ?? null,
     };

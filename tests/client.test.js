@@ -1037,3 +1037,209 @@ test('shows the Codex error detail next to the friendly summary', async () => {
   assert.ok(joined.includes('Codex reported an error.'), 'keeps the friendly summary');
   assert.ok(joined.includes('no rollout found for thread id 01a24f4b'), 'surfaces the host detail');
 });
+
+test('assistant messages render safe Markdown blocks and inline formatting', () => {
+  const panel = createPanel();
+  const text = [
+    '# Heading one',
+    '',
+    'Hello **bold** and *italic* and `inline code`.',
+    '',
+    '- first item',
+    '- second item',
+    '',
+    '1. ordered one',
+    '2. ordered two',
+    '',
+    '> quoted line',
+    '',
+    '[site](https://example.com/docs)',
+    '',
+    '[bad](javascript:alert(1))',
+    '',
+    '```js',
+    'const value = 1;',
+    '```',
+  ].join('\n');
+  panel.update({ ...connection, items: [{ id: 'a1', kind: 'assistant', text }] });
+  const view = panel.render();
+  const row = find(view, element => element.props?.item?.id === 'a1');
+  assert.ok(row);
+  const tree = row.type(row.props);
+  const md = find(tree, element => element.props?.className === 'dshcb-md');
+  assert.ok(md);
+  assert.equal(md.props['data-streaming'], 'false');
+  assert.ok(containsText(tree, 'Heading one'));
+  assert.ok(find(tree, element => element.props?.className === 'dshcb-md-heading'
+    && element.props['data-level'] === '1'));
+  assert.ok(find(tree, element => element.type === 'strong'));
+  assert.ok(find(tree, element => element.type === 'em'));
+  assert.ok(find(tree, element => element.type === 'code' && element.children.includes('inline code')));
+  assert.equal(findAll(tree, element => element.type === 'li').length, 4);
+  assert.ok(find(tree, element => element.type === 'blockquote'));
+  const pre = find(tree, element => element.props?.className === 'dshcb-md-pre');
+  assert.ok(pre);
+  assert.ok(containsText(pre, 'const value = 1;'));
+  const anchored = findAll(tree, element => element.type === 'a');
+  assert.equal(anchored.length, 1);
+  assert.equal(anchored[0].props.href, 'https://example.com/docs');
+  assert.equal(anchored[0].props.rel, 'noreferrer noopener');
+  // Unsafe schemes stay inert text and never become links.
+  assert.equal(findAll(tree, element => element.type === 'a'
+    && String(element.props.href).startsWith('javascript')).length, 0);
+  assert.ok(containsText(tree, 'bad'));
+});
+
+test('reasoning starts expanded and auto-collapses with a duration once completed', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection,
+    items: [{ id: 'r1', kind: 'reasoning', status: 'running', text: 'Reading the project first.' }],
+  });
+  let view = await settle(panel, 1);
+  let row = find(view, element => element.props?.item?.id === 'r1');
+  let tree = row.type(row.props);
+  assert.equal(tree.props['data-running'], 'true');
+  assert.equal(tree.props.open, true);
+  assert.ok(containsText(tree, 'Thinking…'));
+  assert.ok(find(tree, element => element.props?.className === 'dshcb-shimmer'));
+
+  panel.update({
+    ...connection,
+    items: [{ id: 'r1', kind: 'reasoning', status: 'completed', text: 'Reading the project first.' }],
+  });
+  view = await settle(panel, 1);
+  row = find(view, element => element.props?.item?.id === 'r1');
+  tree = row.type(row.props);
+  assert.equal(tree.props['data-running'], 'false');
+  assert.equal(tree.props.open, undefined);
+  assert.ok(containsText(tree, 'Thought for 1s'));
+
+  // Clicking the summary expands the completed reasoning block again.
+  find(tree, element => element.type === 'summary').props.onClick({ preventDefault() {} });
+  view = panel.render();
+  row = find(view, element => element.props?.item?.id === 'r1');
+  tree = row.type(row.props);
+  assert.equal(tree.props.open, true);
+  assert.ok(containsText(tree, 'Reading the project first.'));
+});
+
+test('the panel shows a thinking placeholder until the assistant starts streaming', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({ ...connection, busy: true, items: [{ id: 'u1', kind: 'user', text: 'hello' }] });
+  let view = await settle(panel, 1);
+  const waiting = byClass(view, 'dshcb-waiting');
+  assert.ok(waiting);
+  assert.ok(containsText(waiting, 'Codex is thinking…'));
+  assert.ok(findAll(waiting, element => element.props?.className === 'dshcb-shimmer-line').length >= 2);
+
+  panel.update({
+    ...connection, busy: true,
+    items: [{ id: 'u1', kind: 'user', text: 'hello' }, { id: 'a1', kind: 'assistant', text: 'Hel' }],
+  });
+  view = await settle(panel, 1);
+  assert.equal(byClass(view, 'dshcb-waiting'), undefined);
+  let row = find(view, element => element.props?.item?.id === 'a1');
+  let tree = row.type(row.props);
+  assert.equal(find(tree, element => element.props?.className === 'dshcb-md').props['data-streaming'], 'true');
+
+  panel.update({
+    ...connection, busy: false,
+    items: [{ id: 'u1', kind: 'user', text: 'hello' }, { id: 'a1', kind: 'assistant', text: 'Hello there' }],
+  });
+  view = await settle(panel, 1);
+  row = find(view, element => element.props?.item?.id === 'a1');
+  tree = row.type(row.props);
+  assert.equal(find(tree, element => element.props?.className === 'dshcb-md').props['data-streaming'], 'false');
+});
+
+test('auto-approve asks for confirmation, persists through prefs, and rolls back on failure', async () => {
+  const panel = createPanel((action, body) => action === 'prefs' && body.autoApprove !== undefined
+    ? jsonResponse({ ok: true, approvalPolicy: null, sandbox: null, autoApprove: body.autoApprove })
+    : success, { translations: true });
+  panel.update({
+    status: 'disconnected', connectionId: null, binding: null, items: [],
+    settings: { connections: [], autoApprove: false },
+  });
+  let view = await settle(panel, 1);
+  const toggle = byAria(view, 'Auto-approve local commands');
+  assert.ok(toggle);
+  assert.equal(toggle.props['aria-checked'], 'false');
+  toggle.props.onClick();
+  view = panel.render();
+  assert.ok(containsText(view, 'Auto-approve every local command?'));
+  assert.ok(containsText(view, 'including writing or deleting files and network operations'));
+
+  byText(view, 'Cancel').props.onClick();
+  view = panel.render();
+  assert.equal(panel.calls.filter(call => call.action === 'prefs').length, 0);
+
+  byAria(view, 'Auto-approve local commands').props.onClick();
+  view = panel.render();
+  byText(view, 'Enable auto-approve').props.onClick();
+  view = await settle(panel, 1);
+  assert.deepEqual(panel.calls.find(call => call.action === 'prefs').body, { autoApprove: true });
+  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'true');
+  assert.ok(containsText(view, 'Auto-approve enabled'));
+
+  // Turning it off is immediate and skips the danger confirmation.
+  byAria(view, 'Auto-approve local commands').props.onClick();
+  view = await settle(panel, 1);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'prefs').at(-1).body, { autoApprove: false });
+  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'false');
+
+  // Connected panels expose the same switch in the toolbar, disabled while a turn runs.
+  panel.update({ ...connection, busy: false, settings: { connections: [], autoApprove: true } });
+  view = await settle(panel, 1);
+  assert.equal(byAria(view, 'Auto-approve local commands').props.disabled, false);
+  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'true');
+  panel.update({ ...connection, busy: true, items: [], settings: { connections: [], autoApprove: true } });
+  view = await settle(panel, 1);
+  assert.equal(byAria(view, 'Auto-approve local commands').props.disabled, true);
+  // Restore the disconnected panel so the rollback scenario below can enable the switch.
+  panel.update({
+    status: 'disconnected', connectionId: null, binding: null, items: [],
+    settings: { connections: [], autoApprove: false },
+  });
+  await settle(panel, 1);
+
+  // A host rejection rolls the optimistic switch back and surfaces the error.
+  const failing = createPanel(() => jsonResponse({ code: 'storage_failed' }, false), { translations: true });
+  failing.update({
+    status: 'disconnected', connectionId: null, binding: null, items: [],
+    settings: { connections: [], autoApprove: false },
+  });
+  view = await settle(failing, 1);
+  byAria(view, 'Auto-approve local commands').props.onClick();
+  view = failing.render();
+  byText(view, 'Enable auto-approve').props.onClick();
+  view = await settle(failing, 1);
+  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'false');
+  assert.ok(containsText(view, 'The connection state could not be saved.'));
+});
+
+test('tool cards show approval actions and the auto-approved badge', () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection,
+    items: [
+      {
+        id: 't1', kind: 'tool', name: 'native_command', status: 'approval', command: 'rm -rf build',
+        autoApproved: true,
+      },
+      {
+        id: 't2', kind: 'tool', name: 'local_run_command', status: 'approval', command: 'npm test',
+      },
+    ],
+  });
+  const view = panel.render();
+  const autoTree = find(view, element => element.props?.item?.id === 't1').type(
+    find(view, element => element.props?.item?.id === 't1').props,
+  );
+  assert.ok(containsText(autoTree, 'Auto-approved'));
+  const pendingElement = find(view, element => element.props?.item?.id === 't2');
+  const pendingTree = pendingElement.type(pendingElement.props);
+  assert.equal(containsText(pendingTree, 'Auto-approved'), false);
+  assert.ok(containsText(pendingTree, 'Allow'));
+  assert.ok(containsText(pendingTree, 'Decline'));
+});

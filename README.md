@@ -38,6 +38,8 @@ Enter the SSH alias and an absolute local project path. Select **Test connection
 
 The panel remembers recent host and workspace pairs so you can reconnect in one click. When the panel opens on a disconnected host it reconnects the most recent configuration automatically, resuming the saved conversation when one exists; the setup card only appears when nothing has been saved yet or the automatic attempt failed. While connected you can switch the Codex model and reasoning effort, and follow the plan, reasoning stream, token usage, and account rate-limit windows. **History** shows conversations recorded by this bridge for the current SSH host, workspace, and execution mode; its **MCP servers** section lists the servers the connected Codex reports. On upgrade, the previous active conversation is retained when available. The selected model, effort, and saved connections live in the local DSH profile.
 
+Codex replies render as Markdown (headings, lists, links, and fenced code blocks), its reasoning streams into a collapsible block with a duration, and a loading state appears while the first token is pending. Desktop tool calls stay visible as compact cards showing the command, the proposed file diff, and the live or final output.
+
 Reconnecting to the same host and project resumes the saved thread in its original mode. To switch modes or enable tools added after that thread started, disconnect and select **New conversation**. Clear **Use native Codex tools** for compatibility mode. That mode uses the existing dynamic tools for Git status, listing files, reading text, running npm or Maven test presets, and running approved local commands. It only needs the App Server SSH connection.
 
 ## Panel capabilities
@@ -58,6 +60,10 @@ The **Approval** and **Sandbox** controls in the toolbar set the Codex approval 
 - Sandbox: **Read only**, **Workspace write**, or **Full access**.
 
 Changes take effect immediately and show a **Policy updated** confirmation; an unsupported or invalid change shows an error. **Full access** asks for confirmation first; it relaxes Codex's own sandbox policy for the conversation, while local tools still execute inside the DSH shell sandbox for this profile. In native mode the approval control is disabled and fixed to **Never**, because DSH handles tool approvals itself, and **Workspace write** is the only sandbox option. Compatibility mode supports every approval policy and sandbox policy. Saved connections record the policies in use and show a summary such as `Never · Workspace write`.
+
+### Auto-approving local commands
+
+The **Auto-approve** switch in the toolbar is off by default. When it is on, approved desktop actions run immediately instead of waiting for a per-action confirmation card, including shell commands, file writes, directory creation, and deletions. Turning it on asks for confirmation first because those actions can modify files or reach the network; only enable it for a host and workspace you trust. While it is on, executed local tools show an **Auto-approved** badge, and the setting is stored in the local DSH profile so it survives restarts and reconnects. Turning it off restores per-action approvals for the next action.
 
 ### Slash commands
 
@@ -89,7 +95,7 @@ Use Node.js 24 and run `npm ci`, `npm run check`, and `npm test`. Build with `np
 To exercise a built archive in an isolated DSH profile, use the CLI entry point for DSH 0.2.1-rc.5 and the archive for your platform. This runs the deterministic package smoke test with a mock SSH peer. It exercises native and compatibility modes without a Codex account or VPS.
 
 ```sh
-node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.5.0-windows.tgz
+node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.6.0-windows.tgz
 ```
 
 The CI matrix runs checks, unit tests, and the installed-package smoke test on Windows and macOS, then uploads the matching archives.

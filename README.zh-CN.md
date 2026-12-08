@@ -38,6 +38,8 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes codex-vps codex --version
 
 面板会保存最近连接的主机和工作区，方便一键重连。打开面板时若主机尚未连接，会自动用最近一次使用的配置连接，有保存的会话时直接恢复；只有从未保存过连接、或自动连接失败时，才会停在连接卡片。已连接时可以直接切换 Codex 模型和推理档位，查看计划、思考过程、Token 用量和账号额度窗口。「历史会话」显示本插件为当前 SSH 主机、本机工作区和执行模式记录的会话，其中的「MCP 服务器」区块列出已连接 Codex 报告的 MCP 服务器。升级时会保留已保存的当前会话。所选模型、推理档位和最近的连接都保存在本机 DSH profile 中。
 
+Codex 的回复按 Markdown 渲染（标题、列表、链接、围栏代码块），思考过程流式显示在可折叠区块中并标注耗时，等待首个 token 时显示加载状态。本机工具调用保持为紧凑卡片，展示命令、文件 diff 以及实时或最终输出。
+
 断开后，用同一主机和工作区重连会按原模式恢复会话。切换执行模式或启用升级新增的工具时，先断开，再点「新会话」。取消勾选「启用 Codex 原生工具」可使用兼容模式。该模式通过原有动态工具查看 Git 状态、列目录、读取文本、运行 npm 或 Maven 预设，以及在本机批准后运行命令。兼容模式只需要 App Server 的 SSH 连接。
 
 ## 面板能力
@@ -58,6 +60,10 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes codex-vps codex --version
 - 沙箱：只读、工作区写入、完全访问。
 
 修改立即生效，并显示「策略已更新」提示；不支持的策略或无效取值会显示错误。「完全访问」会先弹出二次确认：它放宽的是 Codex 自身的沙箱策略，本机工具仍在本 profile 的 DSH shell 沙箱内执行。勾选「启用 Codex 原生工具」时，审批控件不可用并固定为「从不」，原生模式由 DSH 接管工具审批；沙箱只提供「工作区写入」。兼容模式支持全部审批策略和沙箱策略。已保存的连接会记录当前策略，并显示类似 `从不 · 工作区写入` 的摘要。
+
+### 自动批准本机命令
+
+工具栏上的「自动批准」开关默认关闭。开启后，本机命令、文件写入、创建目录和删除等操作会直接执行，不再逐条等待审批卡片。由于这些操作可能修改文件或访问网络，开启前会先弹出二次确认；只建议对你信任的主机和工作区开启。开启期间，执行的工具行会显示「自动批准」徽标，该设置保存在本机 DSH profile 中，重启或重连后依然生效。关闭后，下一次操作恢复逐条审批。
 
 ### 斜杠命令
 
@@ -89,7 +95,7 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes codex-vps codex --version
 可以用 DSH 0.2.1-rc.5 的 CLI 入口和对应平台的安装包运行冒烟测试。测试使用隔离的 DSH profile 和模拟 SSH 对端，覆盖原生模式与兼容模式，无需 Codex 账号或 VPS。
 
 ```sh
-node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.5.0-windows.tgz
+node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.6.0-windows.tgz
 ```
 
 CI 分别在 Windows 和 macOS 上运行检查、单元测试和安装包冒烟测试，并上传对应安装包。

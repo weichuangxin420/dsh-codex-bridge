@@ -117,6 +117,14 @@ window.__ModuleLoader__.load({
       tool_limit: 'Too many tools were requested at once.', unavailable: 'The Codex host is unavailable.',
       unknown_test_preset: 'The test preset is unknown.', unknown_tool: 'That tool is not available.',
       unsupported_request: 'The Codex host does not support this request.',
+      autoApprove: 'Auto-approve local commands', autoApproveShort: 'Auto-approve',
+      autoApproveHelp: 'Run local commands without asking. Only enable this for a connection you fully trust.',
+      autoApproveConfirmTitle: 'Auto-approve every local command?',
+      autoApproveConfirmBody: 'Codex will run local commands without asking, including writing or deleting files and network operations. Only enable this for a connection you fully trust.',
+      autoApproveEnable: 'Enable auto-approve', autoApproveOn: 'Auto-approve on', autoApproveOff: 'Auto-approve off',
+      autoApproveSavedOn: 'Auto-approve enabled', autoApproveSavedOff: 'Auto-approve disabled',
+      autoApproved: 'Auto-approved', allow: 'Allow',
+      codexThinking: 'Codex is thinking…', thinkingFor: 'Thought for {seconds}s',
     };
     const zh = {
       panel: 'Codex', cloud: 'SSH 主机', workspace: '本地工作区', connect: '连接',
@@ -228,6 +236,14 @@ window.__ModuleLoader__.load({
       tool_limit: '一次请求的工具过多。', unavailable: 'Codex 主机不可用。',
       unknown_test_preset: '未知的测试预设。', unknown_tool: '该工具不可用。',
       unsupported_request: 'Codex 主机不支持该请求。',
+      autoApprove: '自动批准本机命令', autoApproveShort: '自动批准',
+      autoApproveHelp: '不再询问即运行本机命令。仅在你完全信任该连接时开启。',
+      autoApproveConfirmTitle: '自动批准所有本机命令？',
+      autoApproveConfirmBody: '自动批准所有本机命令（包括写文件/删除/网络操作），仅在你完全信任该连接时开启。',
+      autoApproveEnable: '开启自动批准', autoApproveOn: '自动批准已开启', autoApproveOff: '自动批准已关闭',
+      autoApproveSavedOn: '已开启自动批准', autoApproveSavedOff: '已关闭自动批准',
+      autoApproved: '自动批准', allow: '允许',
+      codexThinking: 'Codex 正在思考…', thinkingFor: '思考了 {seconds} 秒',
     };
     const toolNames = {
       local_git_status: 'git', local_list_files: 'list', local_read_file: 'read', local_run_tests: 'test',
@@ -508,6 +524,54 @@ window.__ModuleLoader__.load({
       '.dshcb-mcp-auth{flex-basis:100%;font-size:10.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
       '.dshcb-mcp-empty{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));padding:4px 1px;}',
       '.dshcb-mcp-empty[data-tone="error"]{color:var(--cb-error);}',
+      '@keyframes dshcb-caret{0%,100%{opacity:1}50%{opacity:.15}}',
+      '@keyframes dshcb-shimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}',
+      '@keyframes dshcb-shimmer-pulse{0%,100%{opacity:.4}50%{opacity:1}}',
+      '.dshcb-message[data-user="false"]{display:flex;flex-direction:column;gap:2px;max-width:100%;white-space:normal;}',
+      '.dshcb-message[data-user="true"]{align-self:flex-end;max-width:82%;padding:9px 13px;border-radius:16px 16px 4px 16px;background:var(--dsw-alias-bg-layer-2,color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent));border:1px solid var(--cb-line);box-shadow:none;}',
+      '.dshcb-bubble{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:14px;}',
+      '.dshcb-md{min-width:0;color:var(--dsw-alias-label-primary);font-size:14px;line-height:1.7;overflow-wrap:anywhere;}',
+      '.dshcb-md>*:last-child{margin-bottom:0;}',
+      '.dshcb-md-p{margin:0 0 10px;white-space:pre-wrap;}',
+      '.dshcb-md-heading{margin:14px 0 7px;font-weight:650;letter-spacing:-.01em;line-height:1.35;}',
+      '.dshcb-md-heading[data-level="1"]{font-size:18px;}',
+      '.dshcb-md-heading[data-level="2"]{font-size:16px;}',
+      '.dshcb-md-heading[data-level="3"]{font-size:14.5px;}',
+      '.dshcb-md-list{margin:0 0 10px;padding-inline-start:20px;}',
+      '.dshcb-md-list li{margin:2px 0;}',
+      '.dshcb-md-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;padding:1px 5px;border-radius:5px;background:var(--cb-surface-hi);border:1px solid var(--cb-line);}',
+      '.dshcb-md-pre{margin:0 0 10px;padding:10px 12px;border-radius:10px;border:1px solid var(--cb-line);background:color-mix(in srgb,var(--cb-surface) 80%,transparent);overflow:auto;max-height:360px;}',
+      '.dshcb-md-pre code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.55;white-space:pre;}',
+      '.dshcb-md-quote{margin:0 0 10px;padding:2px 0 2px 11px;border-inline-start:3px solid var(--cb-line-strong);color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-md-rule{border:0;height:1px;background:var(--cb-line);margin:12px 0;}',
+      '.dshcb-md-link{color:var(--cb-accent);text-decoration:underline;text-underline-offset:2px;}',
+      '.dshcb-md[data-streaming="true"]>:last-child::after{content:"";display:inline-block;width:7px;height:15px;margin-inline-start:3px;vertical-align:-2px;border-radius:2px;background:var(--cb-accent);animation:dshcb-caret 1.05s steps(2,end) infinite;}',
+      '.dshcb-shimmer{display:flex;flex-direction:column;gap:7px;margin-top:8px;}',
+      '.dshcb-shimmer-line{display:block;height:9px;border-radius:6px;background:linear-gradient(90deg,var(--cb-surface) 25%,var(--cb-surface-hi) 37%,var(--cb-surface) 63%);background-size:400% 100%;animation:dshcb-shimmer 1.4s ease infinite;}',
+      '.dshcb-waiting{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:1px solid var(--cb-line);border-radius:13px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 2%,transparent);}',
+      '.dshcb-waiting-head{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-shimmer-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--cb-accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--cb-accent) 16%,transparent);animation:dshcb-shimmer-pulse 1.3s ease-in-out infinite;}',
+      '.dshcb-waiting .dshcb-shimmer{margin-top:3px;}',
+      '.dshcb-reasoning-title{display:inline-flex;align-items:center;gap:6px;}',
+      '.dshcb-reasoning-meta{font-size:10.5px;font-weight:450;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-reasoning[data-running="true"]>summary{color:var(--cb-accent);}',
+      '.dshcb-reasoning-body .dshcb-shimmer{display:flex;}',
+      '.dshcb-tool{padding:9px 11px;}',
+      '.dshcb-tool-title{margin-bottom:2px;}',
+      '.dshcb-badge-auto{color:var(--cb-warn);border-color:color-mix(in srgb,var(--cb-warn) 34%,transparent);background:color-mix(in srgb,var(--cb-warn) 10%,transparent);}',
+      '.dshcb-tool .dshcb-approve{font-size:11.5px;padding:4px 12px;border-radius:8px;}',
+      '.dshcb-tool .dshcb-reject{font-size:11.5px;padding:4px 10px;border-radius:8px;}',
+      '.dshcb-auto-approve{display:inline-flex;align-items:center;gap:8px;padding:3px 9px 3px 10px;border-radius:999px;border:1px solid var(--cb-line);background:var(--cb-surface);font-size:11px;font-weight:550;color:var(--dsw-alias-label-secondary);white-space:nowrap;}',
+      '.dshcb-auto-approve[data-on="true"]{color:var(--cb-warn);border-color:color-mix(in srgb,var(--cb-warn) 40%,transparent);background:color-mix(in srgb,var(--cb-warn) 9%,transparent);}',
+      '.dshcb-auto-approve-label{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;}',
+      '.dshcb-switch{position:relative;flex:none;width:30px;height:17px;padding:0;border-radius:999px;border:1px solid var(--cb-line-strong);background:var(--cb-surface-hi);cursor:pointer;transition:background .15s ease,border-color .15s ease,opacity .15s ease;}',
+      '.dshcb-switch[aria-checked="true"]{background:var(--cb-warn);border-color:transparent;}',
+      '.dshcb-switch:disabled{opacity:.5;cursor:default;}',
+      '.dshcb-switch:focus-visible{outline:2px solid var(--cb-accent);outline-offset:2px;}',
+      '.dshcb-switch-thumb{position:absolute;top:1px;left:1px;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s ease;}',
+      '.dshcb-switch[aria-checked="true"] .dshcb-switch-thumb{transform:translateX(13px);}',
+      '.dshcb-auto-approve-row{display:flex;margin:-4px 0 16px;}',
+      '.dshcb-confirm-overlay .dshcb-modal[data-kind="autoApprove"]{border-color:color-mix(in srgb,var(--cb-warn) 40%,transparent);}',
     ].join('\n');
 
     const terminalGlyph = 'M4.5 8h12a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Zm1.5 4 2.5 2.5L6 17m5.5 0H15M16 4a6 6 0 0 1 5 5m-5-2a3 3 0 0 1 2 2';
@@ -536,6 +600,7 @@ window.__ModuleLoader__.load({
       fork: 'M6 6a2 2 0 1 0 .01 0ZM18 4a2 2 0 1 0 .01 0ZM6 8v7a4 4 0 0 0 4 4h2M18 6v4a4 4 0 0 1-4 4h-2',
       warn: 'M12 3 22 20H2L12 3ZM12 9v5M12 17.5h.01',
       signal: 'M4 17v3M8 13v7M12 9v11M16 5v15',
+      shield: 'M12 3 5 6v5c0 4.6 3 7.6 7 9 4-1.4 7-4.4 7-9V6l-7-3ZM9.5 12l1.8 1.8L15 10',
     };
     const toolIcons = {
       local_git_status: 'git', local_list_files: 'file', local_read_file: 'file',
@@ -615,6 +680,144 @@ window.__ModuleLoader__.load({
 
     function labelFor(t, labels, value) {
       return labels[value] ? t(labels[value]) : (value || '\u2014');
+    }
+
+    function safeMarkdownLink(label, href) {
+      const url = String(href ?? '').trim();
+      // Only real web links become anchors; javascript:/data: URLs stay inert text.
+      if (!/^https?:\/\/[^\s]+$/i.test(url)) return label;
+      return h('a', {
+        className: 'dshcb-md-link', href: url, target: '_blank', rel: 'noreferrer noopener',
+      }, label);
+    }
+
+    function inlineMarkdown(text, depth = 0) {
+      const value = String(text ?? '');
+      const nodes = [];
+      let index = 0;
+      const tokenPattern = /`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|\[[^\]\n]+\]\([^)\s]+\)/;
+      const pushText = chunk => {
+        if (!chunk) return;
+        chunk.split('\n').forEach((part, partIndex) => {
+          if (partIndex) nodes.push(h('br', { key: 'md-br-' + nodes.length }));
+          if (part) nodes.push(part);
+        });
+      };
+      while (index < value.length) {
+        const rest = value.slice(index);
+        const match = depth < 4 ? tokenPattern.exec(rest) : null;
+        if (!match) {
+          pushText(rest);
+          break;
+        }
+        if (match.index > 0) pushText(rest.slice(0, match.index));
+        const token = match[0];
+        if (token.startsWith('`')) {
+          nodes.push(h('code', { key: 'md-code-' + nodes.length, className: 'dshcb-md-code' }, token.slice(1, -1)));
+        } else if (token.startsWith('**')) {
+          nodes.push(h('strong', { key: 'md-strong-' + nodes.length }, inlineMarkdown(token.slice(2, -2), depth + 1)));
+        } else if (token.startsWith('~~')) {
+          nodes.push(h('del', { key: 'md-del-' + nodes.length }, inlineMarkdown(token.slice(2, -2), depth + 1)));
+        } else if (token.startsWith('*')) {
+          nodes.push(h('em', { key: 'md-em-' + nodes.length }, inlineMarkdown(token.slice(1, -1), depth + 1)));
+        } else {
+          const link = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(token);
+          nodes.push(link ? safeMarkdownLink(link[1], link[2]) : token);
+        }
+        index += match.index + token.length;
+      }
+      return nodes;
+    }
+
+    function markdownBlocks(text) {
+      const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+      const blocks = [];
+      let index = 0;
+      const nextKey = prefix => 'md-' + prefix + '-' + blocks.length;
+      const blockStart = line => /^\s*```/.test(line) || /^#{1,6}\s+/.test(line) || /^\s*>\s?/.test(line)
+        || /^\s*([-*+]|\d+[.)])\s+/.test(line) || /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line);
+      while (index < lines.length) {
+        const line = lines[index];
+        if (!line.trim()) {
+          index += 1;
+          continue;
+        }
+        const fence = /^\s*```\s*([\w.+#-]*)\s*$/.exec(line);
+        if (fence) {
+          const code = [];
+          index += 1;
+          while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) {
+            code.push(lines[index]);
+            index += 1;
+          }
+          if (index < lines.length) index += 1;
+          blocks.push(h('pre', {
+            key: nextKey('pre'), className: 'dshcb-md-pre', 'data-lang': fence[1] || undefined,
+          }, h('code', { key: 'md-code-block-' + blocks.length }, code.join('\n'))));
+          continue;
+        }
+        const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+        if (heading) {
+          blocks.push(h('div', {
+            key: nextKey('heading'), className: 'dshcb-md-heading',
+            'data-level': String(Math.min(3, heading[1].length)),
+          }, inlineMarkdown(heading[2].trim())));
+          index += 1;
+          continue;
+        }
+        if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+          blocks.push(h('hr', { key: nextKey('rule'), className: 'dshcb-md-rule' }));
+          index += 1;
+          continue;
+        }
+        if (/^\s*>\s?/.test(line)) {
+          const quote = [];
+          while (index < lines.length && /^\s*>\s?/.test(lines[index])) {
+            quote.push(lines[index].replace(/^\s*>\s?/, ''));
+            index += 1;
+          }
+          blocks.push(h('blockquote', { key: nextKey('quote'), className: 'dshcb-md-quote' },
+            inlineMarkdown(quote.join('\n'))));
+          continue;
+        }
+        if (/^\s*[-*+]\s+/.test(line)) {
+          const items = [];
+          while (index < lines.length && /^\s*[-*+]\s+/.test(lines[index])) {
+            items.push(h('li', { key: 'md-li-' + items.length },
+              inlineMarkdown(lines[index].replace(/^\s*[-*+]\s+/, ''))));
+            index += 1;
+          }
+          blocks.push(h('ul', { key: nextKey('list'), className: 'dshcb-md-list' }, items));
+          continue;
+        }
+        if (/^\s*\d+[.)]\s+/.test(line)) {
+          const items = [];
+          while (index < lines.length && /^\s*\d+[.)]\s+/.test(lines[index])) {
+            items.push(h('li', { key: 'md-li-' + items.length },
+              inlineMarkdown(lines[index].replace(/^\s*\d+[.)]\s+/, ''))));
+            index += 1;
+          }
+          blocks.push(h('ol', { key: nextKey('list'), className: 'dshcb-md-list' }, items));
+          continue;
+        }
+        const paragraph = [line];
+        index += 1;
+        while (index < lines.length && lines[index].trim() && !blockStart(lines[index])) {
+          paragraph.push(lines[index]);
+          index += 1;
+        }
+        blocks.push(h('p', { key: nextKey('paragraph'), className: 'dshcb-md-p' },
+          inlineMarkdown(paragraph.join('\n'))));
+      }
+      return blocks;
+    }
+
+    function shimmerRows(rows = 3) {
+      return h('div', { className: 'dshcb-shimmer', 'aria-hidden': true },
+        Array.from({ length: rows }, (_, index) => h('span', {
+          key: 'shimmer-' + index, className: 'dshcb-shimmer-line',
+          style: { width: (92 - index * 18) + '%' },
+        })));
     }
 
     function FeedImage({ item, t, preview, onOpen }) {
@@ -715,6 +918,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dshcb-tool-title' },
           h('span', { className: 'dshcb-tool-icon', 'aria-hidden': true }, glyph(toolIcons[item.name] || 'terminal', 13)),
           h('strong', null, title),
+          item.autoApproved === true && h('span', { className: 'dshcb-badge dshcb-badge-auto' }, t('autoApproved')),
           h('span', { className: 'dshcb-tool-state' },
             h('span', { className: 'dshcb-dot', 'data-status': item.status, 'aria-hidden': true }),
             t(status)),
@@ -735,34 +939,56 @@ window.__ModuleLoader__.load({
               item.change[side].replace(/[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu,
                 character => '\\u{' + character.codePointAt(0).toString(16) + '}')))),
         item.status === 'approval' && h('div', { className: 'dshcb-actions' },
-          button(t(item.change ? 'applyChange' : 'run'), { disabled, onClick: () => act('approve', { id: item.id, allow: true }) }, true, true),
-          button(t('deny'), { className: 'dshcb-ghost', disabled, onClick: () => act('approve', { id: item.id, allow: false }) })),
+          button(t(item.change ? 'applyChange' : 'allow'), {
+            className: 'dshcb-approve', disabled,
+            onClick: () => act('approve', { id: item.id, allow: true }),
+          }, true, true),
+          button(t('deny'), {
+            className: 'dshcb-ghost dshcb-reject', disabled,
+            onClick: () => act('approve', { id: item.id, allow: false }),
+          })),
         item.progress && h('pre', { className: 'dshcb-tool-label' }, item.progress),
         item.status === 'running' && item.liveOutput?.text && h(LiveOutput, { output: item.liveOutput, t }),
         item.output && h('details', { open: isCommand }, h('summary', null, t('output')),
           h(ToolOutput, { output: item.output, value: result, t })));
     }
 
-    function MessageRow({ item, t }) {
+    function MessageRow({ item, t, streaming }) {
       const user = item.kind === 'user';
-      return h('div', { className: 'dshcb-message', 'data-user': user },
-        h('span', { className: 'dshcb-speaker' }, t(user ? 'you' : 'panel')), item.text);
+      if (user) {
+        return h('div', { className: 'dshcb-message dshcb-message-user', 'data-user': 'true' },
+          h('div', { className: 'dshcb-bubble' }, String(item.text ?? '')));
+      }
+      return h('div', { className: 'dshcb-message dshcb-message-assistant', 'data-user': 'false' },
+        h('div', { className: 'dshcb-md', 'data-streaming': streaming ? 'true' : 'false' },
+          markdownBlocks(item.text)),
+        streaming && !String(item.text ?? '').trim() ? shimmerRows(2) : null);
     }
 
-    function ReasoningRow({ item, t }) {
+    function ReasoningRow({ item, t, open, elapsed, onToggle }) {
       const running = item.status === 'running';
       const text = item.text || item.summary || '';
-      if (!text) {
-        if (!running) return null;
-        return h('div', { className: 'dshcb-reasoning', 'data-running': true },
-          h('span', { className: 'dshcb-dots', 'aria-hidden': true }, h('i'), h('i'), h('i')),
-          h('span', null, t('thinking')));
-      }
-      return h('details', { className: 'dshcb-reasoning', open: running ? true : undefined },
-        h('summary', null,
-          h('span', null, running ? t('thinking') : t('reasoning')),
-          running && h('span', { className: 'dshcb-dots', 'aria-hidden': true }, h('i'), h('i'), h('i'))),
-        h('div', { className: 'dshcb-reasoning-body' }, text));
+      if (!text && !running) return null;
+      const duration = !running && Number.isFinite(elapsed)
+        ? fill(t('thinkingFor'), { seconds: elapsed }) : null;
+      return h('details', {
+        className: 'dshcb-reasoning', 'data-running': running ? 'true' : 'false',
+        open: running || open ? true : undefined,
+      },
+      h('summary', {
+        onClick: event => {
+          event?.preventDefault?.();
+          if (!running && typeof onToggle === 'function') onToggle();
+        },
+      },
+      h('span', { className: 'dshcb-reasoning-title' },
+        h(Icon, { name: 'spark', size: 12 }),
+        running ? t('thinking') : t('reasoning')),
+      running && h('span', { className: 'dshcb-dots', 'aria-hidden': true }, h('i'), h('i'), h('i')),
+      duration && h('span', { className: 'dshcb-reasoning-meta' }, duration)),
+      h('div', { className: 'dshcb-reasoning-body' },
+        text || null,
+        running ? shimmerRows(2) : null));
     }
 
     function PlanCard({ plan, t }) {
@@ -808,6 +1034,9 @@ window.__ModuleLoader__.load({
       const [lightbox, setLightbox] = useState(null);
       const [threadMenu, setThreadMenu] = useState(null);
       const [mcpState, setMcpState] = useState(null);
+      const [openReasoning, setOpenReasoning] = useState({});
+      const [reasoningElapsed, setReasoningElapsed] = useState({});
+      const [autoApprove, setAutoApprove] = useState(false);
       const seeded = useRef(false);
       const autoConnect = useRef(null);
       const refreshedConnection = useRef(null);
@@ -819,6 +1048,7 @@ window.__ModuleLoader__.load({
       const inFlight = useRef(new Set());
       const composerRef = useRef(null);
       const fileInput = useRef(null);
+      const reasoningStart = useRef({});
 
       const state = typeof snapshot?.status === 'string' ? snapshot.status : null;
       const connected = state === 'connected';
@@ -1019,6 +1249,38 @@ window.__ModuleLoader__.load({
         // Codex can move the live policy when a different thread or mode is resumed.
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [binding?.approvalPolicy, binding?.sandbox]);
+
+      useEffect(() => {
+        const saved = snapshot?.settings?.autoApprove;
+        if (typeof saved === 'boolean') setAutoApprove(saved);
+      }, [snapshot?.settings?.autoApprove]);
+
+      useEffect(() => {
+        // Remember how long a reasoning block ran so the collapsed summary can show it.
+        const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
+        const durations = {};
+        for (const item of items) {
+          if (!item || item.kind !== 'reasoning' || typeof item.id !== 'string') continue;
+          if (item.status === 'running') {
+            if (!reasoningStart.current[item.id]) reasoningStart.current[item.id] = Date.now();
+          } else if (reasoningStart.current[item.id] && reasoningElapsed[item.id] === undefined) {
+            durations[item.id] = Math.max(1, Math.round((Date.now() - reasoningStart.current[item.id]) / 1000));
+          }
+        }
+        if (!Object.keys(durations).length) return;
+        setReasoningElapsed(current => {
+          const next = { ...current };
+          let changed = false;
+          for (const [id, seconds] of Object.entries(durations)) {
+            if (next[id] === undefined) {
+              next[id] = seconds;
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [snapshot?.items]);
 
       useLayoutEffect(() => {
         const view = pane.current;
@@ -1278,6 +1540,46 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function applyAutoApprove(next) {
+        if (isBusy('prefs')) return;
+        const previous = autoApprove;
+        // Optimistic: the switch flips immediately and rolls back if the host refuses.
+        setAutoApprove(next);
+        const value = await request('prefs', { autoApprove: next });
+        if (!value) {
+          setAutoApprove(previous);
+          return;
+        }
+        if (typeof value.autoApprove === 'boolean') setAutoApprove(value.autoApprove);
+        const message = t(next ? 'autoApproveSavedOn' : 'autoApproveSavedOff');
+        setPolicyNotice(message);
+        if (typeof setTimeout === 'function') {
+          setTimeout(() => setPolicyNotice(current => (current === message ? null : current)), 2500);
+        }
+      }
+
+      function toggleAutoApprove() {
+        if (controlBusy || busy || streamError || isBusy('prefs')) return;
+        if (autoApprove) {
+          void applyAutoApprove(false);
+          return;
+        }
+        setConfirm({ kind: 'autoApprove' });
+      }
+
+      function autoApproveControl() {
+        const disabled = controlBusy || busy || streamError || isBusy('prefs');
+        return h('div', { className: 'dshcb-auto-approve', 'data-on': autoApprove ? 'true' : 'false' },
+          h('span', { className: 'dshcb-auto-approve-label' },
+            glyph('shield', 12), t('autoApproveShort')),
+          h('button', {
+            type: 'button', className: 'dshcb-switch', role: 'switch',
+            'aria-checked': autoApprove ? 'true' : 'false',
+            'aria-label': t('autoApprove'), title: t('autoApproveHelp'),
+            disabled, onClick: () => void toggleAutoApprove(),
+          }, h('span', { className: 'dshcb-switch-thumb', 'aria-hidden': true })));
+      }
+
       function chooseApproval(next) {
         if (!connected || nativeMode || isBusy('prefs') || next === approvalValue) return;
         void applyPrefs({ approvalPolicy: next });
@@ -1394,6 +1696,10 @@ window.__ModuleLoader__.load({
         setConfirm(null);
         if (current.kind === 'sandbox') {
           await applyPrefs({ sandbox: current.value });
+          return;
+        }
+        if (current.kind === 'autoApprove') {
+          await applyAutoApprove(true);
           return;
         }
         if (current.kind === 'delete' && current.thread?.id) {
@@ -1541,6 +1847,9 @@ window.__ModuleLoader__.load({
             type: 'checkbox', checked: native, disabled: connecting, onChange: e => setNative(e.target.checked),
           }),
           t('nativeMode')),
+        h('div', { className: 'dshcb-auto-approve-row' },
+          autoApproveControl(),
+          policyNotice && h('span', { className: 'dshcb-toast', role: 'status' }, policyNotice)),
         h('div', { className: 'dshcb-actions' },
           button(t(connecting ? 'connecting' : 'connect'), {
             type: 'submit',
@@ -1637,7 +1946,8 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dshcb-select-wrap' }, approvalSelect())),
             h('div', { className: 'dshcb-control' },
               h('span', { className: 'dshcb-control-label' }, t('sandboxPolicy')),
-              h('div', { className: 'dshcb-select-wrap' }, sandboxSelect()))),
+              h('div', { className: 'dshcb-select-wrap' }, sandboxSelect())),
+            h('div', { className: 'dshcb-control dshcb-control-auto' }, autoApproveControl())),
           h('div', { className: 'dshcb-toolbar-spacer' }),
           policyNotice && h('span', { className: 'dshcb-toast', role: 'status' }, glyph('check', 12), policyNotice),
           contextLabel && h('span', { className: 'dshcb-chip', title: t('usage') }, glyph('spark', 12), contextLabel),
@@ -1651,10 +1961,26 @@ window.__ModuleLoader__.load({
             })));
       }
 
+      function waitingRow() {
+        return h('div', { className: 'dshcb-waiting', role: 'status', 'aria-label': t('codexThinking') },
+          h('div', { className: 'dshcb-waiting-head' },
+            h('span', { className: 'dshcb-shimmer-dot', 'aria-hidden': true }),
+            h('span', null, t('codexThinking'))),
+          shimmerRows(3));
+      }
+
       function feed() {
         const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
         const previews = new Map((Array.isArray(imagePreviews) ? imagePreviews : [])
           .map(entry => [entry.id, entry.preview]));
+        const last = items.length ? items[items.length - 1] : null;
+        // The host streams assistant text through the same item, so a trailing assistant
+        // message while the turn is running is the one that owns the caret.
+        const streamingId = busy && last && last.kind === 'assistant' ? last.id : null;
+        const live = Boolean(last && (last.kind === 'assistant'
+          || (last.kind === 'reasoning' && last.status === 'running')
+          || (last.kind === 'tool' && ['running', 'queued', 'approval'].includes(last.status))));
+        const waiting = busy && !live;
         return h('div', { className: 'dshcb-feed', 'aria-label': t('panel') },
           items.map(item => {
             if (!item || typeof item !== 'object') return null;
@@ -1664,14 +1990,27 @@ window.__ModuleLoader__.load({
                 disabled: controlBusy || streamError, act: request,
               });
             }
-            if (item.kind === 'reasoning') return h(ReasoningRow, { key: item.id, item, t });
+            if (item.kind === 'reasoning') {
+              return h(ReasoningRow, {
+                key: item.id, item, t,
+                open: openReasoning[item.id] === true,
+                elapsed: reasoningElapsed[item.id],
+                onToggle: () => setOpenReasoning(current => ({
+                  ...current, [item.id]: !(current[item.id] === true),
+                })),
+              });
+            }
             if (item.kind === 'user' && !String(item.text ?? '').trim()) return null;
             if (item.kind === 'image') {
               return h(FeedImage, { key: item.id, item, t, preview: previews.get(item.id), onOpen: setLightbox });
             }
             if (item.kind === 'notice') return h(FeedNotice, { key: item.id, item });
-            return h(MessageRow, { key: item.id, item, t });
+            return h(MessageRow, {
+              key: item.id, item, t,
+              streaming: item.id === streamingId,
+            });
           }),
+          waiting && waitingRow(),
           commandNotices.map(notice => h('div', {
             key: notice.id, className: 'dshcb-notice', 'data-tone': notice.tone, role: 'status',
           }, h(Icon, { name: 'info', size: 14 }), h('span', null, notice.text))));
@@ -1879,6 +2218,7 @@ window.__ModuleLoader__.load({
         rows.push([t('statusPolicy'),
           labelFor(t, policyLabels, thread?.approvalPolicy || approvalValue) + ' \u00b7 '
             + labelFor(t, sandboxLabels, thread?.sandbox || sandboxValue)]);
+        rows.push([t('autoApprove'), autoApprove ? t('autoApproveOn') : t('autoApproveOff')]);
         rows.push([t('statusConnection'),
           [binding?.alias, binding?.workspace].filter(Boolean).join(' \u00b7 ') || '\u2014']);
         return h('div', {
@@ -1900,14 +2240,18 @@ window.__ModuleLoader__.load({
 
       function confirmOverlay() {
         if (!confirm) return null;
-        const sandboxKind = confirm.kind === 'sandbox';
-        const title = sandboxKind ? t('dangerConfirmTitle') : t('deleteTitle');
-        const body = sandboxKind ? t('dangerConfirmBody') : t('deleteBody');
+        const kind = confirm.kind;
+        const title = kind === 'sandbox' ? t('dangerConfirmTitle')
+          : kind === 'autoApprove' ? t('autoApproveConfirmTitle') : t('deleteTitle');
+        const body = kind === 'sandbox' ? t('dangerConfirmBody')
+          : kind === 'autoApprove' ? t('autoApproveConfirmBody') : t('deleteBody');
+        const confirmLabel = kind === 'sandbox' ? t('confirm')
+          : kind === 'autoApprove' ? t('autoApproveEnable') : t('deleteConfirm');
         return h('div', {
           className: 'dshcb-overlay dshcb-overlay-center dshcb-confirm-overlay', role: 'dialog',
           'aria-modal': 'true', 'aria-label': title,
         },
-        h('div', { className: 'dshcb-modal' },
+        h('div', { className: 'dshcb-modal', 'data-kind': kind },
           h('div', { className: 'dshcb-modal-head' },
             h('strong', null, title),
             button(null, {
@@ -1916,7 +2260,8 @@ window.__ModuleLoader__.load({
             })),
           h('p', null, body),
           h('div', { className: 'dshcb-actions' },
-            button(sandboxKind ? t('confirm') : t('deleteConfirm'), {
+            button(confirmLabel, {
+              disabled: isBusy('prefs'),
               onClick: () => void confirmAction(),
             }, true, true),
             button(t('cancel'), { className: 'dshcb-ghost', onClick: () => setConfirm(null) }))));

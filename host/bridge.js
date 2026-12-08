@@ -260,6 +260,7 @@ export class CodexBridge {
   #archived = new Set();
   #running = new Map();
   #approvals = new Map();
+  #autoApprove = false;
   #calls;
   #shellTail = Promise.resolve();
   #retiring = new Set();
@@ -286,6 +287,7 @@ export class CodexBridge {
     this.#calls = new Map(saved.calls.slice(-MAX_SAVED_CALLS));
     this.settings = Array.isArray(saved.settings?.connections) ? saved.settings.connections.slice(0, MAX_CONNECTIONS) : [];
     this.#threads = Array.isArray(saved.settings?.threads) ? saved.settings.threads.slice(0, MAX_SAVED_THREADS) : [];
+    this.#autoApprove = saved.settings?.autoApprove === true;
     if (this.binding && !this.#threads.some(thread => sameWorkspace(thread, this.binding) && thread.threadId === this.binding.threadId)) {
       this.#threads = this.#rememberThread(this.binding, this.items, saved.meta);
     }
@@ -321,6 +323,7 @@ export class CodexBridge {
       settings: {
         connections: this.settings,
         current: binding ? { alias: binding.alias, workspace: binding.workspace, native: binding.native === true } : null,
+        autoApprove: this.#autoApprove,
       },
       models: connection?.details.models ?? [],
       account: connection?.details.account ?? null,
@@ -418,7 +421,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.5.0' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.6.0' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
@@ -618,32 +621,46 @@ export class CodexBridge {
     return this.snapshot();
   }
 
-  prefs({ approvalPolicy, sandbox } = {}) {
-    const connection = this.#connection;
-    if (!connection?.ready || !this.binding) throw new BridgeError('not_connected', 'Connect to Codex first.');
-    if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
-    if (!validApproval(approvalPolicy)) throw new BridgeError('invalid_policy', 'Choose a valid approval policy.');
-    if (!validSandbox(sandbox)) throw new BridgeError('invalid_sandbox', 'Choose a valid sandbox policy.');
-    const native = this.binding.native === true;
-    if (native && approvalPolicy !== undefined && approvalPolicy !== 'never') {
-      throw new BridgeError('approval_unsupported', 'Native mode always uses the desktop approval flow.');
+  prefs({ approvalPolicy, sandbox, autoApprove } = {}) {
+    if (autoApprove !== undefined && typeof autoApprove !== 'boolean') {
+      throw new BridgeError('invalid_request', 'Auto-approve must be on or off.');
     }
-    if (native && sandbox !== undefined && !NATIVE_SANDBOXES.includes(sandbox)) {
-      throw new BridgeError('invalid_sandbox', 'Native mode supports workspace-write only.');
+    const policyChange = approvalPolicy !== undefined || sandbox !== undefined;
+    if (policyChange) {
+      const connection = this.#connection;
+      if (!connection?.ready || !this.binding) throw new BridgeError('not_connected', 'Connect to Codex first.');
+      if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
+      if (!validApproval(approvalPolicy)) throw new BridgeError('invalid_policy', 'Choose a valid approval policy.');
+      if (!validSandbox(sandbox)) throw new BridgeError('invalid_sandbox', 'Choose a valid sandbox policy.');
+      const native = this.binding.native === true;
+      if (native && approvalPolicy !== undefined && approvalPolicy !== 'never') {
+        throw new BridgeError('approval_unsupported', 'Native mode always uses the desktop approval flow.');
+      }
+      if (native && sandbox !== undefined && !NATIVE_SANDBOXES.includes(sandbox)) {
+        throw new BridgeError('invalid_sandbox', 'Native mode supports workspace-write only.');
+      }
+      const next = { ...this.binding };
+      if (native) {
+        next.approvalPolicy = 'never';
+        next.sandbox = 'workspace-write';
+      } else {
+        if (approvalPolicy !== undefined) next.approvalPolicy = approvalPolicy;
+        if (sandbox !== undefined) next.sandbox = sandbox;
+      }
+      this.binding = next;
+      this.#rememberBinding(next);
     }
-    const next = { ...this.binding };
-    if (native) {
-      next.approvalPolicy = 'never';
-      next.sandbox = 'workspace-write';
-    } else {
-      if (approvalPolicy !== undefined) next.approvalPolicy = approvalPolicy;
-      if (sandbox !== undefined) next.sandbox = sandbox;
+    if (autoApprove !== undefined) this.#autoApprove = autoApprove;
+    if (!policyChange && autoApprove === undefined) {
+      throw new BridgeError('invalid_request', 'Choose an approval policy, sandbox policy, or auto-approve setting.');
     }
-    this.binding = next;
-    this.#rememberBinding(next);
     this.#emit();
     void this.#persist().catch(error => this.#storageError(error));
-    return { approvalPolicy: next.approvalPolicy ?? null, sandbox: next.sandbox ?? null };
+    return {
+      approvalPolicy: this.binding?.approvalPolicy ?? null,
+      sandbox: this.binding?.sandbox ?? null,
+      autoApprove: this.#autoApprove,
+    };
   }
 
   async probe({ alias } = {}) {
@@ -1367,11 +1384,15 @@ export class CodexBridge {
     try {
       signal.throwIfAborted();
       if (op.approval) {
-        item.status = 'approval';
-        const approval = this.#approval(item.id, signal);
-        this.#emit();
-        const decision = await approval;
-        if (decision !== 'approved') throw new BridgeError(decision, 'The desktop operation did not receive approval.');
+        if (this.#autoApprove) {
+          item.autoApproved = true;
+        } else {
+          item.status = 'approval';
+          const approval = this.#approval(item.id, signal);
+          this.#emit();
+          const decision = await approval;
+          if (decision !== 'approved') throw new BridgeError(decision, 'The desktop operation did not receive approval.');
+        }
       }
       const execute = async () => {
         signal.throwIfAborted();
@@ -1516,7 +1537,7 @@ export class CodexBridge {
         return rest;
       }),
       calls: [...this.#calls],
-      settings: { connections: settings, threads },
+      settings: { connections: settings, threads, autoApprove: this.#autoApprove },
       meta: { ...meta, archived: [...this.#archived] },
     });
   }

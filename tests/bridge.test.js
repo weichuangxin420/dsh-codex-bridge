@@ -283,6 +283,25 @@ test('approves the exact local command and keeps bounded streaming output out of
   assert.equal(calls, 1);
 });
 
+test('auto-approve skips the local command approval card', async t => {
+  let executions = 0;
+  const { bridge, server } = await setup(t, async spec => {
+    assert.equal(spec.command, 'node --version');
+    executions++;
+    return ok;
+  });
+  const [rpc] = server.transports;
+  bridge.prefs({ autoApprove: true });
+  await bridge.send('Run my local command');
+  const result = await rpc.invoke('auto-command', 'local_run_command', { command: 'node --version' });
+  assert.equal(unpack(result).exitCode, 0);
+  assert.equal(executions, 1);
+  const item = bridge.snapshot().items.find(entry => entry.kind === 'tool');
+  assert.equal(item.autoApproved, true);
+  assert.equal(item.status, 'completed');
+  assert.equal(bridge.snapshot().items.some(entry => entry.status === 'approval'), false);
+});
+
 test('approvals precede execution and a repeated call returns the recorded result', async t => {
   let executions = 0;
   const { bridge, server, store } = await setup(t, async spec => {
@@ -727,7 +746,7 @@ test('lists MCP servers and exposes them in the snapshot', async t => {
 test('updates approval and sandbox preferences for the next turn', async t => {
   const { bridge } = await setup(t, ok);
   assert.deepEqual(bridge.prefs({ approvalPolicy: 'untrusted', sandbox: 'danger-full-access' }),
-    { approvalPolicy: 'untrusted', sandbox: 'danger-full-access' });
+    { approvalPolicy: 'untrusted', sandbox: 'danger-full-access', autoApprove: false });
   assert.equal(bridge.snapshot().binding.sandbox, 'danger-full-access');
   assert.throws(() => bridge.prefs({ approvalPolicy: 'sometimes' }), /approval policy/u);
   assert.throws(() => bridge.prefs({ sandbox: 'unrestricted' }), /sandbox policy/u);
@@ -735,6 +754,59 @@ test('updates approval and sandbox preferences for the next turn', async t => {
   assert.deepEqual(native.bridge.snapshot().capabilities.sandboxes, ['workspace-write']);
   assert.deepEqual(native.bridge.snapshot().capabilities.approvalPolicies, ['never']);
   assert.throws(() => native.bridge.prefs({ approvalPolicy: 'on-request' }), /desktop approval flow/u);
+});
+
+test('stores the auto-approve preference even without a live connection', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'bridge-state-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new BridgeStore(path.join(directory, 'state'));
+  const bridge = new CodexBridge({
+    connect: assert.fail,
+    connectNative: assert.fail,
+    prepare: createLocalTools({ run: assert.fail }),
+    store,
+    saved: await store.load(),
+  });
+  t.after(() => bridge.dispose());
+  assert.equal(bridge.snapshot().settings.autoApprove, false);
+  assert.deepEqual(bridge.prefs({ autoApprove: true }), { approvalPolicy: null, sandbox: null, autoApprove: true });
+  assert.equal(bridge.snapshot().settings.autoApprove, true);
+  assert.throws(() => bridge.prefs({ autoApprove: 'yes' }), /Auto-approve/u);
+  await store.settled();
+  assert.equal((await store.load()).settings.autoApprove, true);
+  const reopened = new CodexBridge({
+    connect: assert.fail,
+    connectNative: assert.fail,
+    prepare: createLocalTools({ run: assert.fail }),
+    store: new BridgeStore(path.join(directory, 'state')),
+    saved: await store.load(),
+  });
+  t.after(() => reopened.dispose());
+  assert.equal(reopened.snapshot().settings.autoApprove, true);
+});
+
+test('auto-approved desktop operations run without an approval prompt', async t => {
+  const { bridge, server, store } = await setup(t, assert.fail, { native: true });
+  const [rpc] = server.transports;
+  assert.deepEqual(bridge.prefs({ autoApprove: true }),
+    { approvalPolicy: 'never', sandbox: 'workspace-write', autoApprove: true });
+  const signal = new AbortController().signal;
+  await bridge.send('Edit my local file');
+  const pending = rpc.approveNative({
+    name: 'native_file_change', path: 'fixture.txt',
+    change: { action: 'write', before: 'before\n', after: 'after\n' },
+    execute: async executionSignal => {
+      executionSignal.throwIfAborted();
+      return { exitCode: 0 };
+    },
+  }, signal);
+  assert.deepEqual(await pending, { exitCode: 0 });
+  const item = bridge.snapshot().items.find(entry => entry.kind === 'tool');
+  assert.equal(item.autoApproved, true);
+  assert.equal(item.status, 'completed');
+  rpc.reply('The local edit is complete.');
+  await store.settled();
+  assert.equal((await store.load()).settings.autoApprove, true);
 });
 
 test('marks the bridge as reconnecting after an unexpected transport close', async t => {
