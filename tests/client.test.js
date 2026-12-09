@@ -1356,6 +1356,36 @@ test('auto-approve lives in the approval dropdown and persists through prefs', a
   assert.ok(containsText(view, 'The connection state could not be saved.'));
 });
 
+test('new connections default to native Codex tools', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({ status: 'disconnected', connectionId: null, binding: null, items: [] });
+  let view = await settle(panel, 1);
+  const nativeBox = () => find(view, element => element.type === 'input' && element.props.type === 'checkbox');
+  const field = placeholder => find(view, element => element.type === 'input' && element.props.placeholder === placeholder);
+  assert.equal(nativeBox().props.checked, true, 'new profiles start with native tools selected');
+  field('codex-vps').props.onChange({ target: { value: 'codex-vps' } });
+  field('/path/to/project').props.onChange({ target: { value: '/project' } });
+  view = panel.render();
+  find(view, element => element.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle(panel, 1);
+  assert.equal(panel.calls.filter(call => call.action === 'connect').at(-1).body.native, true);
+
+  const compat = createPanel(() => success, { translations: true });
+  compat.update({ status: 'disconnected', connectionId: null, binding: null, items: [] });
+  view = await settle(compat, 1);
+  const compatBox = find(view, element => element.type === 'input' && element.props.type === 'checkbox');
+  compatBox.props.onChange({ target: { checked: false } });
+  view = compat.render();
+  find(view, element => element.type === 'input' && element.props.placeholder === 'codex-vps')
+    .props.onChange({ target: { value: 'codex-vps' } });
+  find(view, element => element.type === 'input' && element.props.placeholder === '/path/to/project')
+    .props.onChange({ target: { value: '/project' } });
+  view = compat.render();
+  find(view, element => element.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle(compat, 1);
+  assert.equal(compat.calls.filter(call => call.action === 'connect').at(-1).body.native, false);
+});
+
 test('tool cards show approval actions and the auto-approved badge', () => {
   const panel = createPanel(() => success, { translations: true });
   panel.update({
