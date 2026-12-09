@@ -762,7 +762,9 @@ window.__ModuleLoader__.load({
       '.dshcb-mention-empty{padding:9px 10px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));line-height:1.45;}',
       '.dshcb-mention[data-failed="true"] .dshcb-mention-empty{color:var(--cb-error);}',
       '.dshcb-mention-hint{padding:4px 8px 2px;font-size:10px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
-      '.dshcb-workspace-chip{display:inline-flex;align-items:center;gap:5px;max-width:min(52vw,560px);padding:2px 8px 2px 6px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease;}',
+      '.dshcb-workspace-chip{display:inline-flex;align-items:center;gap:5px;max-width:min(52vw,560px);padding:2px 8px 2px 6px;border-radius:999px;border:1px solid var(--cb-line);background:var(--cb-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease;}',
+      '.dshcb-workspace-chip-caret{display:inline-flex;align-items:center;opacity:.7;}',
+      '.dshcb-workspace-chip-caret svg{transform:rotate(90deg);}',
       '.dshcb-workspace-chip:hover{border-color:var(--cb-line);background:var(--cb-surface);color:var(--dsw-alias-label-primary);}',
       '.dshcb-workspace-chip svg{flex:none;opacity:.8;}',
       '.dshcb-workspace-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
@@ -3987,7 +3989,8 @@ window.__ModuleLoader__.load({
               },
               glyph('folder', 12),
               h('span', { className: 'dshcb-workspace-chip-name' },
-                binding?.workspace ? workspaceBasename(binding.workspace) : t('workspaces'))))),
+                binding?.workspace ? workspaceBasename(binding.workspace) : t('workspaces')),
+              h('span', { className: 'dshcb-workspace-chip-caret', 'aria-hidden': true }, glyph('chevron', 10))))),
           h('div', { className: 'dshcb-meta' },
             changesCapable && h('button', {
               type: 'button', className: 'dshcb-btn dshcb-ghost dshcb-changes-btn',
@@ -4010,6 +4013,11 @@ window.__ModuleLoader__.load({
                 onClick: () => setHeaderMenu(open => !open),
               }, glyph('more', 14)),
               headerMenu && h('div', { className: 'dshcb-header-menu', role: 'menu' },
+                button(t('workspaces'), {
+                  className: 'dshcb-menu-item', icon: 'folder',
+                  disabled: controlBusy || streamError,
+                  onClick: () => { setHeaderMenu(false); openWorkspaceManager(); },
+                }),
                 button(t('forkThread'), {
                   className: 'dshcb-menu-item', icon: 'fork',
                   disabled: !connected || !binding?.threadId || busy || controlBusy || isBusy('fork'),
