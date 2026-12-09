@@ -540,7 +540,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.2' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.3' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
