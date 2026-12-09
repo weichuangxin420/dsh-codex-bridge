@@ -159,7 +159,7 @@ The workspace chip in the panel header opens workspace management. It shows the 
 Type `/` at the start of the message to open the **Commands** palette above the composer. The list filters as you type; use the arrow keys to choose, Enter to run the selected command, and Esc to close. The commands available are reported by the current connection:
 
 - `/compact` compresses the conversation context and reports completion as a notice.
-- `/status` opens the **Session status** overlay with the signed-in account, 5-hour and weekly rate limits, token and context usage, the session ID and model, the current policies, and the connected alias and workspace. Press Esc or click outside the overlay to close it.
+- `/status` opens the **Session status** overlay with the signed-in account, 5-hour and weekly rate limits (shown as the percentage still available, `100 − used`), token and context usage, the session ID and model, the current policies, and the connected alias and workspace. Press Esc or click outside the overlay to close it.
 - `/help` lists the available commands as a notice.
 - `/new` starts a new conversation.
 - `/review` starts a native code review of the uncommitted changes.

@@ -241,7 +241,9 @@ test('a connected panel supports missing usage, limits alone, and current-contex
   panel.update({ ...connection, rateLimits });
   const limitsOnly = panel.render();
   assert.ok(find(limitsOnly, element => element.props.className === 'dshcb-meter'));
-  assert.ok(find(limitsOnly, element => element.children.includes('12%')));
+  // Quotas show what is left (100 - usedPercent), not what was used.
+  assert.ok(find(limitsOnly, element => element.children.includes('limitPrimary')));
+  assert.ok(find(limitsOnly, element => element.children.includes('88%')));
   assert.equal(find(limitsOnly, element => element.props.className === 'dshcb-chip'), undefined);
 
   const usage = {
@@ -778,8 +780,8 @@ test('/status opens a local status overlay with usage and policy details', async
   assert.ok(overlay);
   assert.ok(containsText(overlay, 'Session status'));
   assert.ok(containsText(overlay, 'dev@example.com'));
-  assert.ok(containsText(overlay, '5h limit 12%'));
-  assert.ok(containsText(overlay, 'Weekly limit 34%'));
+  assert.ok(containsText(overlay, '5h left 88%'));
+  assert.ok(containsText(overlay, 'Weekly left 66%'));
   assert.ok(containsText(overlay, 'On request \u00b7 Workspace write'));
   assert.ok(containsText(overlay, 'codex-vps \u00b7 /project'));
   byAria(view, 'Close').props.onClick();

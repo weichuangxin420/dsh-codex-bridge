@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
       savedConnections: 'Saved connections', forgetConnection: 'Forget connection', refresh: 'Refresh',
       plan: 'Plan', reasoning: 'Reasoning', thinking: 'Thinking…', close: 'Close',
       tokens: 'Tokens', cached: 'cached', context: 'Context', usage: 'Token usage',
-      limitPrimary: '5h limit', limitSecondary: 'Weekly limit', noUsage: 'No usage yet',
+      limitPrimary: '5h left', limitSecondary: 'Weekly left', noUsage: 'No usage yet',
       resume: 'Open conversation', currentConversation: 'Current conversation', started: 'started', youSuffix: '',
       modelChip: 'Model and effort', modelMenu: 'Model and reasoning effort',
       followUpMode: 'Follow-up mode',
@@ -291,7 +291,7 @@ window.__ModuleLoader__.load({
       savedConnections: '已保存的连接', forgetConnection: '忘记此连接', refresh: '刷新',
       plan: '计划', reasoning: '思考过程', thinking: '思考中…', close: '关闭',
       tokens: 'Token', cached: '缓存', context: '上下文', usage: 'Token 用量',
-      limitPrimary: '5 小时额度', limitSecondary: '本周额度', noUsage: '暂无用量',
+      limitPrimary: '5 小时剩余', limitSecondary: '本周剩余', noUsage: '暂无用量',
       resume: '打开会话', currentConversation: '当前会话', started: '开始于', youSuffix: '',
       modelChip: '模型与推理档', modelMenu: '模型与推理档',
       followUpMode: '跟进方式',
@@ -1125,14 +1125,21 @@ window.__ModuleLoader__.load({
       return h('button', { type: 'button', className: classes, ...rest }, ...content);
     }
 
+    function remainingQuota(entry) {
+      const used = Number(entry?.usedPercent);
+      if (!Number.isFinite(used)) return null;
+      return Math.max(0, Math.min(100, 100 - used));
+    }
+
     function meter(label, percent) {
       const value = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : null;
-      const tone = value === null ? undefined : value >= 90 ? 'high' : value >= 70 ? 'warn' : undefined;
+      // Remaining quota: a low value is the alarming one.
+      const tone = value === null ? undefined : value <= 10 ? 'high' : value <= 30 ? 'warn' : undefined;
       return h('span', { className: 'dshcb-meter', title: label },
         h('span', null, label),
         h('span', { className: 'dshcb-meter-track', 'aria-hidden': true },
           h('span', { className: 'dshcb-meter-fill', 'data-tone': tone, style: { width: (value ?? 0) + '%' } })),
-        h('span', { className: 'dshcb-meter-value' }, value === null ? '\u2014' : value + '%'));
+        h('span', { className: 'dshcb-meter-value' }, value === null ? '\u2014' : Math.round(value) + '%'));
     }
 
     function errorText(t, error) {
@@ -4508,8 +4515,8 @@ window.__ModuleLoader__.load({
           : null;
         return h('div', { className: 'dshcb-status', 'aria-label': t('usage') },
           totalUsage && h('span', { className: 'dshcb-chip' }, glyph('spark', 11), t('tokens') + ': ' + tokenText),
-          limits?.primary && meter(t('limitPrimary'), limits.primary.usedPercent),
-          limits?.secondary && meter(t('limitSecondary'), limits.secondary.usedPercent),
+          limits?.primary && meter(t('limitPrimary'), remainingQuota(limits.primary)),
+          limits?.secondary && meter(t('limitSecondary'), remainingQuota(limits.secondary)),
           contextLabel && h('span', { className: 'dshcb-chip dshcb-context-chip', title: t('usage') },
             glyph('spark', 11), contextLabel));
       }
@@ -4672,8 +4679,8 @@ window.__ModuleLoader__.load({
         const rows = [];
         const accountText = [account?.email, account?.planType].filter(Boolean).join(' \u00b7 ');
         rows.push([t('statusAccount'), accountText || t('statusNoAccount')]);
-        const primary = limits?.primary?.usedPercent;
-        const secondary = limits?.secondary?.usedPercent;
+        const primary = remainingQuota(limits?.primary);
+        const secondary = remainingQuota(limits?.secondary);
         if (Number.isFinite(primary) || Number.isFinite(secondary)) {
           rows.push([t('statusLimits'), [
             t('limitPrimary') + ' ' + (Number.isFinite(primary) ? Math.round(primary) + '%' : '\u2014'),
