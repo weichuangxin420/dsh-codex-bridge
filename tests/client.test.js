@@ -479,7 +479,7 @@ test('approval and sandbox policies call prefs, with a confirmation gate for ful
   assert.equal(find(view, element => element.props?.['aria-label'] === 'Allow full disk writes?'), undefined);
 });
 
-test('native connections lock approval to never and hide full-access sandboxing', async () => {
+test('native connections show the approval dropdown as ask/auto and hide full-access sandboxing', async () => {
   const panel = createPanel(() => success, { translations: true });
   panel.update({
     ...connection,
@@ -488,13 +488,18 @@ test('native connections lock approval to never and hide full-access sandboxing'
   });
   const view = await settle(panel, 1);
   const approval = find(view, element => element.type === 'select' && element.props['aria-label'] === 'Approval');
-  assert.equal(approval.props.value, 'never');
-  assert.equal(approval.props.disabled, true);
-  assert.equal(approval.props.title, 'Native mode delegates tool approvals to DSH.');
-  const options = findAll(approval, element => element.type === 'option').map(option => option.props.value);
-  assert.deepEqual(options, ['never']);
+  assert.equal(approval.props.value, 'ask');
+  assert.equal(approval.props.disabled, false);
+  assert.equal(approval.props.title, 'Approval');
+  assert.deepEqual(findAll(approval, element => element.type === 'option').map(option => option.props.value), ['ask', 'auto']);
   const sandbox = find(view, element => element.type === 'select' && element.props['aria-label'] === 'Sandbox');
   assert.deepEqual(findAll(sandbox, element => element.type === 'option').map(option => option.props.value), ['workspace-write']);
+
+  panel.update({ ...connection, binding: { ...connection.binding, native: true }, settings: { connections: [], autoApprove: true },
+    capabilities: { native: true, approvalPolicies: ['never'], sandboxes: ['workspace-write'] } });
+  const autoView = await settle(panel, 1);
+  const autoApproval = find(autoView, element => element.type === 'select' && element.props['aria-label'] === 'Approval');
+  assert.equal(autoApproval.props.value, 'auto');
 });
 
 test('reconnecting shows an attempt banner with retry and stop controls', async () => {
@@ -1255,72 +1260,99 @@ test('the panel shows a thinking placeholder until the assistant starts streamin
   assert.equal(find(tree, element => element.props?.className === 'dshcb-md').props['data-streaming'], 'false');
 });
 
-test('auto-approve asks for confirmation, persists through prefs, and rolls back on failure', async () => {
-  const panel = createPanel((action, body) => action === 'prefs' && body.autoApprove !== undefined
-    ? jsonResponse({ ok: true, approvalPolicy: null, sandbox: null, autoApprove: body.autoApprove })
-    : success, { translations: true });
+test('auto-approve lives in the approval dropdown and persists through prefs', async () => {
+  const panel = createPanel((action, body) => (action === 'prefs'
+    ? jsonResponse({
+      ok: true,
+      approvalPolicy: typeof body.approvalPolicy === 'string' ? body.approvalPolicy : null,
+      sandbox: null,
+      autoApprove: body.autoApprove ?? false,
+    })
+    : success), { translations: true });
   panel.update({
     status: 'disconnected', connectionId: null, binding: null, items: [],
     settings: { connections: [], autoApprove: false },
   });
   let view = await settle(panel, 1);
-  const toggle = byAria(view, 'Auto-approve local commands');
-  assert.ok(toggle);
-  assert.equal(toggle.props['aria-checked'], 'false');
-  toggle.props.onClick();
-  view = panel.render();
+  const approvalSelect = () => find(view, element => element.type === 'select' && element.props['aria-label'] === 'Approval');
+  const choose = async value => {
+    approvalSelect().props.onChange({ target: { value } });
+    view = panel.render();
+  };
+  const prefsCalls = () => panel.calls.filter(call => call.action === 'prefs');
+
+  // The setup card exposes the same merged dropdown.
+  assert.deepEqual(findAll(approvalSelect(), element => element.type === 'option').map(option => option.props.value), ['ask', 'auto']);
+  assert.equal(approvalSelect().props.value, 'ask');
+
+  await choose('auto');
   assert.ok(containsText(view, 'Auto-approve every local command?'));
   assert.ok(containsText(view, 'including writing or deleting files and network operations'));
-
   byText(view, 'Cancel').props.onClick();
   view = panel.render();
-  assert.equal(panel.calls.filter(call => call.action === 'prefs').length, 0);
+  assert.equal(prefsCalls().length, 0);
 
-  byAria(view, 'Auto-approve local commands').props.onClick();
-  view = panel.render();
+  await choose('auto');
   byText(view, 'Enable auto-approve').props.onClick();
   view = await settle(panel, 1);
-  assert.deepEqual(panel.calls.find(call => call.action === 'prefs').body, { autoApprove: true });
-  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'true');
+  assert.deepEqual(prefsCalls().find(call => call.body.autoApprove === true).body, { autoApprove: true });
+  assert.equal(approvalSelect().props.value, 'auto');
   assert.ok(containsText(view, 'Auto-approve enabled'));
 
   // Turning it off is immediate and skips the danger confirmation.
-  byAria(view, 'Auto-approve local commands').props.onClick();
+  await choose('ask');
   view = await settle(panel, 1);
-  assert.deepEqual(panel.calls.filter(call => call.action === 'prefs').at(-1).body, { autoApprove: false });
-  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'false');
+  assert.deepEqual(prefsCalls().at(-1).body, { autoApprove: false });
+  assert.equal(approvalSelect().props.value, 'ask');
 
-  // Connected panels expose the same switch, and the host allows changing it mid-turn.
-  panel.update({ ...connection, busy: false, settings: { connections: [], autoApprove: true } });
-  view = await settle(panel, 1);
-  assert.equal(byAria(view, 'Auto-approve local commands').props.disabled, false);
-  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'true');
-  panel.update({ ...connection, busy: true, items: [], settings: { connections: [], autoApprove: true } });
-  view = await settle(panel, 1);
-  assert.equal(byAria(view, 'Auto-approve local commands').props.disabled, false);
-  byAria(view, 'Auto-approve local commands').props.onClick();
-  view = await settle(panel, 1);
-  assert.deepEqual(panel.calls.filter(call => call.action === 'prefs').at(-1).body, { autoApprove: false });
-  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'false');
-  // Restore the disconnected panel so the rollback scenario below can enable the switch.
-  panel.update({
-    status: 'disconnected', connectionId: null, binding: null, items: [],
-    settings: { connections: [], autoApprove: false },
-  });
-  await settle(panel, 1);
+  // Connected plain panels list the approval policies and the auto entry in one dropdown.
+  const plain = createPanel((action, body) => (action === 'prefs'
+    ? jsonResponse({
+      ok: true,
+      approvalPolicy: typeof body.approvalPolicy === 'string' ? body.approvalPolicy : 'untrusted',
+      sandbox: null,
+      autoApprove: body.autoApprove ?? true,
+    })
+    : success), { translations: true });
+  plain.update({ ...connection, busy: false, settings: { connections: [], autoApprove: true } });
+  view = await settle(plain, 2);
+  const plainSelect = () => find(view, element => element.type === 'select' && element.props['aria-label'] === 'Approval');
+  assert.equal(plainSelect().props.value, 'auto');
+  assert.deepEqual(findAll(plainSelect(), element => element.type === 'option').map(option => option.props.value),
+    ['untrusted', 'on-request', 'never', 'auto']);
+  plainSelect().props.onChange({ target: { value: 'on-request' } });
+  view = await settle(plain, 2);
+  assert.deepEqual(plain.calls.filter(call => call.action === 'prefs').at(-1).body, { approvalPolicy: 'on-request', autoApprove: false });
+  assert.equal(plainSelect().props.value, 'on-request');
+  assert.equal(plainSelect().props.disabled, false);
 
-  // A host rejection rolls the optimistic switch back and surfaces the error.
+  // The host allows changing auto-approve mid-turn, so the dropdown stays enabled while busy.
+  const busy = createPanel((action, body) => (action === 'prefs'
+    ? jsonResponse({ ok: true, approvalPolicy: 'untrusted', sandbox: null, autoApprove: body.autoApprove ?? false })
+    : success), { translations: true });
+  busy.update({ ...connection, busy: true, items: [], settings: { connections: [], autoApprove: true } });
+  view = await settle(busy, 2);
+  const busySelect = () => find(view, element => element.type === 'select' && element.props['aria-label'] === 'Approval');
+  assert.equal(busySelect().props.value, 'auto');
+  assert.equal(busySelect().props.disabled, false);
+  busySelect().props.onChange({ target: { value: 'ask' } });
+  view = await settle(busy, 2);
+  // Connected plain panels fall back to the approval policy once auto-approve is off.
+  assert.equal(busySelect().props.value, 'untrusted');
+  assert.deepEqual(busy.calls.filter(call => call.action === 'prefs').at(-1).body, { autoApprove: false });
+
+  // A host rejection rolls the optimistic choice back and surfaces the error.
   const failing = createPanel(() => jsonResponse({ code: 'storage_failed' }, false), { translations: true });
   failing.update({
     status: 'disconnected', connectionId: null, binding: null, items: [],
     settings: { connections: [], autoApprove: false },
   });
   view = await settle(failing, 1);
-  byAria(view, 'Auto-approve local commands').props.onClick();
+  approvalSelect().props.onChange({ target: { value: 'auto' } });
   view = failing.render();
   byText(view, 'Enable auto-approve').props.onClick();
   view = await settle(failing, 1);
-  assert.equal(byAria(view, 'Auto-approve local commands').props['aria-checked'], 'false');
+  assert.equal(approvalSelect().props.value, 'ask');
   assert.ok(containsText(view, 'The connection state could not be saved.'));
 });
 

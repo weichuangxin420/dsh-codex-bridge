@@ -85,6 +85,7 @@ window.__ModuleLoader__.load({
       probeSshFailed: 'SSH check failed', probeHint: 'Check the SSH host alias and your OpenSSH configuration.',
       approvalPolicy: 'Approval', sandboxPolicy: 'Sandbox', policyApplying: 'Applying…',
       policyUntrusted: 'Untrusted', policyOnRequest: 'On request', policyNever: 'Never',
+      approvalAskLocal: 'Ask before running local commands', approvalAuto: 'Auto-approve everything',
       sandboxReadOnly: 'Read only', sandboxWorkspaceWrite: 'Workspace write', sandboxDangerFullAccess: 'Full access',
       approvalNativeLocked: 'Native mode delegates tool approvals to DSH.',
       dangerConfirmTitle: 'Allow full disk writes?',
@@ -334,6 +335,7 @@ window.__ModuleLoader__.load({
       probeSshFailed: 'SSH 检查失败', probeHint: '请检查 SSH 主机别名与 OpenSSH 配置。',
       approvalPolicy: '审批', sandboxPolicy: '沙箱', policyApplying: '正在应用…',
       policyUntrusted: '不可信', policyOnRequest: '需要时请求', policyNever: '从不',
+      approvalAskLocal: '运行本机命令前先询问', approvalAuto: '自动批准全部',
       sandboxReadOnly: '只读', sandboxWorkspaceWrite: '工作区写入', sandboxDangerFullAccess: '完全访问',
       approvalNativeLocked: '原生模式下由 DSH 工具审批接管。',
       dangerConfirmTitle: '允许全盘写入？',
@@ -3333,32 +3335,33 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function toggleAutoApprove() {
+      async function chooseApprovalMode(next) {
         if (controlBusy || streamError || isBusy('prefs')) return;
-        if (autoApprove) {
-          void applyAutoApprove(false);
+        // The approval dropdown carries the auto-approve choice, so one control covers both
+        // "which approval policy" and "never ask at all".
+        if (next === 'auto') {
+          if (!autoApprove) setConfirm({ kind: 'autoApprove' });
           return;
         }
-        setConfirm({ kind: 'autoApprove' });
-      }
-
-      function autoApproveControl() {
-        // The host allows changing this during a turn, and turning it off is always safe.
-        const disabled = controlBusy || streamError || isBusy('prefs');
-        return h('div', { className: 'dshcb-auto-approve', 'data-on': autoApprove ? 'true' : 'false' },
-          h('span', { className: 'dshcb-auto-approve-label' },
-            glyph('shield', 12), t('autoApproveShort')),
-          h('button', {
-            type: 'button', className: 'dshcb-switch', role: 'switch',
-            'aria-checked': autoApprove ? 'true' : 'false',
-            'aria-label': t('autoApprove'), title: t('autoApproveHelp'),
-            disabled, onClick: () => void toggleAutoApprove(),
-          }, h('span', { className: 'dshcb-switch-thumb', 'aria-hidden': true })));
-      }
-
-      function chooseApproval(next) {
-        if (!connected || nativeMode || isBusy('prefs') || next === approvalValue) return;
-        void applyPrefs({ approvalPolicy: next });
+        if (next === 'ask') {
+          if (autoApprove) void applyAutoApprove(false);
+          return;
+        }
+        if (!connected || nativeMode || (next === approvalValue && !autoApprove)) return;
+        const wasAuto = autoApprove;
+        if (wasAuto) setAutoApprove(false);
+        const value = await request('prefs', { approvalPolicy: next, ...(wasAuto ? { autoApprove: false } : {}) });
+        if (!value) {
+          if (wasAuto) setAutoApprove(true);
+          return;
+        }
+        if (typeof value.approvalPolicy === 'string' && value.approvalPolicy) setApproval(value.approvalPolicy);
+        if (typeof value.autoApprove === 'boolean') setAutoApprove(value.autoApprove);
+        const savedText = t('policySaved');
+        setPolicyNotice(savedText);
+        if (typeof setTimeout === 'function') {
+          setTimeout(() => setPolicyNotice(current => (current === savedText ? null : current)), 2500);
+        }
       }
 
       function chooseSandbox(next) {
@@ -3848,9 +3851,10 @@ window.__ModuleLoader__.load({
             type: 'checkbox', checked: native, disabled: connecting, onChange: e => setNative(e.target.checked),
           }),
           t('nativeMode')),
-        h('div', { className: 'dshcb-auto-approve-row' },
-          autoApproveControl(),
-          policyNotice && h('span', { className: 'dshcb-toast', role: 'status' }, policyNotice)),
+        h('label', { className: 'dshcb-label' }, t('approvalPolicy'),
+          h('div', { className: 'dshcb-select-wrap' }, approvalModeSelect())),
+        policyNotice && h('div', { className: 'dshcb-auto-approve-row' },
+          h('span', { className: 'dshcb-toast', role: 'status' }, policyNotice)),
         h('div', { className: 'dshcb-actions' },
           button(t(connecting ? 'connecting' : 'connect'), {
             type: 'submit',
@@ -4012,14 +4016,23 @@ window.__ModuleLoader__.load({
             })));
       }
 
-      function approvalSelect() {
+      function approvalModeSelect() {
+        // One dropdown: the approval policy, plus the profile-wide auto-approve choice.
+        const autoValue = autoApprove ? 'auto' : (nativeMode || !connected ? 'ask' : approvalValue);
+        const options = [];
+        if (connected && !nativeMode) {
+          options.push(...approvalOptions.map(option => h('option', { key: option, value: option },
+            labelFor(t, policyLabels, option))));
+        } else {
+          options.push(h('option', { key: 'ask', value: 'ask' }, t('approvalAskLocal')));
+        }
+        options.push(h('option', { key: 'auto', value: 'auto' }, t('approvalAuto')));
         return h('select', {
-          className: 'dshcb-select', value: approvalValue, 'aria-label': t('approvalPolicy'),
-          title: nativeMode ? t('approvalNativeLocked') : t('approvalPolicy'),
-          disabled: controlBusy || busy || nativeMode || isBusy('prefs'),
-          onChange: event => chooseApproval(event.target.value),
-        },
-        approvalOptions.map(option => h('option', { key: option, value: option }, labelFor(t, policyLabels, option))));
+          className: 'dshcb-select', value: autoValue, 'aria-label': t('approvalPolicy'),
+          title: autoApprove ? t('autoApproveHelp') : t('approvalPolicy'),
+          disabled: controlBusy || streamError || isBusy('prefs'),
+          onChange: event => void chooseApprovalMode(event.target.value),
+        }, options);
       }
 
       function sandboxSelect() {
@@ -4033,21 +4046,16 @@ window.__ModuleLoader__.load({
       }
 
       function toolbar() {
-        const contextLabel = Number.isFinite(contextTokens)
-          ? t('context') + ' ' + (contextPercent !== null ? contextPercent + '%' : formatCount(contextTokens))
-          : null;
         return h('div', { className: 'dshcb-toolbar' },
           h('div', { className: 'dshcb-controls' },
             h('div', { className: 'dshcb-control' },
               h('span', { className: 'dshcb-control-label' }, t('approvalPolicy')),
-              h('div', { className: 'dshcb-select-wrap' }, approvalSelect())),
+              h('div', { className: 'dshcb-select-wrap' }, approvalModeSelect())),
             h('div', { className: 'dshcb-control' },
               h('span', { className: 'dshcb-control-label' }, t('sandboxPolicy')),
-              h('div', { className: 'dshcb-select-wrap' }, sandboxSelect())),
-            h('div', { className: 'dshcb-control dshcb-control-auto' }, autoApproveControl())),
+              h('div', { className: 'dshcb-select-wrap' }, sandboxSelect()))),
           h('div', { className: 'dshcb-toolbar-spacer' }),
           policyNotice && h('span', { className: 'dshcb-toast', role: 'status' }, glyph('check', 12), policyNotice),
-          contextLabel && h('span', { className: 'dshcb-chip', title: t('usage') }, glyph('spark', 12), contextLabel),
           h('div', { className: 'dshcb-actions' },
             button(t('history'), { icon: 'clock', disabled: controlBusy, onClick: () => void openHistory() }),
             button(t('newChat'), { icon: 'plus', disabled: controlBusy || busy, onClick: () => void request('new') }),
@@ -4452,13 +4460,19 @@ window.__ModuleLoader__.load({
       }
 
       function statusLine() {
-        if (!totalUsage && !limits?.primary && !limits?.secondary) return null;
+        const hasContext = Number.isFinite(contextTokens);
+        if (!totalUsage && !limits?.primary && !limits?.secondary && !hasContext) return null;
         const tokenText = totalUsage && (formatCount(totalUsage.totalTokens ?? (totalUsage.inputTokens + totalUsage.outputTokens))
           + (totalUsage.cachedInputTokens ? ' \u00b7 ' + t('cached') + ' ' + formatCount(totalUsage.cachedInputTokens) : ''));
+        const contextLabel = hasContext
+          ? t('context') + ' ' + (contextPercent !== null ? contextPercent + '%' : formatCount(contextTokens))
+          : null;
         return h('div', { className: 'dshcb-status', 'aria-label': t('usage') },
           totalUsage && h('span', { className: 'dshcb-chip' }, glyph('spark', 11), t('tokens') + ': ' + tokenText),
           limits?.primary && meter(t('limitPrimary'), limits.primary.usedPercent),
-          limits?.secondary && meter(t('limitSecondary'), limits.secondary.usedPercent));
+          limits?.secondary && meter(t('limitSecondary'), limits.secondary.usedPercent),
+          contextLabel && h('span', { className: 'dshcb-chip dshcb-context-chip', title: t('usage') },
+            glyph('spark', 11), contextLabel));
       }
 
       function footer() {
