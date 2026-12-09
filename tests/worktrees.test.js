@@ -98,13 +98,14 @@ test('worktreeCreate derives the path and branch and runs git worktree add', asy
   const { exec, calls } = scripted(reply());
   const result = await worktreeCreate(exec, { workspace: WORKSPACE, name: 'fix-login' });
 
+  const target = nodePath.join(WORKSPACE, '.codex', 'worktrees', 'fix-login');
   assert.deepEqual(result, {
-    path: '/workspace/project/.codex/worktrees/fix-login',
+    path: target,
     branch: 'codex/fix-login',
   });
   assert.deepEqual(calls[0].command, [
     'git', '-C', WORKSPACE, 'worktree', 'add', '-b', 'codex/fix-login', '--',
-    '/workspace/project/.codex/worktrees/fix-login',
+    target,
   ]);
 });
 
