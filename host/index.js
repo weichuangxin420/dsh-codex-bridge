@@ -106,7 +106,7 @@ async function action(bridge, actionName, request) {
   }
 }
 
-export async function runLocalShell(shell, { command, workdir, root, write, signal, timeoutMs, stdoutMaxBytes, trustWorkspaceGit = !write, onOutput, onChunk }) {
+export async function runLocalShell(shell, { command, workdir, root, write, signal, timeoutMs, stdoutMaxBytes, trustWorkspaceGit = !write, onOutput, onChunk, sandboxMode }) {
   if (!shell.sandboxMode) {
     throw new BridgeError('sandbox_unavailable', 'Enable a sandbox-capable shell in this DSH profile.');
   }
@@ -124,7 +124,11 @@ export async function runLocalShell(shell, { command, workdir, root, write, sign
         GIT_CONFIG_VALUE_0: process.platform === 'win32' ? root.replaceAll('\\', '/') : root,
       } : {},
     },
-    sandboxPolicy: { mode: write ? 'workspace-write' : 'read-only', workspaceRoot: root },
+    sandboxPolicy: {
+      mode: sandboxMode === 'danger-full-access' ? 'danger-full-access'
+        : write ? 'workspace-write' : 'read-only',
+      workspaceRoot: root,
+    },
   });
   const execution = await shell.execute(spec);
   if (!onOutput && !onChunk) return execution.result();

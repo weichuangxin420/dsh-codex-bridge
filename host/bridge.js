@@ -4,7 +4,7 @@ import { resolveWorkspace, toolDefinitions } from './local-tools.js';
 import { collectWorkspaceEntries, filterWorkspaceEntries } from './mentions.js';
 import { listDirectories } from './workspaces.js';
 import { sshArguments } from './rpc.js';
-import { APPROVAL_POLICIES, MAX_CONNECTIONS, MAX_SAVED_THREADS, SANDBOXES } from './store.js';
+import { APPROVAL_POLICIES, MAX_CONNECTIONS, MAX_SAVED_THREADS, NATIVE_SANDBOXES, SANDBOXES } from './store.js';
 import { readThreadHistory, reasoningText } from './thread-history.js';
 
 const MAX_ITEMS = 120;
@@ -30,7 +30,6 @@ const INPUT_TIMEOUT_MS = 15 * 60_000;
 const PROBE_TIMEOUT = 30_000;
 const RECONNECT_MAX = 6;
 const RECONNECT_DELAYS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
-const NATIVE_SANDBOXES = ['workspace-write'];
 const APPROVAL_MS = 120_000;
 const DESKTOP_OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] ?? process.platform;
 const SERVER_INSTRUCTIONS = [
@@ -53,7 +52,12 @@ const SSH_PROBE = 'printf "__CODEX__="; command -v codex || true; printf "\n__VE
   + 'then echo yes; else echo no; fi; printf "\n__HOME__="; echo "$HOME"';
 
 function threadPermissions(binding) {
-  if (binding?.native === true) return { sandbox: 'workspace-write', approvalPolicy: 'never' };
+  if (binding?.native === true) {
+    return {
+      approvalPolicy: 'never',
+      sandbox: NATIVE_SANDBOXES.includes(binding.sandbox) ? binding.sandbox : 'workspace-write',
+    };
+  }
   return {
     ...(binding?.approvalPolicy ? { approvalPolicy: binding.approvalPolicy } : {}),
     ...(binding?.sandbox ? { sandbox: binding.sandbox } : {}),
@@ -85,7 +89,13 @@ function sandboxPolicyFor(sandbox) {
 
 function normalizeBindingPolicies(binding) {
   if (!binding) return binding;
-  if (binding.native === true) return { ...binding, approvalPolicy: 'never', sandbox: 'workspace-write' };
+  if (binding.native === true) {
+    return {
+      ...binding,
+      approvalPolicy: 'never',
+      sandbox: NATIVE_SANDBOXES.includes(binding.sandbox) ? binding.sandbox : 'workspace-write',
+    };
+  }
   const next = { ...binding };
   if (!validApproval(next.approvalPolicy)) delete next.approvalPolicy;
   if (!validSandbox(next.sandbox)) delete next.sandbox;
@@ -510,8 +520,10 @@ export class CodexBridge {
       const prior = this.binding;
       const saved = this.#threads.find(thread => sameWorkspace(thread, { alias, workspace: root, native }));
       const previous = saved ? threadBinding(saved) : null;
+      const nativeSandbox = NATIVE_SANDBOXES.includes(sandbox) ? sandbox
+        : NATIVE_SANDBOXES.includes(previous?.sandbox) ? previous.sandbox : 'workspace-write';
       const policy = native
-        ? { approvalPolicy: 'never', sandbox: 'workspace-write' }
+        ? { approvalPolicy: 'never', sandbox: nativeSandbox }
         : { approvalPolicy: approvalPolicy ?? previous?.approvalPolicy, sandbox: sandbox ?? previous?.sandbox };
       const resume = !fresh && previous !== null;
       if (!fresh && !resume && prior?.alias === alias && prior.workspace === root && (prior.native === true) !== native) {
@@ -540,7 +552,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.5' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.6' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
@@ -944,12 +956,13 @@ export class CodexBridge {
         throw new BridgeError('approval_unsupported', 'Native mode always uses the desktop approval flow.');
       }
       if (native && sandbox !== undefined && !NATIVE_SANDBOXES.includes(sandbox)) {
-        throw new BridgeError('invalid_sandbox', 'Native mode supports workspace-write only.');
+        throw new BridgeError('invalid_sandbox', 'Native mode supports workspace-write and danger-full-access.');
       }
       const next = { ...this.binding };
       if (native) {
         next.approvalPolicy = 'never';
-        next.sandbox = 'workspace-write';
+        if (sandbox !== undefined) next.sandbox = sandbox;
+        if (!NATIVE_SANDBOXES.includes(next.sandbox)) next.sandbox = 'workspace-write';
       } else {
         if (approvalPolicy !== undefined) next.approvalPolicy = approvalPolicy;
         if (sandbox !== undefined) next.sandbox = sandbox;
@@ -1210,6 +1223,13 @@ export class CodexBridge {
     return this.#extensionsCache;
   }
 
+  #localSandboxMode() {
+    // Native threads execute desktop tools through the DSH shell. "Cross-sandbox" widens those
+    // commands beyond the workspace root, while Codex's own policy stays workspace-write.
+    return this.binding?.native === true && this.binding.sandbox === 'danger-full-access'
+      ? 'danger-full-access' : undefined;
+  }
+
   async #exec({ command, cwd, timeoutMs, write } = {}) {
     if (typeof this.runShell !== 'function') throw new BridgeError('shell_unavailable', 'The local shell is unavailable in this profile.');
     const root = this.binding?.workspace;
@@ -1232,6 +1252,7 @@ export class CodexBridge {
         command: argv.map(shellQuote).join(' '),
         workdir: typeof cwd === 'string' && cwd ? cwd : root,
         root, write: writeMode, timeoutMs: limit, signal: controller.signal,
+        sandboxMode: this.#localSandboxMode(),
       });
     } catch (error) {
       throw new BridgeError('shell_failed', describe(error).detail);
@@ -2144,7 +2165,9 @@ export class CodexBridge {
     let result;
     try {
       signal.throwIfAborted();
-      const op = await this.prepare(params.tool, params.arguments, root);
+      const op = await this.prepare(params.tool, params.arguments, root, {
+        sandboxMode: this.#localSandboxMode(),
+      });
       Object.assign(item, { command: op.command, workdir: op.workdir, path: op.path, timeoutSeconds: op.timeoutSeconds });
       const output = await this.#executeLocal(item, op, signal, async () => {
         this.#calls.set(key, { status: 'started' });

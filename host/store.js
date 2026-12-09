@@ -7,6 +7,7 @@ export const MAX_CONNECTIONS = 12;
 export const MAX_SAVED_THREADS = 96;
 export const APPROVAL_POLICIES = ['untrusted', 'on-request', 'never'];
 export const SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'];
+export const NATIVE_SANDBOXES = ['workspace-write', 'danger-full-access'];
 
 export const emptyState = () => ({ version: 4, binding: null, items: [], calls: [], settings: { connections: [], threads: [], autoApprove: false }, meta: null });
 

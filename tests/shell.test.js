@@ -43,6 +43,20 @@ test('uses the requested DSH sandbox and publishes bounded output before exit', 
   assert.deepEqual(await waiting, { exitCode: 7 });
 });
 
+test('cross-sandbox mode widens the DSH sandbox to danger-full-access', async () => {
+  let resolved;
+  const shell = {
+    sandboxMode: 'workspace-write',
+    resolve(spec) { resolved = spec; return spec; },
+    async execute() { return { result: () => ({ exitCode: 0 }) }; },
+  };
+  await runLocalShell(shell, {
+    command: 'echo hi', root: '/workspace', workdir: '/workspace', write: true,
+    signal: new AbortController().signal, sandboxMode: 'danger-full-access',
+  });
+  assert.deepEqual(resolved.sandboxPolicy, { mode: 'danger-full-access', workspaceRoot: '/workspace' });
+});
+
 test('fails closed if the DSH shell has no sandbox or approval was canceled before launch', async () => {
   const controller = new AbortController();
   const options = { command: 'echo hello', root: '/workspace', workdir: '/workspace', write: true, signal: controller.signal };

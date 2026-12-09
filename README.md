@@ -61,7 +61,7 @@ The **Approval** and **Sandbox** controls in the toolbar set the Codex approval 
 - Approval: **Untrusted**, **On request**, or **Never**.
 - Sandbox: **Read only**, **Workspace write**, or **Full access**.
 
-Changes take effect immediately and show a **Policy updated** confirmation; an unsupported or invalid change shows an error. **Full access** asks for confirmation first; it relaxes Codex's own sandbox policy for the conversation, while local tools still execute inside the DSH shell sandbox for this profile. In native mode the **Approval** dropdown offers **Ask before running local commands** and **Auto-approve everything** (Codex's own approval policy stays **Never** because DSH handles tool approvals itself), and **Workspace write** is the only sandbox option. Compatibility mode supports every approval policy and sandbox policy. Saved connections record the policies in use and show a summary such as `Never · Workspace write`.
+Changes take effect immediately and show a **Policy updated** confirmation; an unsupported or invalid change shows an error. **Full access** asks for confirmation first; it relaxes Codex's own sandbox policy for the conversation, while local tools still execute inside the DSH shell sandbox for this profile. In native mode the **Approval** dropdown offers **Ask before running local commands** and **Auto-approve everything** (Codex's own approval policy stays **Never** because DSH handles tool approvals itself). The **Sandbox** dropdown offers **Workspace write** (default) and **Full access (cross-sandbox)**: cross-sandbox lets the desktop commands that DSH executes reach paths outside the project directory through the DSH shell, while Codex's own thread policy remains `workspace-write`; selecting it asks for confirmation first. Compatibility mode supports every approval policy and sandbox policy. Saved connections record the policies in use and show a summary such as `Never · Workspace write`.
 
 ### Auto-approving local commands
 
@@ -211,7 +211,7 @@ The host exposes `snapshot.capabilities` so the panel can enable the right contr
 | --- | --- |
 | `native` | Whether the current conversation uses native Codex tools (`exec_command` and `apply_patch`) instead of DSH dynamic tools. |
 | `approvalPolicies` | Approval policies accepted for this connection: `untrusted`, `on-request`, and `never` in compatibility mode; only `never` in native mode. |
-| `sandboxes` | Sandbox modes accepted for this connection: `read-only`, `workspace-write`, and `danger-full-access` in compatibility mode; only `workspace-write` in native mode. |
+| `sandboxes` | Sandbox modes accepted for this connection: `read-only`, `workspace-write`, and `danger-full-access` in compatibility mode; `workspace-write` and `danger-full-access` (the cross-sandbox option) in native mode. |
 | `slash` | Slash command IDs the connected host advertises: `compact`, `status`, `help`, `new`, `review`, and `goal`. |
 | `steer` | Whether a running turn can be steered with `turn/steer`. |
 | `changes` | Whether Git status, diffs, stage/unstage/revert, and worktree actions are available; this requires a connected workspace and a host shell. |

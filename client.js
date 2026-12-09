@@ -86,10 +86,10 @@ window.__ModuleLoader__.load({
       approvalPolicy: 'Approval', sandboxPolicy: 'Sandbox', policyApplying: 'Applying…',
       policyUntrusted: 'Untrusted', policyOnRequest: 'On request', policyNever: 'Never',
       approvalAskLocal: 'Ask before running local commands', approvalAuto: 'Auto-approve everything',
-      sandboxReadOnly: 'Read only', sandboxWorkspaceWrite: 'Workspace write', sandboxDangerFullAccess: 'Full access',
+      sandboxReadOnly: 'Read only', sandboxWorkspaceWrite: 'Workspace write', sandboxDangerFullAccess: 'Full access (cross-sandbox)',
       approvalNativeLocked: 'Native mode delegates tool approvals to DSH.',
-      dangerConfirmTitle: 'Allow full disk writes?',
-      dangerConfirmBody: 'Codex will relax its own sandbox policy for this conversation. Local tools still run inside the DSH shell sandbox. Continue?',
+      dangerConfirmTitle: 'Allow cross-sandbox access?',
+      dangerConfirmBody: 'Codex runs with full disk access for this conversation: in compatibility mode it relaxes its own sandbox policy, and in native mode the local commands DSH executes can reach paths outside the project directory. Only enable it for hosts and workspaces you fully trust. Continue?',
       confirm: 'Allow', cancel: 'Cancel', policySaved: 'Policy updated',
       attachImage: 'Attach image', image: 'Image', imageRemove: 'Remove image',
       imageTooLarge: 'Each image must be 4 MB or smaller (10 MB total).',
@@ -336,10 +336,10 @@ window.__ModuleLoader__.load({
       approvalPolicy: '审批', sandboxPolicy: '沙箱', policyApplying: '正在应用…',
       policyUntrusted: '不可信', policyOnRequest: '需要时请求', policyNever: '从不',
       approvalAskLocal: '运行本机命令前先询问', approvalAuto: '自动批准全部',
-      sandboxReadOnly: '只读', sandboxWorkspaceWrite: '工作区写入', sandboxDangerFullAccess: '完全访问',
+      sandboxReadOnly: '只读', sandboxWorkspaceWrite: '工作区写入', sandboxDangerFullAccess: '完全访问（跨沙箱）',
       approvalNativeLocked: '原生模式下由 DSH 工具审批接管。',
-      dangerConfirmTitle: '允许全盘写入？',
-      dangerConfirmBody: 'Codex 将在本会话内放宽自身沙箱策略；本机命令仍受 DSH shell 沙箱约束。继续？',
+      dangerConfirmTitle: '允许跨沙箱访问？',
+      dangerConfirmBody: '本会话内 Codex 将获得全盘访问：兼容模式下放宽 Codex 自身沙箱策略；原生模式下由 DSH 执行的本机命令可以访问项目目录之外的路径。只建议对你完全信任的主机和工作区开启。继续？',
       confirm: '允许', cancel: '取消', policySaved: '策略已更新',
       attachImage: '添加图片', image: '图片', imageRemove: '移除图片',
       imageTooLarge: '每张图片不能超过 4 MB（总计 10 MB）。',
@@ -765,6 +765,8 @@ window.__ModuleLoader__.load({
       '.dshcb-workspace-chip{display:inline-flex;align-items:center;gap:5px;max-width:min(52vw,560px);padding:2px 8px 2px 6px;border-radius:999px;border:1px solid var(--cb-line);background:var(--cb-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease;}',
       '.dshcb-workspace-chip-caret{display:inline-flex;align-items:center;opacity:.7;}',
       '.dshcb-workspace-chip-caret svg{transform:rotate(90deg);}',
+      '.dshcb-control-workspace .dshcb-workspace-chip{max-width:min(34vw,320px);height:100%;}',
+      '.dshcb-control-workspace .dshcb-workspace-chip-name{max-width:220px;}',
       '.dshcb-workspace-chip:hover{border-color:var(--cb-line);background:var(--cb-surface);color:var(--dsw-alias-label-primary);}',
       '.dshcb-workspace-chip svg{flex:none;opacity:.8;}',
       '.dshcb-workspace-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
@@ -1933,7 +1935,7 @@ window.__ModuleLoader__.load({
         ? capabilities.sandboxes.filter(entry => typeof entry === 'string' && entry)
         : sandboxDefaults;
       const allSandboxes = listedSandboxes.length ? listedSandboxes : sandboxDefaults.slice();
-      const sandboxOptions = nativeMode ? allSandboxes.filter(entry => entry !== 'danger-full-access') : allSandboxes;
+      const sandboxOptions = allSandboxes;
       if (!sandboxOptions.length) sandboxOptions.push('workspace-write');
       const rawApproval = approval || binding?.approvalPolicy || 'untrusted';
       const approvalValue = nativeMode ? 'never'
@@ -3959,6 +3961,21 @@ window.__ModuleLoader__.load({
           button(t('close'), { className: 'dshcb-ghost', onClick: () => closeGoalEditor() })));
       }
 
+      function workspaceChip() {
+        return h('button', {
+          type: 'button', className: 'dshcb-workspace-chip',
+          title: binding
+            ? [binding.workspace, binding.alias].filter(Boolean).join(' \u00b7 ')
+            : t('workspaces'),
+          'aria-label': t('workspaces'),
+          onClick: () => openWorkspaceManager(),
+        },
+        glyph('folder', 12),
+        h('span', { className: 'dshcb-workspace-chip-name' },
+          binding?.workspace ? workspaceBasename(binding.workspace) : t('workspaces')),
+        h('span', { className: 'dshcb-workspace-chip-caret', 'aria-hidden': true }, glyph('chevron', 10)));
+      }
+
       function header() {
         return h('header', { className: 'dshcb-head' },
           h('div', { className: 'dshcb-brand' },
@@ -3979,18 +3996,7 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'dshcb-goal-chip-text' },
                     typeof goal.objective === 'string' && goal.objective ? goal.objective : t('goalChip'))),
                   goalOpen && goalEditor())),
-              h('button', {
-                type: 'button', className: 'dshcb-workspace-chip',
-                title: binding
-                  ? [binding.workspace, binding.alias].filter(Boolean).join(' \u00b7 ')
-                  : t('workspaces'),
-                'aria-label': t('workspaces'),
-                onClick: () => openWorkspaceManager(),
-              },
-              glyph('folder', 12),
-              h('span', { className: 'dshcb-workspace-chip-name' },
-                binding?.workspace ? workspaceBasename(binding.workspace) : t('workspaces')),
-              h('span', { className: 'dshcb-workspace-chip-caret', 'aria-hidden': true }, glyph('chevron', 10))))),
+              !connected && workspaceChip())),
           h('div', { className: 'dshcb-meta' },
             changesCapable && h('button', {
               type: 'button', className: 'dshcb-btn dshcb-ghost dshcb-changes-btn',
@@ -4080,7 +4086,10 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dshcb-select-wrap' }, approvalModeSelect())),
             h('div', { className: 'dshcb-control' },
               h('span', { className: 'dshcb-control-label' }, t('sandboxPolicy')),
-              h('div', { className: 'dshcb-select-wrap' }, sandboxSelect()))),
+              h('div', { className: 'dshcb-select-wrap' }, sandboxSelect())),
+            h('div', { className: 'dshcb-control dshcb-control-workspace' },
+              h('span', { className: 'dshcb-control-label' }, t('workspaces')),
+              h('div', { className: 'dshcb-select-wrap dshcb-workspace-wrap' }, workspaceChip()))),
           h('div', { className: 'dshcb-toolbar-spacer' }),
           policyNotice && h('span', { className: 'dshcb-toast', role: 'status' }, glyph('check', 12), policyNotice),
           h('div', { className: 'dshcb-actions' },

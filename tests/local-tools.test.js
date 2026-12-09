@@ -30,6 +30,18 @@ test('lists a bounded local directory and reads Unicode text', async t => {
   assert.deepEqual(await read.execute(signal()), { path: 'src/笔记.txt', text: '窗口 🦆', truncated: false });
 });
 
+test('forwards a cross-sandbox mode to the shell runner', async t => {
+  const { root } = await workspace(t);
+  let seen;
+  const prepare = createLocalTools({ run: async spec => {
+    seen = spec;
+    return { stdout: { text: '' }, stderr: { text: '' }, exitCode: 0 };
+  } });
+  const tool = await prepare('local_git_status', {}, root, { sandboxMode: 'danger-full-access' });
+  await tool.execute(signal());
+  assert.equal(seen.sandboxMode, 'danger-full-access');
+});
+
 test('rejects traversal, drive paths, UNC paths, credential paths and unknown fields', async t => {
   const { root } = await workspace(t);
   const prepare = createLocalTools({ run: assert.fail });

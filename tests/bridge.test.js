@@ -194,6 +194,25 @@ test('preserves a legacy conversation until the user starts a new one with the c
   assert.equal((await store.load()).binding.commandToolEnabled, true);
 });
 
+test('native cross-sandbox mode reaches local git commands and survives reconnect', async t => {
+  const specs = [];
+  const { bridge, server, root } = await setup(t, assert.fail, {
+    native: true,
+    shell: async spec => {
+      specs.push(spec);
+      return { stdout: { text: '' }, stderr: { text: '' }, exitCode: 0 };
+    },
+  });
+  bridge.prefs({ sandbox: 'danger-full-access' });
+  assert.equal(bridge.snapshot().binding.sandbox, 'danger-full-access');
+  await bridge.branches();
+  assert.equal(specs.at(-1).sandboxMode, 'danger-full-access');
+  await bridge.disconnect();
+  await bridge.connect({ alias: 'codex-vps', workspace: root, native: true });
+  assert.equal(bridge.snapshot().binding.sandbox, 'danger-full-access');
+  assert.equal(server.transports.at(-1).calls.at(-1).params.sandbox, 'danger-full-access');
+});
+
 test('native connection selects the desktop environment and reuses it after reconnect', async t => {
   const { bridge, server, root, registrations } = await setup(t, assert.fail, { native: true });
   const [rpc] = server.transports;
@@ -814,9 +833,14 @@ test('updates approval and sandbox preferences for the next turn', async t => {
   assert.throws(() => bridge.prefs({ approvalPolicy: 'sometimes' }), /approval policy/u);
   assert.throws(() => bridge.prefs({ sandbox: 'unrestricted' }), /sandbox policy/u);
   const native = await setup(t, ok, { native: true });
-  assert.deepEqual(native.bridge.snapshot().capabilities.sandboxes, ['workspace-write']);
+  assert.deepEqual(native.bridge.snapshot().capabilities.sandboxes, ['workspace-write', 'danger-full-access']);
   assert.deepEqual(native.bridge.snapshot().capabilities.approvalPolicies, ['never']);
   assert.throws(() => native.bridge.prefs({ approvalPolicy: 'on-request' }), /desktop approval flow/u);
+  assert.throws(() => native.bridge.prefs({ sandbox: 'read-only' }), /workspace-write and danger-full-access/u);
+  assert.deepEqual(native.bridge.prefs({ sandbox: 'danger-full-access' }), {
+    approvalPolicy: 'never', sandbox: 'danger-full-access', autoApprove: false,
+  });
+  assert.equal(native.bridge.snapshot().binding.sandbox, 'danger-full-access');
   assert.throws(() => bridge.prefs({}), /approval policy, sandbox policy, or auto-approve/u);
 });
 

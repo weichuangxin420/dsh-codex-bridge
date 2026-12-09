@@ -161,7 +161,7 @@ async function commandDirectory(directory) {
   return entry;
 }
 
-async function prepareCommand(args, root, run) {
+async function prepareCommand(args, root, run, sandboxMode) {
   const { command, path: relative = '.', timeoutSeconds = COMMAND_TIMEOUT } = args;
   if (typeof command !== 'string' || !command.trim() || !command.isWellFormed() || Buffer.byteLength(command) > COMMAND_BYTES
     || COMMAND_DISPLAY_CONTROLS.test(command)) {
@@ -184,6 +184,7 @@ async function prepareCommand(args, root, run) {
       const result = await run({
         command, workdir, root, signal, write: true, timeoutMs: timeoutSeconds * 1000, trustWorkspaceGit: true, onOutput,
         ...(onChunk ? { onChunk } : {}),
+        ...(sandboxMode ? { sandboxMode } : {}),
       });
       return {
         ...outputOf(result),
@@ -199,9 +200,10 @@ export function createLocalTools({ run, platform = process.platform }) {
     'npm-test': { marker: 'package.json', command: platform === 'win32' ? 'npm.cmd test' : 'npm test' },
     'maven-test': { marker: 'pom.xml', command: platform === 'win32' ? 'mvn.cmd test' : 'mvn test' },
   };
-  return async function prepare(name, input, root) {
+  return async function prepare(name, input, root, options = {}) {
     const args = argumentsOf(name, input);
-    if (name === 'local_run_command') return prepareCommand(args, root, run);
+    const sandboxMode = typeof options.sandboxMode === 'string' ? options.sandboxMode : undefined;
+    if (name === 'local_run_command') return prepareCommand(args, root, run, sandboxMode);
     if (name === 'local_git_status') {
       const command = 'git --no-optional-locks -c core.fsmonitor=false status --short --branch -- .';
       return {
@@ -209,7 +211,10 @@ export function createLocalTools({ run, platform = process.platform }) {
         execute: async signal => {
           if (await resolveWorkspace(root) !== root) throw new BridgeError('invalid_workspace', 'The workspace moved after connecting.');
           signal.throwIfAborted();
-          return outputOf(await run({ command, workdir: root, root, signal, write: false }));
+          return outputOf(await run({
+          command, workdir: root, root, signal, write: false,
+          ...(sandboxMode ? { sandboxMode } : {}),
+        }));
         },
       };
     }
@@ -246,7 +251,10 @@ export function createLocalTools({ run, platform = process.platform }) {
           throw new BridgeError('invalid_test_directory', 'The test manifest is no longer a file.');
         }
         signal.throwIfAborted();
-        return outputOf(await run({ command, workdir: directory, root, signal, write: true }));
+        return outputOf(await run({
+          command, workdir: directory, root, signal, write: true,
+          ...(sandboxMode ? { sandboxMode } : {}),
+        }));
       },
     };
   };

@@ -472,14 +472,14 @@ test('approval and sandbox policies call prefs, with a confirmation gate for ful
   sandbox.props.onChange({ target: { value: 'danger-full-access' } });
   view = panel.render();
   assert.equal(panel.calls.filter(call => call.action === 'prefs').length, 1);
-  assert.ok(containsText(view, 'Allow full disk writes?'));
+  assert.ok(containsText(view, 'Allow cross-sandbox access?'));
   byText(view, 'Allow').props.onClick();
   view = await settle(panel, 1);
   assert.deepEqual(panel.calls.filter(call => call.action === 'prefs').at(-1).body, { sandbox: 'danger-full-access' });
-  assert.equal(find(view, element => element.props?.['aria-label'] === 'Allow full disk writes?'), undefined);
+  assert.equal(find(view, element => element.props?.['aria-label'] === 'Allow cross-sandbox access?'), undefined);
 });
 
-test('native connections show the approval dropdown as ask/auto and hide full-access sandboxing', async () => {
+test('native connections show the approval dropdown as ask/auto and list the host sandbox options', async () => {
   const panel = createPanel(() => success, { translations: true });
   panel.update({
     ...connection,
@@ -500,6 +500,35 @@ test('native connections show the approval dropdown as ask/auto and hide full-ac
   const autoView = await settle(panel, 1);
   const autoApproval = find(autoView, element => element.type === 'select' && element.props['aria-label'] === 'Approval');
   assert.equal(autoApproval.props.value, 'auto');
+});
+
+test('native connections offer the cross-sandbox mode and confirm before widening local tools', async () => {
+  const panel = createPanel((action, body) => (action === 'prefs'
+    ? jsonResponse({
+      ok: true,
+      approvalPolicy: 'never',
+      sandbox: typeof body.sandbox === 'string' ? body.sandbox : 'workspace-write',
+      autoApprove: false,
+    })
+    : success), { translations: true });
+  panel.update({
+    ...connection,
+    binding: { ...connection.binding, native: true },
+    capabilities: { native: true, approvalPolicies: ['never'], sandboxes: ['workspace-write', 'danger-full-access'] },
+    settings: { connections: [], autoApprove: false },
+  });
+  let view = await settle(panel, 1);
+  const sandboxSelect = () => find(view, element => element.type === 'select' && element.props['aria-label'] === 'Sandbox');
+  assert.deepEqual(findAll(sandboxSelect(), element => element.type === 'option').map(option => option.props.value),
+    ['workspace-write', 'danger-full-access']);
+
+  sandboxSelect().props.onChange({ target: { value: 'danger-full-access' } });
+  view = panel.render();
+  assert.ok(containsText(view, 'Allow cross-sandbox access?'));
+  byText(view, 'Allow').props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'prefs').at(-1).body, { sandbox: 'danger-full-access' });
+  assert.equal(sandboxSelect().props.value, 'danger-full-access');
 });
 
 test('reconnecting shows an attempt banner with retry and stop controls', async () => {
