@@ -968,10 +968,12 @@ test('keeps retrying after a failed reconnect attempt', async t => {
   });
   await bridge.connect({ alias: 'codex-vps', workspace: root });
   transports[0].close(new Error('ssh reset'));
-  await new Promise(resolve => setTimeout(resolve, 120));
+  // Wait for the converged state instead of sleeping: a retry attempt may be in flight
+  // when the timer fires (status 'connecting'), especially on slower Windows runners.
+  await until(bridge, snapshot => snapshot.status === 'reconnecting'
+    && snapshot.reconnect && snapshot.reconnect.attempt >= 2);
   const state = bridge.snapshot();
   assert.ok(attempts >= 2, 'a reconnect attempt was made');
-  assert.equal(state.status, 'reconnecting');
   assert.ok(state.reconnect && state.reconnect.attempt >= 2);
 });
 
