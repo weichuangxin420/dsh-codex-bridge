@@ -1197,7 +1197,7 @@ test('assistant messages render safe Markdown blocks and inline formatting', () 
   assert.ok(containsText(tree, 'relative'));
 });
 
-test('reasoning starts expanded and auto-collapses with a duration once completed', async () => {
+test('reasoning streams expanded and the latest finished block stays expanded until collapsed', async () => {
   const panel = createPanel(() => success, { translations: true });
   panel.update({
     ...connection,
@@ -1219,16 +1219,16 @@ test('reasoning starts expanded and auto-collapses with a duration once complete
   row = find(view, element => element.props?.item?.id === 'r1');
   tree = row.type(row.props);
   assert.equal(tree.props['data-running'], 'false');
-  assert.equal(tree.props.open, undefined);
+  assert.equal(tree.props.open, true);
   assert.ok(containsText(tree, 'Thought for 1s'));
+  assert.ok(containsText(tree, 'Reading the project first.'));
 
-  // Clicking the summary expands the completed reasoning block again.
+  // Clicking the summary collapses it again.
   find(tree, element => element.type === 'summary').props.onClick({ preventDefault() {} });
   view = panel.render();
   row = find(view, element => element.props?.item?.id === 'r1');
   tree = row.type(row.props);
-  assert.equal(tree.props.open, true);
-  assert.ok(containsText(tree, 'Reading the project first.'));
+  assert.equal(tree.props.open, undefined);
 });
 
 test('the panel shows a thinking placeholder until the assistant starts streaming', async () => {
@@ -1386,6 +1386,42 @@ test('new connections default to native Codex tools', async () => {
   assert.equal(compat.calls.filter(call => call.action === 'connect').at(-1).body.native, false);
 });
 
+test('a retrying codex error never becomes a sticky banner', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection, busy: true,
+    error: { code: 'codex_error', detail: 'Reconnecting... 5/5', willRetry: true },
+  });
+  let view = await settle(panel, 1);
+  assert.equal(byClass(view, 'dshcb-error'), undefined);
+
+  panel.update({ ...connection, busy: true, error: { code: 'codex_error', detail: 'fatal problem' } });
+  view = await settle(panel, 1);
+  assert.ok(containsText(byClass(view, 'dshcb-error'), 'fatal problem'));
+});
+
+test('finished command details stay collapsed until expanded', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection,
+    items: [{
+      id: 't1', kind: 'tool', name: 'native_command', status: 'completed', command: 'npm test',
+      output: JSON.stringify({ stdout: 'ok', exitCode: 0 }),
+    }],
+  });
+  let view = await settle(panel, 1);
+  const finished = find(view, element => element.props?.item?.id === 't1');
+  assert.equal(byClass(finished.type(finished.props), 'dshcb-tool-details').props.open, undefined);
+
+  panel.update({
+    ...connection,
+    items: [{ id: 't2', kind: 'tool', name: 'native_command', status: 'running', command: 'npm test' }],
+  });
+  view = await settle(panel, 1);
+  const running = find(view, element => element.props?.item?.id === 't2');
+  assert.equal(byClass(running.type(running.props), 'dshcb-tool-details').props.open, true);
+});
+
 test('tool cards show approval actions and the auto-approved badge', () => {
   const panel = createPanel(() => success, { translations: true });
   panel.update({
@@ -1521,8 +1557,8 @@ test('steering adds the message to the running turn instead of stopping it', asy
   panel.update({ ...connection, busy: false, capabilities: { steer: true } });
   view = await settle(panel, 2);
   assert.equal(panel.calls.filter(call => call.action === 'send').length, 0);
-  // The gesture resets to the default queue mode once the turn is over.
-  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
+  // The gesture only lives while a turn is running, and resets to queue afterwards.
+  assert.equal(byAria(view, 'Follow-up mode'), undefined);
 });
 
 test('@ mention suggestions load from the host and insert files, directories, and plugins', async () => {
@@ -2119,7 +2155,7 @@ test('a failed steer falls back to the queue and reports the host error', async 
   const sends = panel.calls.filter(call => call.action === 'send');
   assert.equal(sends.length, 1);
   assert.equal(sends[0].body.text, 'Steer this');
-  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
+  assert.equal(byAria(view, 'Follow-up mode'), undefined);
 });
 
 test('mention requests ignore stale out-of-order responses', async () => {
@@ -2387,15 +2423,20 @@ test('settings persist the send shortcut and follow-up default and control Enter
 
   const followUp = byAria(view, 'Follow-up default');
   assert.equal(followUp.props.value, 'queue');
-  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
+  assert.equal(byAria(view, 'Follow-up mode'), undefined);
   followUp.props.onChange({ target: { value: 'steer' } });
   view = await settle(panel, 1);
   assert.equal(JSON.parse(panel.storage.get('dshcb:settings:v1')).followUpDefault, 'steer');
-  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'true');
+  assert.equal(byAria(view, 'Follow-up mode'), undefined);
 
   panel.escape();
   view = panel.render();
   assert.equal(byClass(view, 'dshcb-settings-overlay'), undefined);
+
+  // While a turn is running the gesture reflects the saved steer default.
+  panel.update({ ...connection, busy: true, capabilities: { steer: true } });
+  view = await settle(panel, 2);
+  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'true');
 });
 
 test('desktop notifications fire only after enabling them, while hidden, when a turn ends', async () => {

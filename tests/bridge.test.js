@@ -1187,6 +1187,25 @@ test('steers the running turn and reports when no turn is active', async t => {
   await assert.rejects(() => bridge.steer('   '), { code: 'invalid_message' });
 });
 
+test('clears a retrying codex error once the stream makes progress', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  rpc.event('error', { threadId: 'thread-1', error: { message: 'Reconnecting... 5/5' }, willRetry: true });
+  assert.equal(bridge.snapshot().error.code, 'codex_error');
+  assert.equal(bridge.snapshot().error.willRetry, true);
+  rpc.event('turn/started', { threadId: 'thread-1', turn: { id: 'turn-retry' } });
+  assert.equal(bridge.snapshot().error, null);
+});
+
+test('keeps a non-retrying codex error in the snapshot', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  rpc.event('error', { threadId: 'thread-1', error: { message: 'Stream closed' } });
+  rpc.event('turn/started', { threadId: 'thread-1', turn: { id: 'turn-fatal' } });
+  assert.equal(bridge.snapshot().error.code, 'codex_error');
+  assert.equal(bridge.snapshot().error.detail, 'Stream closed');
+});
+
 test('runs a review turn and folds review-mode findings into the snapshot', async t => {
   const { bridge, server } = await setup(t, ok);
   const [rpc] = server.transports;

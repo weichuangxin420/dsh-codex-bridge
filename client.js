@@ -660,6 +660,12 @@ window.__ModuleLoader__.load({
       '.dshcb-tool{border:1px solid var(--cb-line);border-radius:13px;padding:11px 13px;font-size:12px;min-width:0;background:color-mix(in srgb,var(--dsw-alias-label-primary) 2.5%,transparent);transition:border-color .15s ease,box-shadow .15s ease;}',
       '.dshcb-tool:hover{border-color:var(--cb-line-strong);}',
       '.dshcb-tool[data-status="approval"]{border-color:color-mix(in srgb,var(--cb-accent) 40%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--cb-accent) 10%,transparent);}',
+      '.dshcb-tool-details{display:block;}',
+      '.dshcb-tool-details>summary{list-style:none;cursor:pointer;margin:0;}',
+      '.dshcb-tool-details>summary::-webkit-details-marker{display:none;}',
+      '.dshcb-tool-details[open]>summary{margin-bottom:4px;}',
+      '.dshcb-tool-body{display:flex;flex-direction:column;gap:2px;padding-top:4px;}',
+      '.dshcb-tool-output{display:flex;flex-direction:column;gap:2px;}',
       '.dshcb-tool-title{display:flex;align-items:center;gap:7px;margin-bottom:4px;min-width:0;flex-wrap:wrap;}',
       '.dshcb-tool-icon{flex:none;width:22px;height:22px;border-radius:7px;display:grid;place-items:center;color:var(--dsw-alias-label-secondary);background:var(--cb-surface-hi);}',
       '.dshcb-tool-title strong{font-size:12.5px;font-weight:600;overflow-wrap:anywhere;}',
@@ -1635,31 +1641,38 @@ window.__ModuleLoader__.load({
       else if (typeof result?.exitCode === 'number' && result.exitCode !== 0) status = 'failed';
       const active = item.status === 'running' || item.status === 'queued';
       return h('article', { className: 'dshcb-tool', 'data-status': item.status },
-        h('div', { className: 'dshcb-tool-title' },
-          h('span', { className: 'dshcb-tool-icon', 'aria-hidden': true },
-            glyph(isSubagent ? 'fork' : (toolIcons[item.name] || 'terminal'), 13)),
-          h('strong', null, title),
-          item.autoApproved === true && h('span', { className: 'dshcb-badge dshcb-badge-auto' }, t('autoApproved')),
-          agents > 0 && h('span', { className: 'dshcb-badge' }, fill(t('agentsCount'), { count: agents })),
-          h('span', { className: 'dshcb-tool-state' },
-            h('span', { className: 'dshcb-dot', 'data-status': item.status, 'aria-hidden': true }),
-            t(status)),
-          active && h('span', { className: 'dshcb-dots', 'aria-hidden': true }, h('i'), h('i'), h('i'))),
-        isCommand && item.workdir && h('div', { className: 'dshcb-tool-label' }, t('workdir')),
-        (item.workdir || item.path) && h('div', { className: 'dshcb-tool-path' }, item.workdir || item.path),
-        Number.isInteger(item.timeoutSeconds) && h('div', { className: 'dshcb-tool-label' },
-          Number.isFinite(result?.timeoutMs) && result.timeoutMs !== item.timeoutSeconds * 1000
-            ? t('effectiveTimeLimit') + ' ' + result.timeoutMs / 1000 + ' ' + t('seconds')
-            : t('timeLimit') + ' ' + item.timeoutSeconds + ' ' + t('seconds')),
-        item.command && (isCommand
-          ? h(React.Fragment, null, h('div', { className: 'dshcb-tool-label' }, t('commandText')),
-            h('pre', { className: 'dshcb-command', tabIndex: 0, 'aria-label': t('commandText') }, item.command))
-          : h('code', null, item.command)),
-        item.change && ['before', 'after'].map(side => typeof item.change[side] === 'string'
-          && h('section', { key: side }, h('div', { className: 'dshcb-tool-label' }, t(side)),
-            h('pre', { className: 'dshcb-command', tabIndex: 0, 'aria-label': t(side) },
-              item.change[side].replace(/[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu,
-                character => '\\u{' + character.codePointAt(0).toString(16) + '}')))),
+        h('details', { className: 'dshcb-tool-details', open: active ? true : undefined },
+          h('summary', { className: 'dshcb-tool-title' },
+            h('span', { className: 'dshcb-tool-icon', 'aria-hidden': true },
+              glyph(isSubagent ? 'fork' : (toolIcons[item.name] || 'terminal'), 13)),
+            h('strong', null, title),
+            item.autoApproved === true && h('span', { className: 'dshcb-badge dshcb-badge-auto' }, t('autoApproved')),
+            agents > 0 && h('span', { className: 'dshcb-badge' }, fill(t('agentsCount'), { count: agents })),
+            h('span', { className: 'dshcb-tool-state' },
+              h('span', { className: 'dshcb-dot', 'data-status': item.status, 'aria-hidden': true }),
+              t(status)),
+            active && h('span', { className: 'dshcb-dots', 'aria-hidden': true }, h('i'), h('i'), h('i'))),
+          h('div', { className: 'dshcb-tool-body' },
+            isCommand && item.workdir && h('div', { className: 'dshcb-tool-label' }, t('workdir')),
+            (item.workdir || item.path) && h('div', { className: 'dshcb-tool-path' }, item.workdir || item.path),
+            Number.isInteger(item.timeoutSeconds) && h('div', { className: 'dshcb-tool-label' },
+              Number.isFinite(result?.timeoutMs) && result.timeoutMs !== item.timeoutSeconds * 1000
+                ? t('effectiveTimeLimit') + ' ' + result.timeoutMs / 1000 + ' ' + t('seconds')
+                : t('timeLimit') + ' ' + item.timeoutSeconds + ' ' + t('seconds')),
+            item.command && (isCommand
+              ? h(React.Fragment, null, h('div', { className: 'dshcb-tool-label' }, t('commandText')),
+                h('pre', { className: 'dshcb-command', tabIndex: 0, 'aria-label': t('commandText') }, item.command))
+              : h('code', null, item.command)),
+            item.change && ['before', 'after'].map(side => typeof item.change[side] === 'string'
+              && h('section', { key: side }, h('div', { className: 'dshcb-tool-label' }, t(side)),
+                h('pre', { className: 'dshcb-command', tabIndex: 0, 'aria-label': t(side) },
+                  item.change[side].replace(/[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu,
+                    character => '\\u{' + character.codePointAt(0).toString(16) + '}')))),
+            item.progress && h('pre', { className: 'dshcb-tool-label' }, item.progress),
+            item.status === 'running' && item.liveOutput?.text && h(LiveOutput, { output: item.liveOutput, t }),
+            item.output && h('div', { className: 'dshcb-tool-output' },
+              h('div', { className: 'dshcb-tool-label' }, t('output')),
+              h(ToolOutput, { output: item.output, value: result, t })))),
         item.status === 'approval' && h('div', { className: 'dshcb-actions' },
           button(t(item.change ? 'applyChange' : 'allow'), {
             className: 'dshcb-approve', disabled,
@@ -1668,11 +1681,7 @@ window.__ModuleLoader__.load({
           button(t('deny'), {
             className: 'dshcb-ghost dshcb-reject', disabled,
             onClick: () => act('approve', { id: item.id, allow: false }),
-          })),
-        item.progress && h('pre', { className: 'dshcb-tool-label' }, item.progress),
-        item.status === 'running' && item.liveOutput?.text && h(LiveOutput, { output: item.liveOutput, t }),
-        item.output && h('details', { open: isCommand }, h('summary', null, t('output')),
-          h(ToolOutput, { output: item.output, value: result, t })));
+          })));
     }
 
     function MessageRow({ item, t, streaming }) {
@@ -1892,7 +1901,9 @@ window.__ModuleLoader__.load({
       const failure = error || snapshot?.error || null;
       const reconnectFailure = Boolean(failure && failure.code === 'reconnect_failed'
         && (state === 'disconnected' || state === null));
-      const notice = streamError ? t('streamError') : (reconnectFailure ? '' : errorText(t, failure));
+      const retryTransient = Boolean(failure && failure.code === 'codex_error' && failure.willRetry === true);
+      const notice = streamError ? t('streamError')
+        : (reconnectFailure || retryTransient ? '' : errorText(t, failure));
       const errorHint = failure?.hint || '';
       const errorDetail = typeof failure?.detail === 'string' ? failure.detail : '';
       const binding = snapshot?.binding;
@@ -4094,6 +4105,12 @@ window.__ModuleLoader__.load({
           || (last.kind === 'reasoning' && last.status === 'running')
           || (last.kind === 'tool' && ['running', 'queued', 'approval'].includes(last.status))));
         const waiting = busy && !live;
+        const lastReasoningId = (() => {
+          for (let index = items.length - 1; index >= 0; index -= 1) {
+            if (items[index]?.kind === 'reasoning') return items[index].id;
+          }
+          return null;
+        })();
         const isHistory = item => historyLoading
           || (typeof item?.id === 'string' && historyIds.current.has(item.id));
         return h('div', { className: 'dshcb-feed', 'aria-label': t('panel') },
@@ -4110,10 +4127,11 @@ window.__ModuleLoader__.load({
             } else if (item.kind === 'reasoning') {
               child = h(ReasoningRow, {
                 item, t,
-                open: openReasoning[item.id] === true,
+                open: openReasoning[item.id] ?? item.id === lastReasoningId,
                 elapsed: reasoningElapsed[item.id],
                 onToggle: () => setOpenReasoning(current => ({
-                  ...current, [item.id]: !(current[item.id] === true),
+                  ...current,
+                  [item.id]: !(current[item.id] ?? item.id === lastReasoningId),
                 })),
               });
             } else if (item.kind === 'user' && !String(item.text ?? '').trim()) {
@@ -4439,16 +4457,12 @@ window.__ModuleLoader__.load({
                   disabled: controlBusy || isBusy('send'),
                   onClick: () => fileInput.current?.click(),
                 }),
-                button(null, {
+                busy && steerSupported && button(null, {
                   className: 'dshcb-tool-toggle', icon: 'hand',
-                  title: !steerSupported ? t('followUpQueueHelp') : busy
-                    ? t(followUpMode === 'steer' ? 'followUpSteerHelp' : 'followUpQueueHelp')
-                    : t('followUpIdleHelp'),
+                  title: t(followUpMode === 'steer' ? 'followUpSteerHelp' : 'followUpQueueHelp'),
                   'aria-label': t('followUpMode'),
                   'aria-pressed': followUpMode === 'steer' ? 'true' : 'false',
                   'data-mode': followUpMode,
-                  'data-idle': busy ? 'false' : 'true',
-                  disabled: !steerSupported,
                   onClick: () => setFollowUpMode(mode => (mode === 'steer' ? 'queue' : 'steer')),
                 })),
               h('div', { className: 'dshcb-compose-spacer' }),

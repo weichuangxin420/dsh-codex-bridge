@@ -540,7 +540,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.3' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.4' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
@@ -1719,6 +1719,11 @@ export class CodexBridge {
       const detail = typeof params.message === 'string' && params.message ? params.message : 'Codex reported a warning.';
       this.#notice('codex_warning', detail.slice(0, 1600));
       return;
+    }
+    // A `willRetry` error means Codex is reconnecting its own stream; any later event on this
+    // connection proves the retry succeeded, so the transient banner must not stick around.
+    if (this.error?.code === 'codex_error' && this.error.willRetry === true) {
+      this.error = null;
     }
     const turn = this.#turn;
     if (turn?.connection !== connection) return;
