@@ -65,13 +65,25 @@ test('a blocked SSH writer cannot accumulate an unbounded queue', async () => {
   });
   let error;
   const rpc = new JsonlRpc(handle, { close: closed => { error = closed; } });
-  const params = { data: 'x'.repeat(1_100_000) };
+  const params = { data: 'x'.repeat(12_000_000) };
   const first = rpc.request('first', params);
   const second = rpc.request('second', params);
+  const third = rpc.request('third', params);
   await Promise.all([
     assert.rejects(first, { code: 'rpc_backpressure' }),
     assert.rejects(second, { code: 'rpc_backpressure' }),
+    assert.rejects(third, { code: 'rpc_backpressure' }),
   ]);
+  assert.equal(error.code, 'rpc_backpressure');
+});
+
+test('a single oversized message is rejected instead of filling the queue', async () => {
+  const { handle } = pipe();
+  handle.stdin.end();
+  handle.stdin = new Writable({ write() {} });
+  let error;
+  const rpc = new JsonlRpc(handle, { close: closed => { error = closed; } });
+  await assert.rejects(rpc.request('huge', { data: 'x'.repeat(17_000_000) }), { code: 'rpc_backpressure' });
   assert.equal(error.code, 'rpc_backpressure');
 });
 

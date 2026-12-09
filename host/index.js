@@ -77,7 +77,14 @@ async function action(bridge, actionName, request) {
       case 'mcp': result = { servers: await bridge.mcpServers() }; break;
       case 'mentions': result = await bridge.mentionEntries(body); break;
       case 'directories': result = await bridge.listDirectories(body); break;
-      case 'send': result = await bridge.send(body.text, body.images); break;
+      case 'send': result = await bridge.send(body.text, body.images, body.files); break;
+      case 'steer': result = await bridge.steer(body.text); break;
+      case 'review': result = await bridge.review(body); break;
+      case 'goal': result = await bridge.goal(body); break;
+      case 'answer': result = bridge.answer(body); break;
+      case 'changes': result = await bridge.changes(body); break;
+      case 'worktrees': result = await bridge.worktrees(body); break;
+      case 'branches': result = await bridge.branches(); break;
       case 'stop': await bridge.stop(); break;
       case 'approve': bridge.decide(body.id, body.allow); break;
       case 'refresh': result = await bridge.refreshMeta(); break;
@@ -99,7 +106,7 @@ async function action(bridge, actionName, request) {
   }
 }
 
-export async function runLocalShell(shell, { command, workdir, root, write, signal, timeoutMs, trustWorkspaceGit = !write, onOutput, onChunk }) {
+export async function runLocalShell(shell, { command, workdir, root, write, signal, timeoutMs, stdoutMaxBytes, trustWorkspaceGit = !write, onOutput, onChunk }) {
   if (!shell.sandboxMode) {
     throw new BridgeError('sandbox_unavailable', 'Enable a sandbox-capable shell in this DSH profile.');
   }
@@ -107,7 +114,7 @@ export async function runLocalShell(shell, { command, workdir, root, write, sign
   const spec = shell.resolve({
     command, workdir, signal,
     timeoutMs: timeoutMs ?? (write ? 180_000 : 15_000),
-    stdoutMaxBytes: 24 * 1024,
+    stdoutMaxBytes: stdoutMaxBytes ?? 24 * 1024,
     // A restricted Windows token can see the selected workspace as owned by another group.
     env: {
       GIT_CONFIG_COUNT: trustWorkspaceGit ? '1' : '0',
@@ -166,6 +173,7 @@ export async function apply(ctx) {
     store,
     saved: await store.load(),
     subprocess: ctx.subprocess,
+    runShell: options => runLocalShell(ctx.shell, options),
     connect: (alias, root, signal, callbacks) => connectSsh(ctx.subprocess, alias, root, signal, callbacks),
     connectNative: async (alias, root, signal, callbacks) => {
       const executor = await openNativeExecutor({ root, prepare, approve: callbacks.approve, signal });
@@ -193,7 +201,8 @@ export async function apply(ctx) {
     path: BASE + '/events', methods: ['GET'], requestBody: 'buffered',
     fetch: request => Promise.resolve(stateEvents(bridge, AbortSignal.any([request.signal, lifetime.signal]))),
   }));
-  for (const key of ['connect', 'disconnect', 'send', 'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget',
+  for (const key of ['connect', 'disconnect', 'send', 'steer', 'review', 'goal', 'answer', 'changes', 'worktrees', 'branches',
+    'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget',
     'probe', 'prefs', 'compact', 'fork', 'thread', 'archive', 'unarchive', 'rename', 'delete', 'mcp', 'mentions', 'directories']) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: BASE + '/' + key, methods: ['POST'], requestBody: 'buffered',

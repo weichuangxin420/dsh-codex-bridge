@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-从 DeepSeek Harness Desktop 的「Codex」面板使用 SSH 主机上的 Codex。模型会话由 SSH 主机运行，项目命令和文件改动由本机 DSH 处理。面板还支持图片附件、审批与沙箱策略、斜杠命令、自动重连，并显示 MCP 服务器状态。
+从 DeepSeek Harness Desktop 的「Codex」面板使用 SSH 主机上的 Codex。模型会话由 SSH 主机运行，项目命令和文件改动由本机 DSH 处理。面板还支持图片与文本附件、审批与沙箱策略、斜杠命令、真正的回合内引导、原生代码审查、会话级目标、Git 改动抽屉、Git 工作树、历史回放、自动重连，并显示 MCP 服务器状态。
 
 ## 使用前准备
 
@@ -36,7 +36,7 @@ ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes codex-vps codex --version
 - 原生 `apply_patch` 使用 DSH 的工作区文件系统。UTF-8 文本文件读写上限为 64 KiB，受保护路径和链接不可访问。面板展示写入前后的完整文本，新建目录和删除文件也需要逐项批准。涉及多个路径的补丁，如果后续操作被拒绝，已经批准并写入的改动会保留。
 - 「停止本轮」会撤销待处理的审批、取消正在运行的本机命令，并请 Codex 中断本轮。会话中的文本和工具结果会发送给 SSH 主机。所选工作区和近期对话保存在本机 DSH profile 中。
 
-面板会保存最近连接的主机和工作区，方便一键重连。打开面板时若主机尚未连接，会自动用最近一次使用的配置连接，有保存的会话时直接恢复；只有从未保存过连接、或自动连接失败时，才会停在连接卡片。已连接时可以直接切换 Codex 模型和推理档位，查看计划、思考过程、Token 用量和账号额度窗口。「历史会话」显示本插件为当前 SSH 主机、本机工作区和执行模式记录的会话，其中的「MCP 服务器」区块列出已连接 Codex 报告的 MCP 服务器。升级时会保留已保存的当前会话。所选模型、推理档位和最近的连接都保存在本机 DSH profile 中。
+面板会保存最近连接的主机和工作区，方便一键重连。打开面板时若主机尚未连接，会自动用最近一次使用的配置连接，有保存的会话时直接恢复；只有从未保存过连接、或自动连接失败时，才会停在连接卡片。重连会立即恢复本地保存的会话记录；打开已保存的其他会话时，会回放该会话在主机上的近期历史（见「历史回放」）。已连接时可以直接切换 Codex 模型和推理档位，查看计划、思考过程、Token 用量和账号额度窗口。「历史会话」显示本插件为当前 SSH 主机、本机工作区和执行模式记录的会话，其中的「MCP 服务器」区块列出已连接 Codex 报告的 MCP 服务器。升级时会保留已保存的当前会话。所选模型、推理档位和最近的连接都保存在本机 DSH profile 中。
 
 Codex 的回复按 Markdown 渲染（标题、列表、链接、围栏代码块；仅 `http` 和 `https` 链接可点击），思考过程流式显示在可折叠区块中并标注耗时，等待首个 token 时显示加载状态。本机工具调用保持为紧凑卡片，展示命令、文件 diff 以及实时或最终输出。
 
@@ -48,9 +48,11 @@ Codex 的回复按 Markdown 渲染（标题、列表、链接、围栏代码块�
 
 连接卡片上的「测试连接」会检查 SSH 主机是否可达、Codex 是否已安装并登录，结果显示 Codex 版本和登录状态（如 `✓ codex 0.173.0 · 已登录`），失败时显示原因。已保存的连接也可以运行同样的检查。
 
-### 发送图片
+### 附件：图片与文本文件
 
-可以用三种方式给消息添加图片：从剪贴板粘贴（Windows 按 Ctrl+V，macOS 按 Cmd+V）、把图片文件拖进输入区，或点「添加图片」按钮选择文件。支持 PNG、JPEG、WebP 和 GIF 格式。每条消息最多 4 张图片，单张不超过 4 MB，总计不超过 10 MB；文件不是图片、图片过大或超过 4 张时，面板会给出说明。选中的图片以标签形式显示文件名和大小，发送前可逐张移除。只发图片、不写文字也可以。会话中的图片在本次会话内显示为缩略图，点击可在面板内放大，再次点击或按 Esc 关闭；重启后缩略图会变成带文件名的占位标签，因为图片数据不落盘。
+可以用三种方式给消息添加图片：从剪贴板粘贴（Windows 按 Ctrl+V，macOS 按 Cmd+V）、把图片文件拖进输入区，或点「添加图片」按钮选择文件。支持 PNG、JPEG、WebP 和 GIF 格式，面板会校验图片类型和解码后的实际大小。每条消息最多 4 张图片，单张不超过 4 MB，总计不超过 10 MB；文件不是图片、图片过大或超过 4 张时，面板会给出说明。选中的图片以标签形式显示文件名和大小，发送前可逐张移除。只发图片、不写文字也可以。会话中的图片在本次会话内显示为缩略图，点击可在面板内放大，再次点击或按 Esc 关闭；重启后缩略图会变成带文件名的占位标签，因为图片数据不落盘。
+
+「添加文件」按钮（以及把非图片文件拖进输入区）还支持纯文本文件：最多 5 个，单个不超过 256 KB，总计不超过 1 MB。面板按文本读取并拒绝二进制内容。文本附件以围栏代码块写入本轮的 turn input，会话中只显示带文件名和大小的标签，用户消息里记录的是文件名和大小。二进制文件或超出限制的文件会在发送前被拒绝并给出说明；只添加附件、不写文字也可以发送。
 
 ### 审批与沙箱策略
 
@@ -67,7 +69,86 @@ Codex 的回复按 Markdown 渲染（标题、列表、链接、围栏代码块�
 
 ### 输入框、引用与后续消息
 
-输入框是一个圆角整体。输入提示词后按 **Enter** 发送，**Shift+Enter** 换行，输入法组合过程中的 Enter 不会误发送。回合运行中，输入框为空时圆形发送按钮会变成**停止**按钮；此时输入的内容会进入排队——输入框上方显示「排队中」条目，可点取消，手形按钮可在**排队**（本轮结束后发送，默认）和**引导**（先停止当前回合再发送）之间切换。输入 **@** 打开引用面板：搜索工作区中的文件和目录，并列出已连接的 MCP 插件，选择文件会插入相对路径。输入框工具条上的模型标签显示当前模型与推理档位，点击可切换模型。草稿按会话保存在浏览器中。
+输入框是一个圆角整体。输入提示词后按 **Enter** 发送，**Shift+Enter** 换行，输入法组合过程中的 Enter 不会误发送；发送快捷键可在「设置」中修改。回合运行中，输入框为空时圆形发送按钮会变成**停止**按钮。此时输入的内容由手形按钮决定是排队还是引导：
+
+- **排队**（默认）在本轮结束后发送。排队消息显示为输入框上方的标签，可点取消。
+- **引导**通过 `turn/steer` 把文字加入正在运行的回合；它会立即显示为带引导标记的用户消息，Codex 无需等本轮结束即可处理。
+
+引导要求当前回合已经启动。若连接的 Codex 不支持引导，面板会回退到排队并说明原因；带附件的后续消息始终走排队。这是真正的回合内引导协议，不再是旧版「先停止再排队」的模拟。输入框工具条上的模型标签显示当前模型与推理档位，点击可切换模型。草稿按会话保存在浏览器中。
+
+### 引用
+
+在输入框输入 **@** 打开引用面板，输入内容会实时过滤，结果按类型分组。只输入 `@`、还未输入字符时不会发起查询。
+
+- 文件与目录来自以工作区为根的 `fuzzyFileSearch`。选择后插入带 `@` 前缀的工作区相对路径（含空格时加引号，目录末尾带 `/`）。
+- 技能来自 `skills/list`，插入为 `$名称`。
+- 应用来自 `app/installed`，插入为 `@名称`。
+- 插件来自 `plugin/installed`，插入为 `@名称`。
+- 分支来自本地分支缓存（最多每 30 秒刷新一次），插入为 `@名称`。
+
+某个来源失败时会静默跳过：面板保留已加载的其他结果，宿主在部分来源不可用时返回 `partial`。文件候选还会回退到桥接器自己的工作区遍历。引用查询特意使用 `app/installed` 和 `plugin/installed`，而不是 `app/list` 或 `plugin/list`：完整列表可能超过 2 MB 的 RPC 帧上限，导致连接断开。
+
+### 目标
+
+每个 Codex 会话可以带一个目标。目标包含 `objective`、状态（`active`、`paused` 或 `complete`）、可选的 `tokenBudget`，以及进度计数 `tokensUsed` 和 `timeUsedSeconds`。面板在连接后读取一次目标，并缓存在 `snapshot.goal`；Codex 的 `thread/goal/updated` 通知会让它保持最新。目标处于活动状态时，输入框工具条会显示「目标」标签；打开后可查看目标内容、状态和 Token 进度，也可以清除目标。对应的宿主 action 是 `goal`：
+
+- `act('goal',{action:'get'})` 刷新当前会话的目标。
+- `act('goal',{action:'set',objective,status?,tokenBudget?})` 设置或更新目标。
+- `act('goal',{action:'clear'})` 删除目标。
+
+目标按会话隔离；切换会话时显示该会话自己的目标。
+
+### 代码审查
+
+输入 `/review` 对当前工作区启动原生 Codex 审查。面板调用宿主的 `review` action，它用以下三种目标之一发送 `review/start`：
+
+- `{type:'uncommittedChanges'}`：默认，审查已暂存、未暂存和未跟踪的改动。
+- `{type:'baseBranch',branch}`：传入 `branch`，审查相对某个基线分支的改动。
+- `{type:'commit',sha,title?}`：传入 `sha`（可选标题），审查某个提交。
+
+在非 native 模式下，Codex 运行在 SSH 宿主上，看不到桌面工作区，因此宿主会抓取本地 `git status` 与 `git diff HEAD`，以 `custom` 目标发给 Codex 审查；native 模式下 Codex 用自己的工具直接审查工作区。
+
+审查进行中，会话上方显示「Codex 正在审查…」横幅。Codex 退出审查模式后，`snapshot.review.state` 变为 `complete`，面板显示审查报告：当前 App Server 版本以 Markdown 文本返回报告（作为摘要显示，最多 4,000 字符），只有服务端提供结构化发现时才会渲染发现卡片（严重级别徽标、标题、正文和 `path:line`，最多 40 条）。如果本轮结束或失败时没有审查结果，审查仍会以 `complete` 收尾并给出说明性摘要，同时在会话中追加一条灰色提示。Codex 上报的当前回合 diff 也会暴露为 `snapshot.diff`（尾部最多保留 400,000 字符）。
+
+### 改动与审查抽屉
+
+标题栏的「改动」按钮显示当前分支和变更文件数。打开后可检查工作区：
+
+- 已暂存、未暂存和未跟踪的路径，以及当前分支的相对领先/落后提交数。
+- 单个文件的统一 diff 预览，可切换已暂存或未暂存一侧；预览最多 200,000 字节，超出时标记为已截断。
+- **暂存**、**取消暂存**、**全部暂存**、**全部取消暂存** 和 **还原** 操作。未跟踪文件不能还原，因为还原只恢复已被 Git 跟踪的文件。
+- 重新读取 `git status` 的刷新操作，以及启动审查的快捷入口。
+
+抽屉需要 `capabilities.changes`，也就是需要宿主 Shell；本机 Shell 不可用时，面板会说明改动功能已禁用。对应的宿主 action 是 `changes`：
+
+| 请求体 | 结果 |
+| --- | --- |
+| `{op:'status'}` | `{status:{branch,ahead,behind,clean,staged,unstaged,untracked}}` |
+| `{op:'diff',path,staged?}` | `{diff:{patch,truncated}}` |
+| `{op:'stage'\|'unstage'\|'revert',path}` | `{ok:true}` |
+| `{op:'stageAll'\|'unstageAll',paths?}` | `{ok:true}` |
+
+改动操作使用以下错误码：
+
+| 错误码 | 含义 |
+| --- | --- |
+| `invalid_workspace` | 工作区缺失，或不是绝对路径的目录。 |
+| `invalid_path` | 路径是绝对路径、为空、包含 `..`，或存在其他安全问题。 |
+| `invalid_action` | 请求的改动操作不是受支持的操作之一。 |
+| `invalid_request` | 请求体格式错误，或缺少 `path` 等必需字段。 |
+| `not_tracked` | 对 Git 未跟踪的文件请求了还原。 |
+| `git_failed` | Git 已运行但以错误结束，消息中带有 stderr 详情。 |
+| `no_head` | 仓库还没有第一次提交，因此无法取消暂存。 |
+
+### 工作树
+
+Git 工作树让 Codex 在隔离的分支上工作，而不影响主检出。对应的宿主 action 是 `worktrees`：
+
+- `act('worktrees',{op:'list'})` 返回每个工作树的路径、分支、HEAD，以及它是否为当前工作树。
+- `act('worktrees',{op:'create',name})` 在 `<workspace>/.codex/worktrees/<name>` 创建工作树，并新建分支 `codex/<name>`。名称需匹配 `[a-z0-9][a-z0-9._-]{0,40}`。创建成功后，插件会把 `.codex/` 幂等写入 `.git/info/exclude`，因此工作树不会在主检出中显示为未跟踪文件。
+- `act('worktrees',{op:'remove',path,force?})` 移除 Git 为当前工作区报告的工作树。主工作区不能移除；`force` 用于移除带有本地改动的工作树。通常的目标是在这里创建的工作树。
+
+`act('branches')` 列出本地分支并标记当前分支，「工作树」面板用这些 action 创建工作树并移除自己创建的工作树。工作树功能需要 `capabilities.changes`（宿主 Shell）。
 
 ### 工作空间管理
 
@@ -81,29 +162,101 @@ Codex 的回复按 Markdown 渲染（标题、列表、链接、围栏代码块�
 - `/status`：打开「会话状态」浮层，显示已登录账号、5 小时和本周额度、Token 与上下文占用、会话 ID 和模型、当前策略，以及连接的主机别名和工作区。按 Esc 或点击浮层外部关闭。
 - `/help`：以系统提示列出可用命令。
 - `/new`：开始新会话。
+- `/review`：对未提交的改动启动原生代码审查。
 
-只有匹配到的命令会被拦截，其余文本（包括未匹配的 `/` 输入）仍作为普通消息发给 Codex。命令结果、上下文压缩完成和 Fork 成功等系统提示以会话中的灰色条目显示。
+只有匹配到的命令会被拦截，其余文本（包括未匹配的 `/` 输入）仍作为普通消息发给 Codex。命令结果、上下文压缩完成、Fork 成功和审查完成等系统提示以会话中的灰色条目显示。
+
+### 历史回放
+
+重连时，或打开已保存的会话时，面板会自动回放近期记录：消息、思考过程、工具调用（命令、补丁、MCP 调用、联网搜索和子代理活动）、图片和压缩提示。回放最多保留最近 160 条；条目更多时 `snapshot.history.truncated` 为 true，表示当前只是部分回放。会话加载期间，消息区显示「正在加载历史消息…」，加载完成后滚动到最新消息；回放的条目不会像实时输出那样播放动画。
+
+临时断线后的重连会立即恢复本地保存的记录；打开另一个已保存会话时，会从 Codex 主机读取该会话的近期条目。宿主通过分页的 `thread/items/list` 读取历史，而不是带 `includeTurns` 的 `thread/read`，因为过大的 `includeTurns` 响应会超过 2 MB 的 RPC 帧上限并断开连接。如果 Codex 未实现 `thread/items/list`，历史回放会以空列表开始，而不会导致连接失败。
+
+### 输入请求
+
+Codex 可以在回合进行中请求用户输入。待处理的请求暴露为 `snapshot.inputRequest`，并在面板中显示为弹窗；同一时间只有一个请求，新请求会取消前一个。
+
+- `type:'toolInput'`：来自 `item/tool/requestUserInput`，包含最多 8 个问题。每个问题可有选项、自由回答（`isOther`）和密文标记（`isSecret`）。面板收集答案后调用 `act('answer',{id,answers})`，其中 `answers` 把问题 id 映射为字符串或字符串数组。
+- `type:'mcpElicitation'`：来自 `mcpServer/elicitation/request`，由 `serverName` 标识 MCP 服务器。面板提供**接受**、**拒绝**和**取消**，调用 `act('answer',{id,action:'accept'|'decline'|'cancel',content?})`；接受时 `content` 会原样传回。
+
+未回答的请求会在 15 分钟后自动关闭：工具输入以空答案结束，MCP elicitation 按拒绝处理。回合结束时也会取消待处理请求。答案在宿主端会经过校验和截断。
+
+### 桌面通知与设置
+
+标题栏的齿轮按钮打开「设置」，其中包含以下显示偏好：
+
+- **发送快捷键**：**Enter 发送**（Shift+Enter 换行）或 **Cmd/Ctrl+Enter 发送**。
+- **跟进默认方式**：**排队**或**引导**。只有当连接的主机声明 `capabilities.steer` 时才会使用引导，否则后续消息保持排队。
+- **桌面通知**：开启后，面板在后台时回合结束会发送系统通知。开启时会向浏览器请求通知权限；无法获取权限或被拒绝时，该选项会禁用并说明原因。`Notification.permission` 缺省时按未授权处理。
+
+这些偏好保存在面板的本地设置中（`dshcb:settings:v1`），重连和重启后仍然有效；它们只影响显示，不会改变宿主端的连接列表。
 
 ### 断线重连
 
-连接中断后，面板会自动重试。顶部显示黄色「连接中断，正在重连…」横幅，说明当前是第几次尝试、最多尝试几次，以及下次重试前的等待秒数；「立即重试」马上用相同的主机和工作区重连，「停止重连」则断开连接。所有尝试都失败后，横幅变为红色并显示「重连失败」，同时提供重试按钮。重连会恢复同一主机和工作区已保存的会话。
+连接中断后，面板会自动重试。顶部显示黄色「连接中断，正在重连…」横幅，说明当前是第几次尝试、最多尝试几次，以及下次重试前的等待秒数；「立即重试」马上用相同的主机和工作区重连，「停止重连」则断开连接。所有尝试都失败后，横幅变为红色并显示「重连失败」，同时提供重试按钮。重连会恢复同一主机和工作区已保存的会话，并立即恢复本地保存的记录。
 
 ### 历史会话操作
 
-打开「历史会话」，把鼠标移到某条会话上，通过「更多操作」（⋯）菜单可以内联重命名、Fork、归档或取消归档，以及二次确认后删除。Fork 后的会话会成为当前会话，已归档的会话带有「已归档」标记，删除操作无法撤销；当前打开的会话不能删除，需要先切换到其他会话。每次操作后列表都会刷新，当前会话保持高亮。
+打开「历史会话」，把鼠标移到某条会话上，通过「更多操作」（⋯）菜单可以内联重命名、Fork、归档或取消归档，以及二次确认后删除。Fork 会调用宿主的 `fork` action，在 Codex 中排除已有回合并分叉当前会话，新会话成为当前会话。已归档的会话带有「已归档」标记，删除操作无法撤销；当前打开的会话不能删除，需要先切换到其他会话。每次操作后列表都会刷新，当前会话保持高亮。
 
 ### MCP 服务器
 
 「历史会话」抽屉中的「MCP 服务器」区块列出 Codex 报告的 MCP 服务器。每条显示状态点（「就绪」「错误」或「未连接」）、服务器名称、工具数量，以及 Codex 提供时的认证状态。点「刷新 MCP 服务器」可重新查询；区块会按情况显示加载中、空列表或加载失败状态。
 
+### 能力字段
+
+宿主通过 `snapshot.capabilities` 告诉面板当前会话支持哪些能力：
+
+| 字段 | 含义 |
+| --- | --- |
+| `native` | 当前会话是否使用 Codex 原生工具（`exec_command` 和 `apply_patch`），而不是 DSH 动态工具。 |
+| `approvalPolicies` | 当前连接允许的审批策略：兼容模式为 `untrusted`、`on-request`、`never`；原生模式只有 `never`。 |
+| `sandboxes` | 当前连接允许的沙箱模式：兼容模式为 `read-only`、`workspace-write`、`danger-full-access`；原生模式只有 `workspace-write`。 |
+| `slash` | 已连接宿主声明的斜杠命令 ID：`compact`、`status`、`help`、`new`、`review`、`goal`。 |
+| `steer` | 是否可以用 `turn/steer` 引导运行中的回合。 |
+| `changes` | 是否可以使用 Git 状态、diff、暂存/取消暂存/还原以及工作树操作；需要已连接的工作区和宿主 Shell。 |
+
+## 协议兼容性
+
+本插件已在 Linux VPS 上按 Codex CLI **0.173.0** 的 App Server v2 协议实测。其他版本缺少可选方法时会平稳降级：当 Codex 对请求返回 JSON-RPC `-32601`（找不到方法）时，引导、审查、目标更新、Fork 和压缩会分别报出对应的 `*_failed` 错误，历史回放则以空列表开始，而不会关闭连接。
+
+以下服务器发起的请求会被显式处理：
+
+| Codex 请求 | 面板处理 |
+| --- | --- |
+| `item/commandExecution/requestApproval` | 在 App Server 层拒绝。这里 Codex 不直接执行本机命令；命令由 DSH 在其 Shell 沙箱中运行，并使用 DSH 自己的审批卡。 |
+| `item/fileChange/requestApproval` | 同样在 App Server 层拒绝；文件改动由 DSH 应用，并使用 DSH 自己的审批卡。 |
+| `item/permissions/requestApproval` | 在会话中显示为审批卡；开启「自动批准」时直接批准。 |
+| `item/tool/requestUserInput` | 显示为多问题输入弹窗（`snapshot.inputRequest`，类型 `toolInput`）。 |
+| `mcpServer/elicitation/request` | 显示为接受/拒绝/取消弹窗（类型 `mcpElicitation`）。 |
+| `account/chatgptAuthTokens/refresh` | 以 `auth_refresh_unsupported` 拒绝：SSH 会话使用主机的 Codex 账号，无法刷新桌面端 Token。 |
+| `attestation/generate` | 以 `unsupported_request` 拒绝：SSH 会话无法进行设备证明。 |
+| 旧版 `applyPatchApproval` / `execCommandApproval` | 与当前逐项审批方法一样拒绝。 |
+| 其他未知请求 | 以 `unsupported_request` 兜底拒绝；Codex 收到 JSON-RPC 错误后会话继续运行。 |
+
 ## 开发与验证
 
 使用 Node.js 24 运行 `npm ci`、`npm run check` 和 `npm test`。运行 `npm run bundle -- windows` 或 `npm run bundle -- macos`，在 `dist/` 生成安装包。
 
+面板通过 `/api/dsh-codex-bridge/<action>` 下的 POST action 与宿主通信。成功时返回 `{ok:true,...}`；失败时返回 `{code,detail}`，并带有稳定的错误码。这些新功能使用的 action 如下：
+
+| Action | 请求体 | 结果 |
+| --- | --- | --- |
+| `send` | `{text,images?,files?}`；图片为 `{name,mime,dataUrl}`，文本文件为 `{name,text}` | `{images:[{id,name,mime,size,preview}]}` |
+| `steer` | `{text}` | `{ok:true}`；文字被加入运行中的回合。 |
+| `review` | `{branch?}` 或 `{sha?,title?}` | `{ok:true}`；进度在 `snapshot.review`。 |
+| `goal` | `{action:'get'\|'set'\|'clear',objective?,status?,tokenBudget?}` | `{goal}` |
+| `answer` | `{id,answers}` 或 `{id,action:'accept'\|'decline'\|'cancel',content?}` | `{ok:true}` |
+| `changes` | `{op,path?,staged?,paths?}`（见上方改动表） | `{status}` / `{diff}` / `{ok:true}` |
+| `worktrees` | `{op:'list'\|'create'\|'remove',name?,path?,force?}` | `{worktrees}` / `{path,branch}` / `{ok:true}` |
+| `branches` | `{}` | `{branches:[{name,current}]}` |
+| `fork` | `{threadId?}`；默认当前会话 | 更新后的 snapshot |
+| `mentions` | `{query,limit?}` | `{entries,plugins,partial}` |
+
 可以用 DSH 0.2.1-rc.5 的 CLI 入口和对应平台的安装包运行冒烟测试。测试使用隔离的 DSH profile 和模拟 SSH 对端，覆盖原生模式与兼容模式，无需 Codex 账号或 VPS。
 
 ```sh
-node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.8.0-windows.tgz
+node scripts/smoke.mjs /path/to/dsh/lib/bin.js dist/dsh-codex-bridge-0.9.0-windows.tgz
 ```
 
 CI 分别在 Windows 和 macOS 上运行检查、单元测试和安装包冒烟测试，并上传对应安装包。

@@ -22,6 +22,7 @@ function createPanel(reply = () => success, options = {}) {
   const locales = {};
   const timers = new Map();
   const storage = new Map();
+  const notifications = [];
   let timerId = 0;
   const documentListeners = new Map();
   const effectCleanups = [];
@@ -29,6 +30,7 @@ function createPanel(reply = () => success, options = {}) {
   let effects = [];
   let stream;
   let panel;
+  if (options.settings) storage.set('dshcb:settings:v1', JSON.stringify(options.settings));
 
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
@@ -50,6 +52,7 @@ function createPanel(reply = () => success, options = {}) {
     useLayoutEffect() {},
   };
   const documentObject = {
+    hidden: options.hidden === true,
     addEventListener(type, callback) {
       if (!documentListeners.has(type)) documentListeners.set(type, new Set());
       documentListeners.get(type).add(callback);
@@ -76,6 +79,24 @@ function createPanel(reply = () => success, options = {}) {
       this.result = 'data:' + (file.type || 'image/png') + ';base64,AAAA';
       this.onload?.();
     }
+    readAsText(file) {
+      this.result = typeof file.textContent === 'string' ? file.textContent : '';
+      this.onload?.();
+    }
+  }
+  let NotificationClass = null;
+  if (options.notification) {
+    NotificationClass = class {
+      constructor(title, config) {
+        notifications.push({ title, body: config?.body });
+      }
+    };
+    NotificationClass.permission = options.notification.permission ?? 'granted';
+    NotificationClass.requestPermission = async () => {
+      const result = options.notification.requestResult ?? NotificationClass.permission;
+      NotificationClass.permission = result;
+      return result;
+    };
   }
   runInNewContext(script, {
     window: { __ModuleLoader__: { load: module => module.factory(() => React).apply(context) } },
@@ -96,6 +117,7 @@ function createPanel(reply = () => success, options = {}) {
       removeItem: key => { storage.delete(key); },
     },
     FileReader: FakeFileReader,
+    Notification: NotificationClass ?? undefined,
     fetch: async (route, options) => {
       const action = route.split('/').at(-1);
       const body = options?.body ? JSON.parse(options.body) : {};
@@ -121,7 +143,7 @@ function createPanel(reply = () => success, options = {}) {
     for (const callback of [...(documentListeners.get(type) ?? [])]) callback(event);
   };
   return {
-    requests, calls, locales, render, storage,
+    requests, calls, locales, render, storage, notifications,
     flushTimers: () => {
       const pending = [...timers.values()];
       timers.clear();
@@ -200,6 +222,14 @@ function submitMessage(view) {
 
 function imageFile(name, size = 2048, type = 'image/png') {
   return { name, type, size };
+}
+
+function textFile(name, content, type = 'text/plain') {
+  return { name, type, size: content.length, text: async () => content };
+}
+
+function binaryFile(name, bytes = '\u0000\u0001\u0002', type = 'application/octet-stream') {
+  return { name, type, size: bytes.length, text: async () => bytes };
 }
 
 test('a connected panel supports missing usage, limits alone, and current-context usage', () => {
@@ -383,7 +413,7 @@ test('dropped files and the file picker attach images, and a chip can be removed
   assert.equal(findAll(view, element => element.props?.className === 'dshcb-attachment-thumb').length, 1);
 
   const picker = find(view, element => element.type === 'input' && element.props.type === 'file');
-  assert.equal(picker.props.accept, 'image/*');
+  assert.equal(picker.props.accept, undefined);
   picker.props.onChange({ target: { value: 'picked', files: [imageFile('picked.jpg', 1024, 'image/jpeg')] } });
   view = await settle(panel, 1);
   assert.equal(findAll(view, element => element.props?.className === 'dshcb-attachment-thumb').length, 2);
@@ -406,10 +436,10 @@ test('oversized, invalid, and excess images produce localized errors', async () 
   assert.ok(containsText(byClass(view, 'dshcb-attach-error'), 'Each image must be 4 MB or smaller (10 MB total).'));
 
   byClass(view, 'dshcb-compose-box').props.onDrop({
-    preventDefault() {}, dataTransfer: { files: [{ name: 'notes.txt', type: 'text/plain', size: 10 }] },
+    preventDefault() {}, dataTransfer: { files: [{ name: 'archive.bin', type: 'application/octet-stream', size: 10 }] },
   });
   view = await settle(panel, 1);
-  assert.ok(containsText(byClass(view, 'dshcb-attach-error'), 'Only image files can be attached.'));
+  assert.ok(containsText(byClass(view, 'dshcb-attach-error'), 'Binary files are not supported yet.'));
 
   paste([1, 2, 3, 4, 5].map(index => imageFile('photo-' + index + '.png')));
   view = await settle(panel, 1);
@@ -1403,10 +1433,10 @@ test('busy submissions queue with a chip, flush exactly once when the turn ends,
   assert.equal(panel.calls.filter(call => call.action === 'send').length, 1);
 });
 
-test('steering interrupts the running turn before the queued follow-up is sent', async () => {
-  const panel = createPanel(action => (action === 'send' || action === 'stop')
+test('steering adds the message to the running turn instead of stopping it', async () => {
+  const panel = createPanel(action => (action === 'steer' || action === 'send')
     ? jsonResponse({ ok: true }) : success, { translations: true });
-  panel.update({ ...connection, busy: true });
+  panel.update({ ...connection, busy: true, capabilities: { steer: true } });
   let view = panel.render();
   assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
   byAria(view, 'Follow-up mode').props.onClick();
@@ -1416,16 +1446,19 @@ test('steering interrupts the running turn before the queued follow-up is sent',
   typeIntoComposer(view, 'Steer this');
   view = panel.render();
   submitMessage(view);
-  view = await settle(panel, 1);
-  assert.ok(panel.requests.includes('stop'));
-  assert.equal(panel.requests.includes('send'), false);
-  assert.ok(containsText(view, 'After interrupt'));
-
-  panel.update({ ...connection, busy: false });
   view = await settle(panel, 2);
-  const sends = panel.calls.filter(call => call.action === 'send');
-  assert.equal(sends.length, 1);
-  assert.equal(sends[0].body.text, 'Steer this');
+  const steer = panel.calls.find(call => call.action === 'steer');
+  assert.ok(steer, 'the hand gesture calls the steer action');
+  assert.deepEqual(steer.body, { text: 'Steer this' });
+  // No stop-then-queue dance: the turn keeps running and nothing is queued or re-sent.
+  assert.equal(panel.requests.includes('stop'), false);
+  assert.equal(panel.requests.includes('send'), false);
+  assert.equal(byClass(view, 'dshcb-queue-chip'), undefined);
+  assert.equal(composerTextarea(view).props.value, '');
+
+  panel.update({ ...connection, busy: false, capabilities: { steer: true } });
+  view = await settle(panel, 2);
+  assert.equal(panel.calls.filter(call => call.action === 'send').length, 0);
   // The gesture resets to the default queue mode once the turn is over.
   assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
 });
@@ -1996,14 +2029,14 @@ test('late directory responses cannot revive or override the browser', async () 
   assert.equal(containsText(view, 'stale'), false);
 });
 
-test('a failed steer interrupt is reported and falls back to queue mode', async () => {
+test('a failed steer falls back to the queue and reports the host error', async () => {
   const panel = createPanel(action => {
-    if (action === 'stop') {
-      return jsonResponse({ ok: false, code: 'operation_failed', detail: 'cannot stop' }, false);
+    if (action === 'steer') {
+      return jsonResponse({ code: 'not_running', detail: 'no active turn' }, false);
     }
     return success;
   }, { translations: true });
-  panel.update({ ...connection, busy: true });
+  panel.update({ ...connection, busy: true, capabilities: { steer: true } });
   let view = panel.render();
   byAria(view, 'Follow-up mode').props.onClick();
   view = panel.render();
@@ -2011,9 +2044,20 @@ test('a failed steer interrupt is reported and falls back to queue mode', async 
   view = panel.render();
   submitMessage(view);
   view = await settle(panel, 2);
-  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
+  assert.ok(panel.requests.includes('steer'));
+  assert.equal(panel.requests.includes('stop'), false);
+  // The text is kept as a queued follow-up instead of being lost.
   assert.ok(byClass(view, 'dshcb-queue-chip'));
-  assert.ok(byClass(view, 'dshcb-error') || containsText(view, 'cannot stop'));
+  assert.ok(containsText(byClass(view, 'dshcb-queue-chip'), 'Steer this'));
+  assert.ok(containsText(view, 'Codex is not working on a turn right now.'));
+
+  // Draining the queue sends it normally once the turn ends.
+  panel.update({ ...connection, busy: false, capabilities: { steer: true } });
+  view = await settle(panel, 2);
+  const sends = panel.calls.filter(call => call.action === 'send');
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].body.text, 'Steer this');
+  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
 });
 
 test('mention requests ignore stale out-of-order responses', async () => {
@@ -2145,4 +2189,828 @@ test('the folder browser shows an empty state for folders without subdirectories
   view = await settle(panel, 2);
   assert.ok(byClass(view, 'dshcb-browse-modal'));
   assert.ok(containsText(view, 'No subfolders here.'));
+});
+
+function renderReview(view) {
+  const element = find(view, candidate => candidate.props?.review);
+  return element ? element.type(element.props) : undefined;
+}
+
+function historyFlags(view) {
+  return findAll(view, element => element.props?.className === 'dshcb-feed-item')
+    .map(row => row.props['data-history']);
+}
+
+test('history replay shows a loading row and never animates the replayed items', () => {
+  const panel = createPanel(() => success, { translations: true });
+  const items = [
+    { id: 'h1', kind: 'user', text: 'First question' },
+    { id: 'h2', kind: 'assistant', text: 'First answer', status: 'complete' },
+  ];
+  panel.update({ ...connection, history: { loaded: false }, items });
+  let view = panel.render();
+  const loading = byClass(view, 'dshcb-history-loading');
+  assert.ok(loading);
+  assert.ok(containsText(loading, 'Loading conversation history…'));
+  assert.deepEqual(historyFlags(view), ['true', 'true']);
+
+  panel.update({ ...connection, history: { loaded: true }, items });
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-history-loading'), undefined);
+  assert.deepEqual(historyFlags(view), ['true', 'true']);
+
+  panel.update({
+    ...connection,
+    history: { loaded: true },
+    items: [...items, { id: 'live1', kind: 'user', text: 'Live message' }],
+  });
+  view = panel.render();
+  assert.deepEqual(historyFlags(view), ['true', 'true', 'false']);
+});
+
+test('review snapshots render a running banner and a findings card', () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({ ...connection, review: { state: 'running', target: 'HEAD' } });
+  let view = panel.render();
+  let banner = renderReview(view);
+  assert.equal(banner.props['data-state'], 'running');
+  assert.ok(containsText(banner, 'Codex is reviewing…'));
+
+  panel.update({
+    ...connection,
+    review: {
+      state: 'complete',
+      target: 'HEAD',
+      summary: 'Two issues found.',
+      findings: [
+        {
+          title: 'Unchecked error',
+          body: 'The promise is not awaited.',
+          path: 'src/app.ts',
+          line: 42,
+          priority: 'high',
+        },
+        { title: 'Muted failure', path: 'src/db.ts', priority: 'p1' },
+      ],
+    },
+  });
+  view = panel.render();
+  banner = renderReview(view);
+  assert.equal(banner.props['data-state'], 'complete');
+  assert.ok(containsText(banner, 'Code review complete'));
+  assert.ok(containsText(banner, '2 findings'));
+  assert.ok(containsText(banner, 'Two issues found.'));
+  const findings = findAll(banner, element => element.props?.className === 'dshcb-finding');
+  assert.equal(findings.length, 2);
+  assert.ok(containsText(findings[0], 'Unchecked error'));
+  assert.ok(containsText(findings[0], 'The promise is not awaited.'));
+  assert.ok(containsText(findings[0], 'src/app.ts:42'));
+  const priorities = findAll(banner, element => element.props?.className === 'dshcb-badge dshcb-finding-priority');
+  assert.deepEqual(priorities.map(badge => badge.props['data-priority']), ['high', 'p1']);
+
+  // A Markdown review report without structured findings renders the report instead of
+  // contradicting it with a "No issues found." line.
+  panel.update({
+    ...connection,
+    review: { state: 'complete', target: 'HEAD', summary: '## Report\n\nAll checks passed.', findings: [] },
+  });
+  view = panel.render();
+  banner = renderReview(view);
+  assert.ok(containsText(banner, 'Report'));
+  assert.ok(containsText(banner, 'All checks passed.'));
+  assert.equal(containsText(banner, 'No issues found.'), false);
+});
+
+test('/review asks the host for a review', async () => {
+  const panel = createPanel();
+  panel.update({ ...connection, capabilities: { slash: ['review'] } });
+  let view = panel.render();
+  typeIntoComposer(view, '/review');
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-palette'));
+  submitMessage(view);
+  view = await settle(panel, 2);
+  const call = panel.calls.find(entry => entry.action === 'review');
+  assert.ok(call);
+  assert.deepEqual(call.body, {});
+});
+
+test('settings persist the send shortcut and follow-up default and control Enter', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  assert.equal(byClass(view, 'dshcb-settings-overlay'), undefined);
+  byAria(view, 'Settings').props.onClick();
+  view = panel.render();
+  const overlay = byClass(view, 'dshcb-settings-overlay');
+  assert.ok(overlay);
+  assert.equal(overlay.props.role, 'dialog');
+  assert.equal(overlay.props['aria-modal'], 'true');
+
+  const shortcut = byAria(overlay, 'Send shortcut');
+  assert.equal(shortcut.props.value, 'enter');
+  shortcut.props.onChange({ target: { value: 'cmdEnter' } });
+  view = panel.render();
+  assert.equal(JSON.parse(panel.storage.get('dshcb:settings:v1')).sendShortcut, 'cmdEnter');
+
+  typeIntoComposer(view, 'Hello');
+  view = panel.render();
+  pressComposerKey(view, { key: 'Enter' });
+  assert.equal(panel.requests.includes('send'), false);
+  pressComposerKey(view, { key: 'Enter', metaKey: true });
+  view = await settle(panel, 1);
+  const sent = panel.calls.find(call => call.action === 'send');
+  assert.ok(sent);
+  assert.deepEqual(sent.body, { text: 'Hello' });
+
+  const followUp = byAria(view, 'Follow-up default');
+  assert.equal(followUp.props.value, 'queue');
+  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'false');
+  followUp.props.onChange({ target: { value: 'steer' } });
+  view = await settle(panel, 1);
+  assert.equal(JSON.parse(panel.storage.get('dshcb:settings:v1')).followUpDefault, 'steer');
+  assert.equal(byAria(view, 'Follow-up mode').props['aria-pressed'], 'true');
+
+  panel.escape();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-settings-overlay'), undefined);
+});
+
+test('desktop notifications fire only after enabling them, while hidden, when a turn ends', async () => {
+  const panel = createPanel(() => success, {
+    translations: true,
+    hidden: true,
+    notification: { permission: 'default', requestResult: 'granted' },
+  });
+  const items = [{ id: 'a1', kind: 'assistant', text: 'y'.repeat(200), status: 'complete' }];
+  panel.update({ ...connection, busy: true, items });
+  let view = panel.render();
+
+  byAria(view, 'Settings').props.onClick();
+  view = panel.render();
+  const toggle = byAria(view, 'Desktop notifications');
+  assert.ok(toggle);
+  assert.equal(toggle.props['aria-checked'], 'false');
+  assert.equal(toggle.props.disabled, false);
+  toggle.props.onClick();
+  view = await settle(panel, 2);
+  assert.equal(JSON.parse(panel.storage.get('dshcb:settings:v1')).notifications, true);
+  assert.equal(byAria(view, 'Desktop notifications').props['aria-checked'], 'true');
+
+  panel.update({ ...connection, busy: false, items });
+  view = panel.render();
+  assert.equal(panel.notifications.length, 1);
+  assert.equal(panel.notifications[0].title, 'Codex finished');
+  assert.equal(panel.notifications[0].body, 'y'.repeat(120));
+});
+
+test('notifications stay silent for visible panels and report blocked or unsupported settings', () => {
+  const visible = createPanel(() => success, {
+    translations: true,
+    settings: { notifications: true },
+    notification: { permission: 'granted' },
+  });
+  const items = [{ id: 'a1', kind: 'assistant', text: 'done', status: 'complete' }];
+  visible.update({ ...connection, busy: true, items });
+  visible.render();
+  visible.update({ ...connection, busy: false, items });
+  visible.render();
+  assert.equal(visible.notifications.length, 0);
+
+  const denied = createPanel(() => success, { translations: true, notification: { permission: 'denied' } });
+  denied.update(connection);
+  let view = denied.render();
+  byAria(view, 'Settings').props.onClick();
+  view = denied.render();
+  assert.equal(byAria(view, 'Desktop notifications').props.disabled, true);
+  assert.ok(containsText(view, 'Notifications are blocked.'));
+
+  const unsupported = createPanel(() => success, { translations: true });
+  unsupported.update(connection);
+  view = unsupported.render();
+  byAria(view, 'Settings').props.onClick();
+  view = unsupported.render();
+  assert.equal(byAria(view, 'Desktop notifications').props.disabled, true);
+  assert.ok(containsText(view, 'Desktop notifications are not available here.'));
+});
+
+test('mention suggestions are grouped by kind and insert the right tokens', async () => {
+  const entries = [
+    { kind: 'file', name: 'app.ts', path: 'src/app.ts', insert: 'src/app.ts' },
+    { kind: 'dir', name: 'components', path: 'src/components' },
+    { kind: 'skill', name: 'review', insert: '$review' },
+    { kind: 'app', name: 'github', insert: 'github' },
+    { kind: 'plugin', name: 'github', path: 'github@0.1.0' },
+    { kind: 'branch', name: 'main', insert: 'main' },
+  ];
+  const panel = createPanel(action => (action === 'mentions'
+    ? jsonResponse({ entries }) : success), { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  typeIntoComposer(view, '@');
+  view = panel.render();
+  const mention = byClass(view, 'dshcb-mention');
+  assert.ok(mention);
+  assert.ok(containsText(mention, 'No matching files or plugins.'));
+  assert.equal(panel.requests.filter(action => action === 'mentions').length, 0);
+
+  typeIntoComposer(view, '@s');
+  view = panel.render();
+  assert.ok(containsText(view, 'Searching workspace…'));
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.find(call => call.action === 'mentions').body, { query: 's' });
+  const titles = findAll(view, element => element.props?.className === 'dshcb-mention-head')
+    .map(head => head.children[0]);
+  assert.deepEqual(titles, ['Files and directories', 'Skills', 'Apps', 'Plugins', 'Branches']);
+  const rows = findAll(view, element => typeof element.props?.className === 'string'
+    && element.props.className.split(/\s+/).includes('dshcb-mention-item'));
+  assert.equal(rows.length, 6);
+  const prefixes = findAll(view, element => element.props?.className === 'dshcb-mention-prefix')
+    .map(span => span.children[0]);
+  assert.deepEqual(prefixes, ['$', '@', '@', '@']);
+
+  const clickRow = async kind => {
+    const row = find(view, element => element.props?.['data-kind'] === kind
+      && typeof element.props?.className === 'string'
+      && element.props.className.split(/\s+/).includes('dshcb-mention-item'));
+    assert.ok(row, 'missing ' + kind + ' row');
+    row.props.onClick();
+    view = panel.render();
+  };
+  await clickRow('file');
+  assert.equal(composerTextarea(view).props.value, '@src/app.ts ');
+
+  typeIntoComposer(view, '@c');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  await clickRow('dir');
+  assert.equal(composerTextarea(view).props.value, '@src/components/ ');
+
+  typeIntoComposer(view, '@r');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  await clickRow('skill');
+  assert.equal(composerTextarea(view).props.value, '$review ');
+
+  typeIntoComposer(view, '@g');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  await clickRow('app');
+  assert.equal(composerTextarea(view).props.value, '@github ');
+
+  typeIntoComposer(view, '@m');
+  view = panel.render();
+  panel.flushTimers();
+  view = await settle(panel, 2);
+  await clickRow('branch');
+  assert.equal(composerTextarea(view).props.value, '@main ');
+});
+
+test('text attachments are read, chipped with their size, and sent as files', async () => {
+  const panel = createPanel();
+  panel.update(connection);
+  let view = panel.render();
+  const picker = current => find(current, element => element.type === 'input' && element.props.type === 'file');
+  picker(view).props.onChange({ target: { files: [textFile('notes.md', '# Notes\nhello')] } });
+  view = await settle(panel, 2);
+  const chip = byClass(view, 'dshcb-attachment');
+  assert.ok(chip);
+  assert.equal(chip.props['data-kind'], 'file');
+  assert.ok(containsText(chip, 'notes.md'));
+  assert.ok(byClass(chip, 'dshcb-attachment-icon'));
+  assert.equal(byClass(chip, 'dshcb-attachment-thumb'), undefined);
+
+  typeIntoComposer(view, 'Read this');
+  view = panel.render();
+  submitMessage(view);
+  view = await settle(panel, 1);
+  const sent = panel.calls.find(call => call.action === 'send');
+  assert.ok(sent);
+  assert.deepEqual(sent.body, { text: 'Read this', files: [{ name: 'notes.md', text: '# Notes\nhello' }] });
+  assert.equal(byClass(view, 'dshcb-attachment'), undefined);
+});
+
+test('text attachment limits surface a readable error and keep what fits', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  const picker = current => find(current, element => element.type === 'input' && element.props.type === 'file');
+
+  picker(view).props.onChange({
+    target: { files: [textFile('huge.md', 'x'.repeat(256 * 1024 + 1), 'text/markdown')] },
+  });
+  view = await settle(panel, 2);
+  assert.ok(containsText(byClass(view, 'dshcb-attach-error'), 'Each text file must be 256 KB or smaller.'));
+  assert.equal(byClass(view, 'dshcb-attachment'), undefined);
+
+  const six = Array.from({ length: 6 }, (_, index) => textFile('note-' + index + '.txt', 'ok'));
+  picker(view).props.onChange({ target: { files: six } });
+  view = await settle(panel, 2);
+  assert.ok(containsText(byClass(view, 'dshcb-attach-error'), 'You can attach up to 5 text files.'));
+  assert.equal(findAll(view, element => element.props?.className === 'dshcb-attachment').length, 5);
+
+  const totalPanel = createPanel(() => success, { translations: true });
+  totalPanel.update(connection);
+  let totalView = totalPanel.render();
+  const big = Array.from({ length: 5 }, (_, index) => textFile('big-' + index + '.md', 'z'.repeat(256 * 1024), 'text/markdown'));
+  find(totalView, element => element.type === 'input' && element.props.type === 'file')
+    .props.onChange({ target: { files: big } });
+  totalView = await settle(totalPanel, 2);
+  assert.ok(containsText(byClass(totalView, 'dshcb-attach-error'), 'Text attachments must total 1 MB or smaller.'));
+  assert.equal(findAll(totalView, element => element.props?.className === 'dshcb-attachment').length, 4);
+});
+
+test('binary attachments are rejected with a clear message', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  find(view, element => element.type === 'input' && element.props.type === 'file')
+    .props.onChange({ target: { files: [binaryFile('data.bin')] } });
+  view = await settle(panel, 2);
+  assert.ok(containsText(byClass(view, 'dshcb-attach-error'), 'Binary files are not supported yet.'));
+  assert.equal(byClass(view, 'dshcb-attachment'), undefined);
+});
+
+test('generated images, subagent tools, notice dividers, and plan statuses render defensively', () => {
+  const items = [
+    { id: 'n1', kind: 'notice', notice: 'compaction', text: 'Compacting context' },
+    { id: 'n2', kind: 'notice', notice: 'compacted' },
+    { id: 'n3', kind: 'notice', notice: 'review', text: 'Review finished' },
+    { id: 'g1', kind: 'image', name: 'generated image', generated: true, path: '/codex/chart.png', status: 'done' },
+    { id: 'i1', kind: 'image', name: 'photo.png', path: '/codex/photo.png' },
+    {
+      id: 's1',
+      kind: 'tool',
+      name: 'subagent:explore',
+      status: 'completed',
+      subagent: { tool: 'spawn', agentsStates: { a: { status: 'completed' }, b: { status: 'completed' } } },
+    },
+  ];
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection,
+    items,
+    plan: { steps: [{ step: 'One', status: 'completed' }, { step: 'Two', status: 'inProgress' }, { step: 'Three' }] },
+  });
+  let view = panel.render();
+  const renderItem = id => {
+    const element = find(view, candidate => candidate.props?.item?.id === id);
+    assert.ok(element, 'missing item ' + id);
+    return element.type(element.props);
+  };
+  const dividers = ['n1', 'n2', 'n3'].map(renderItem);
+  assert.equal(dividers.every(divider => divider.props.className === 'dshcb-divider'), true);
+  assert.ok(containsText(dividers[0], 'Compacting context'));
+  assert.ok(containsText(dividers[1], 'Context compacted'));
+  assert.ok(containsText(dividers[2], 'Review'));
+
+  const generated = renderItem('g1');
+  assert.ok(containsText(generated, 'Generated image'));
+  assert.ok(containsText(generated, '/codex/chart.png'));
+  assert.equal(find(generated, element => element.type === 'img'), undefined);
+  const viewed = renderItem('i1');
+  assert.ok(containsText(viewed, 'photo.png'));
+  assert.ok(containsText(viewed, '/codex/photo.png'));
+  assert.equal(find(viewed, element => element.type === 'img'), undefined);
+
+  const tool = renderItem('s1');
+  assert.ok(containsText(tool, 'subagent:explore'));
+  assert.ok(containsText(tool, '2 agents'));
+  assert.ok(containsText(tool, 'Completed'));
+
+  let planElement = find(view, element => element.props?.plan);
+  let planStatuses = findAll(planElement.type(planElement.props), element => element.props?.['data-status'])
+    .map(element => element.props['data-status']);
+  assert.deepEqual(planStatuses, ['completed', 'inProgress', 'pending']);
+
+  panel.update({
+    ...connection,
+    items,
+    plan: { steps: [{ step: 'One', status: 'completed' }, { step: 'Two', status: 'completed' }, { step: 'Three' }] },
+  });
+  view = panel.render();
+  planElement = find(view, element => element.props?.plan);
+  planStatuses = findAll(planElement.type(planElement.props), element => element.props?.['data-status'])
+    .map(element => element.props['data-status']);
+  assert.deepEqual(planStatuses, ['completed', 'completed', 'pending']);
+});
+
+test('the goal chip opens a popover with tokens and clears the goal', async () => {
+  const panel = createPanel(action => (action === 'goal' ? jsonResponse({ ok: true }) : success), { translations: true });
+  panel.update({
+    ...connection,
+    goal: { objective: 'Ship wave 3', status: 'active', tokensUsed: 1200, tokenBudget: 4000 },
+  });
+  let view = panel.render();
+  const chip = byClass(view, 'dshcb-goal-chip');
+  assert.ok(chip);
+  assert.ok(containsText(chip, 'Ship wave 3'));
+  chip.props.onClick();
+  view = panel.render();
+  const popover = byClass(view, 'dshcb-goal-popover');
+  assert.ok(popover);
+  const objective = find(popover, element => element.type === 'textarea');
+  assert.equal(objective.props.value, 'Ship wave 3');
+  assert.ok(containsText(popover, 'Active'));
+  assert.ok(containsText(popover, '1.2k / 4k'));
+  byText(popover, 'Clear goal').props.onClick();
+  view = await settle(panel, 2);
+  const call = panel.calls.find(entry => entry.action === 'goal');
+  assert.ok(call);
+  assert.deepEqual(call.body, { action: 'clear' });
+  assert.equal(byClass(view, 'dshcb-goal-popover'), undefined);
+  assert.ok(containsText(view, 'Goal cleared.'));
+
+  panel.update({ ...connection, goal: { objective: 'Ship wave 3', status: 'complete' } });
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-goal-chip'), undefined);
+});
+
+test('the changes drawer groups files, renders the diff, and runs git actions', async () => {
+  const status = {
+    branch: 'main',
+    ahead: 2,
+    behind: 1,
+    staged: [{ path: 'src/staged.ts', status: 'M' }],
+    unstaged: [{ path: 'src/unstaged.ts', status: 'M' }],
+    untracked: [{ path: 'src/new.ts' }],
+  };
+  const panel = createPanel((action, body) => {
+    if (action !== 'changes') return success;
+    if (body.op === 'status') return jsonResponse({ status });
+    if (body.op === 'diff') {
+      return jsonResponse({
+        diff: { path: body.path, patch: '--- a/' + body.path + '\n+++ b/' + body.path + '\n@@ -1 +1 @@\n-old\n+new', truncated: false },
+      });
+    }
+    return jsonResponse({ ok: true });
+  }, { translations: true });
+  panel.update({ ...connection, capabilities: { changes: true, slash: ['status'] } });
+  let view = await settle(panel, 2);
+  const changesButton = byClass(view, 'dshcb-changes-btn');
+  assert.ok(changesButton);
+  assert.ok(containsText(changesButton, 'main'));
+  assert.ok(containsText(changesButton, '3'));
+
+  changesButton.props.onClick();
+  view = await settle(panel, 2);
+  const drawer = byClass(view, 'dshcb-drawer');
+  assert.ok(drawer);
+  assert.ok(containsText(drawer, 'main'));
+  assert.ok(containsText(drawer, '2 ahead'));
+  assert.ok(containsText(drawer, '1 behind'));
+  assert.ok(containsText(drawer, 'Staged (1)'));
+  assert.ok(containsText(drawer, 'Unstaged (1)'));
+  assert.ok(containsText(drawer, 'Untracked (1)'));
+  assert.ok(containsText(drawer, 'src/staged.ts'));
+  assert.ok(containsText(drawer, 'src/unstaged.ts'));
+  assert.ok(containsText(drawer, 'src/new.ts'));
+
+  const stagedRow = findAll(drawer, element => typeof element.props?.className === 'string'
+    && element.props.className.includes('dshcb-change-row'))
+    .find(row => containsText(row, 'src/staged.ts'));
+  stagedRow.props.onClick();
+  view = await settle(panel, 2);
+  const diffCall = panel.calls.filter(call => call.action === 'changes').at(-1);
+  assert.deepEqual(diffCall.body, { op: 'diff', path: 'src/staged.ts', staged: true });
+  assert.ok(containsText(byClass(view, 'dshcb-patch'), '@@ -1 +1 @@'));
+
+  const unstage = byText(byClass(view, 'dshcb-drawer'), 'Unstage');
+  unstage.props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'changes' && call.body.op === 'unstage').at(-1).body,
+    { op: 'unstage', path: 'src/staged.ts' });
+
+  byText(byClass(view, 'dshcb-drawer'), 'Stage all').props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'changes' && call.body.op === 'stageAll').at(-1).body,
+    { op: 'stageAll' });
+
+  const unstagedRow = findAll(byClass(view, 'dshcb-drawer'), element => typeof element.props?.className === 'string'
+    && element.props.className.includes('dshcb-change-row'))
+    .find(row => containsText(row, 'src/unstaged.ts'));
+  unstagedRow.props.onClick();
+  view = await settle(panel, 2);
+  byText(byClass(view, 'dshcb-drawer'), 'Revert').props.onClick();
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-confirm-overlay'));
+  assert.ok(containsText(view, 'Revert this file?'));
+  byText(view, 'Revert file').props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'changes' && call.body.op === 'revert').at(-1).body,
+    { op: 'revert', path: 'src/unstaged.ts' });
+
+  const untrackedRow = findAll(byClass(view, 'dshcb-drawer'), element => typeof element.props?.className === 'string'
+    && element.props.className.includes('dshcb-change-row')).find(row => containsText(row, 'src/new.ts'));
+  untrackedRow.props.onClick();
+  view = await settle(panel, 2);
+  byText(byClass(view, 'dshcb-drawer'), 'Stage').props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'changes' && call.body.op === 'stage').at(-1).body,
+    { op: 'stage', path: 'src/new.ts' });
+
+  panel.escape();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-drawer'), undefined);
+});
+
+test('change failures map git error codes to localized copy', async () => {
+  const panel = createPanel((action, body) => {
+    if (action !== 'changes') return success;
+    if (body.op === 'status') {
+      return jsonResponse({
+        status: { branch: 'main', ahead: 0, behind: 0, staged: [], unstaged: [{ path: 'src/a.ts', status: 'M' }], untracked: [] },
+      });
+    }
+    if (body.op === 'diff') return jsonResponse({ diff: { path: body.path, patch: '', truncated: false } });
+    if (body.op === 'stage') return jsonResponse({ code: 'not_tracked' }, false);
+    return jsonResponse({ ok: true });
+  }, { translations: true });
+  panel.update({ ...connection, capabilities: { changes: true, slash: ['status'] } });
+  let view = await settle(panel, 2);
+  byClass(view, 'dshcb-changes-btn').props.onClick();
+  view = await settle(panel, 2);
+  const row = findAll(byClass(view, 'dshcb-drawer'), element => typeof element.props?.className === 'string'
+    && element.props.className.includes('dshcb-change-row')).find(entry => containsText(entry, 'src/a.ts'));
+  row.props.onClick();
+  view = await settle(panel, 2);
+  byText(byClass(view, 'dshcb-drawer'), 'Stage').props.onClick();
+  view = await settle(panel, 2);
+  assert.ok(containsText(view, 'This file is not tracked by git.'));
+});
+
+test('tool input requests collect typed answers and can be canceled', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection,
+    capabilities: { slash: ['status'] },
+    inputRequest: {
+      id: 'req-1', type: 'toolInput',
+      questions: [
+        {
+          id: 'q-mode', header: 'Mode', question: 'Pick a mode',
+          options: [{ label: 'Fast', description: 'Quick' }, { label: 'Careful' }], isOther: true,
+        },
+        { id: 'q-secret', header: 'Secret', question: 'Token', isSecret: true },
+      ],
+    },
+  });
+  let view = panel.render();
+  const dialog = byAria(view, 'Codex needs input');
+  assert.ok(dialog);
+  assert.ok(containsText(dialog, 'Pick a mode'));
+
+  const other = findAll(dialog, element => element.type === 'input' && element.props.type === 'radio'
+    && element.props.value === '__dshcb_other__')[0];
+  other.props.onChange();
+  view = panel.render();
+  const otherText = findAll(view, element => element.type === 'input' && element.props.type === 'text')[0];
+  otherText.props.onChange({ target: { value: 'custom mode' } });
+  const secret = findAll(view, element => element.type === 'input' && element.props.type === 'password')[0];
+  secret.props.onChange({ target: { value: 's3cret' } });
+  view = panel.render();
+  byText(byAria(view, 'Codex needs input'), 'Submit answers').props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'answer').at(-1).body, {
+    id: 'req-1', answers: { 'q-mode': 'custom mode', 'q-secret': 's3cret' },
+  });
+
+  panel.update({
+    ...connection,
+    capabilities: { slash: ['status'] },
+    inputRequest: { id: 'req-2', type: 'toolInput', questions: [{ id: 'q', question: 'Continue?' , options: [{ label: 'Yes' }] }] },
+  });
+  view = panel.render();
+  byText(byAria(view, 'Codex needs input'), 'Cancel').props.onClick();
+  await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'answer').at(-1).body, { id: 'req-2', answers: {} });
+
+  panel.update({ ...connection, capabilities: { slash: ['status'] } });
+  view = panel.render();
+  assert.equal(byAria(view, 'Codex needs input'), undefined);
+});
+
+test('MCP elicitation requests answer with accept, decline, or cancel', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection,
+    inputRequest: { id: 'mcp-1', type: 'mcpElicitation', serverName: 'github' },
+  });
+  let view = panel.render();
+  const dialog = byAria(view, 'MCP server request');
+  assert.ok(dialog);
+  assert.ok(containsText(dialog, 'github is requesting input.'));
+  byText(dialog, 'Accept').props.onClick();
+  await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'answer').at(-1).body,
+    { id: 'mcp-1', action: 'accept' });
+
+  panel.update({ ...connection, inputRequest: { id: 'mcp-2', type: 'mcpElicitation', serverName: 'github' } });
+  view = panel.render();
+  byText(byAria(view, 'MCP server request'), 'Decline').props.onClick();
+  await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'answer').at(-1).body,
+    { id: 'mcp-2', action: 'decline' });
+
+  panel.update({ ...connection, inputRequest: { id: 'mcp-3', type: 'mcpElicitation', serverName: 'github' } });
+  view = panel.render();
+  byText(byAria(view, 'MCP server request'), 'Cancel').props.onClick();
+  await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'answer').at(-1).body,
+    { id: 'mcp-3', action: 'cancel' });
+});
+
+test('the goal editor refreshes, saves, and clears the thread goal', async () => {
+  const panel = createPanel((action, body) => {
+    if (action !== 'goal') return success;
+    if (body.action === 'get') {
+      return jsonResponse({ goal: { objective: 'Old goal', status: 'active', tokensUsed: 900, tokenBudget: 3000, timeUsedSeconds: 125 } });
+    }
+    if (body.action === 'set') {
+      return jsonResponse({ goal: { objective: body.objective, status: body.status, tokenBudget: body.tokenBudget, tokensUsed: 0 } });
+    }
+    return jsonResponse({ goal: null });
+  }, { translations: true });
+  panel.update({
+    ...connection,
+    capabilities: { slash: ['goal'] },
+    goal: { objective: 'Old goal', status: 'active', tokensUsed: 900, tokenBudget: 3000, timeUsedSeconds: 125 },
+  });
+  let view = await settle(panel, 2);
+  const autoGet = panel.calls.find(call => call.action === 'goal' && call.body.action === 'get');
+  assert.ok(autoGet);
+  assert.ok(byClass(view, 'dshcb-goal-chip'));
+
+  byClass(view, 'dshcb-goal-chip').props.onClick();
+  view = panel.render();
+  const editor = byClass(view, 'dshcb-goal-popover');
+  assert.ok(editor);
+  assert.equal(find(editor, element => element.type === 'textarea').props.value, 'Old goal');
+  assert.equal(find(editor, element => element.type === 'select').props.value, 'active');
+  assert.ok(containsText(editor, '900 / 3k'));
+  assert.ok(containsText(editor, '2m 5s'));
+
+  find(editor, element => element.type === 'textarea').props.onChange({ target: { value: 'New goal' } });
+  find(editor, element => element.type === 'select').props.onChange({ target: { value: 'paused' } });
+  find(editor, element => element.type === 'input' && element.props.type === 'number')
+    .props.onChange({ target: { value: '5000' } });
+  view = panel.render();
+  byText(byClass(view, 'dshcb-goal-popover'), 'Save goal').props.onClick();
+  await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'goal' && call.body.action === 'set').at(-1).body,
+    { action: 'set', objective: 'New goal', status: 'paused', tokenBudget: 5000 });
+  view = await settle(panel, 1);
+  assert.ok(containsText(byClass(view, 'dshcb-goal-chip'), 'New goal'));
+
+  byClass(view, 'dshcb-goal-chip').props.onClick();
+  view = panel.render();
+  byAria(byClass(view, 'dshcb-goal-popover'), 'Refresh goal').props.onClick();
+  await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'goal' && call.body.action === 'get').at(-1).body,
+    { action: 'get' });
+
+  view = panel.render();
+  byText(byClass(view, 'dshcb-goal-popover'), 'Clear goal').props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'goal' && call.body.action === 'clear').at(-1).body,
+    { action: 'clear' });
+  assert.equal(byClass(view, 'dshcb-goal-chip'), undefined);
+});
+
+test('/goal opens the editor even without a current goal', async () => {
+  const panel = createPanel(action => (action === 'goal' ? jsonResponse({ goal: null }) : success), { translations: true });
+  panel.update({ ...connection, capabilities: { slash: ['goal'] } });
+  let view = panel.render();
+  assert.equal(byClass(view, 'dshcb-goal-chip'), undefined);
+  typeIntoComposer(view, '/goal');
+  view = panel.render();
+  assert.ok(byClass(view, 'dshcb-palette'));
+  submitMessage(view);
+  view = await settle(panel, 2);
+  const editor = byClass(view, 'dshcb-goal-popover');
+  assert.ok(editor);
+  assert.ok(containsText(editor, 'No goal set for this conversation yet.'));
+  assert.equal(find(editor, element => element.type === 'textarea').props.value, '');
+});
+
+test('worktrees list, create, connect, and remove through the header menu', async () => {
+  let worktrees = [{ path: '/project/.codex/worktrees/feat', branch: 'codex/feat', head: 'abcdef1234', current: false, bare: false }];
+  const panel = createPanel((action, body) => {
+    if (action === 'worktrees') {
+      if (body.op === 'list') return jsonResponse({ worktrees });
+      if (body.op === 'create') return jsonResponse({ path: '/project/.codex/worktrees/fix', branch: 'codex/fix' });
+      if (body.op === 'remove') {
+        worktrees = [];
+        return jsonResponse({ ok: true });
+      }
+    }
+    if (action === 'branches') {
+      return jsonResponse({ branches: [{ name: 'main', current: true }, { name: 'codex/feat', current: false }] });
+    }
+    return success;
+  }, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  byAria(view, 'Panel menu').props.onClick();
+  view = panel.render();
+  byText(view, 'Worktrees').props.onClick();
+  view = await settle(panel, 2);
+  assert.ok(byClass(view, 'dshcb-worktrees-modal'));
+  assert.ok(containsText(view, '/project/.codex/worktrees/feat'));
+  assert.ok(containsText(view, 'codex/feat'));
+  assert.ok(containsText(view, 'main'));
+  assert.ok(containsText(view, 'current'));
+  assert.deepEqual(panel.calls.filter(call => call.action === 'worktrees' && call.body.op === 'list').at(-1).body,
+    { op: 'list' });
+
+  const nameInput = byAria(view, 'Worktree name');
+  nameInput.props.onChange({ target: { value: 'Bad Name' } });
+  view = panel.render();
+  assert.equal(byText(byClass(view, 'dshcb-worktrees-modal'), 'Create worktree').props.disabled, true);
+  byAria(view, 'Worktree name').props.onChange({ target: { value: 'fix' } });
+  view = panel.render();
+  byText(byClass(view, 'dshcb-worktrees-modal'), 'Create worktree').props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'worktrees' && call.body.op === 'create').at(-1).body,
+    { op: 'create', name: 'fix' });
+  assert.ok(byClass(view, 'dshcb-confirm-overlay'));
+  assert.ok(containsText(view, 'Created /project/.codex/worktrees/fix.'));
+  byText(view, 'Connect there').props.onClick();
+  view = await settle(panel, 3);
+  const connectCall = panel.calls.filter(call => call.action === 'connect').at(-1);
+  assert.equal(connectCall.body.alias, 'codex-vps');
+  assert.equal(connectCall.body.workspace, '/project/.codex/worktrees/fix');
+  assert.equal(connectCall.body.native, false, 'worktree connect keeps the current execution mode');
+  assert.ok(panel.calls.some(call => call.action === 'disconnect'));
+  assert.equal(byClass(view, 'dshcb-worktrees-modal'), undefined);
+
+  byAria(panel.render(), 'Panel menu').props.onClick();
+  view = panel.render();
+  byText(view, 'Worktrees').props.onClick();
+  view = await settle(panel, 2);
+  byText(view, 'Remove').props.onClick();
+  view = panel.render();
+  assert.ok(containsText(view, 'Remove this worktree?'));
+  byText(view, 'Remove worktree').props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.filter(call => call.action === 'worktrees' && call.body.op === 'remove').at(-1).body,
+    { op: 'remove', path: '/project/.codex/worktrees/feat' });
+
+  panel.escape();
+  view = panel.render();
+  assert.equal(byClass(view, 'dshcb-worktrees-modal'), undefined);
+});
+
+test('the header menu forks the current conversation', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  byAria(view, 'Panel menu').props.onClick();
+  view = panel.render();
+  const fork = byText(view, 'Fork conversation');
+  assert.ok(fork);
+  assert.equal(fork.props.disabled, false);
+  fork.props.onClick();
+  view = await settle(panel, 2);
+  assert.deepEqual(panel.calls.find(call => call.action === 'fork').body, { threadId: 'thread-1' });
+  assert.ok(containsText(view, 'Forked this conversation.'));
+});
+
+test('a failed steer keeps text typed while the request was in flight', async () => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const panel = createPanel(action => action === 'steer' ? pending : success, { translations: true });
+  panel.update({ ...connection, busy: true, capabilities: { steer: true } });
+  let view = panel.render();
+  byAria(view, 'Follow-up mode').props.onClick();
+  view = panel.render();
+  typeIntoComposer(view, 'Steer this');
+  view = panel.render();
+  submitMessage(view);
+  view = await settle(panel, 1);
+  // The user starts a new message while the steer request is still in flight.
+  typeIntoComposer(view, 'Newer draft');
+  release(jsonResponse({ code: 'not_running', detail: 'no active turn' }, false));
+  view = await settle(panel, 3);
+  assert.equal(composerTextarea(view).props.value, 'Newer draft');
+  assert.ok(byClass(view, 'dshcb-queue-chip'));
+  assert.ok(containsText(byClass(view, 'dshcb-queue-chip'), 'Steer this'));
+});
+
+test('overlapping attachment drops cannot exceed the limits', async () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update(connection);
+  let view = panel.render();
+  const paste = files => composerTextarea(view).props.onPaste({
+    preventDefault() {},
+    clipboardData: { items: files.map(file => ({ kind: 'file', type: file.type, getAsFile: () => file })) },
+  });
+  paste([1, 2, 3].map(index => imageFile('first-' + index + '.png')));
+  paste([1, 2, 3].map(index => imageFile('second-' + index + '.png')));
+  view = await settle(panel, 2);
+  assert.equal(findAll(view, element => element.props?.className === 'dshcb-attachment').length, 4);
 });

@@ -82,6 +82,7 @@ function simulatedServer() {
           threadId: 'thread-1', turnId: 'turn-' + turnSequence, callId, tool, arguments: args,
         });
       },
+      ask(method, params) { return hooks.request(method, params); },
       event(method, params) { hooks.notification(method, params); },
       reply(text) {
         const threadId = 'thread-1';
@@ -98,7 +99,7 @@ function simulatedServer() {
   return { transports, make };
 }
 
-async function setup(t, run, { legacy = false, native = false, history = false, connect: overrides = {} } = {}) {
+async function setup(t, run, { legacy = false, native = false, history = false, shell, connect: overrides = {} } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'bridge-state-'));
   const root = path.join(directory, 'project');
   await mkdir(root);
@@ -126,7 +127,8 @@ async function setup(t, run, { legacy = false, native = false, history = false, 
     async register(id) { registrations.push(id); },
     async close() {},
   });
-  const bridge = new CodexBridge({ connect: server.make, connectNative, prepare: createLocalTools({ run }), store, saved: await store.load() });
+  const bridge = new CodexBridge({ connect: server.make, connectNative, prepare: createLocalTools({ run }), store,
+    saved: await store.load(), ...(shell ? { runShell: shell } : {}) });
   t.after(async () => {
     await bridge.dispose();
     await rm(directory, { recursive: true, force: true });
@@ -775,7 +777,8 @@ test('lists bounded workspace mention entries and connected MCP plugins', async 
   assert.equal(all.plugins.some(plugin => plugin.name === 'docs'), false);
 
   const filtered = await bridge.mentionEntries({ query: 'login', limit: 10 });
-  assert.deepEqual(filtered.entries.map(entry => entry.path), ['src/pages/login.tsx']);
+  assert.deepEqual(filtered.entries.filter(entry => entry.kind === 'file' || entry.kind === 'dir')
+    .map(entry => entry.path), ['src/pages/login.tsx']);
   assert.deepEqual(filtered.plugins.map(plugin => plugin.name), ['github']);
 
   await assert.rejects(() => bridge.mentionEntries({ query: 'x'.repeat(200) }), /shorter mention/u);
@@ -1148,4 +1151,309 @@ test('reports a vanished conversation when resuming stale history', async t => {
   });
   await assert.rejects(bridge.resumeThread('thread-older'), /no longer exists on the Codex host/u);
   assert.ok(bridge.snapshot().threads === undefined || true);
+});
+
+test('advertises review, goal, steering, history and change capabilities', async t => {
+  const { bridge } = await setup(t, ok);
+  const snapshot = bridge.snapshot();
+  assert.deepEqual(snapshot.capabilities.slash, ['compact', 'status', 'help', 'new', 'review', 'goal']);
+  assert.equal(snapshot.capabilities.steer, true);
+  assert.equal(snapshot.capabilities.changes, false);
+  assert.deepEqual(snapshot.history, { loaded: true, truncated: false });
+  assert.equal(snapshot.review, null);
+  assert.equal(snapshot.diff, null);
+  assert.equal(snapshot.goal, null);
+  assert.equal(snapshot.inputRequest, null);
+});
+
+test('steers the running turn and reports when no turn is active', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  rpc.overrides.set('turn/steer', params => ({ turnId: params.expectedTurnId }));
+  await bridge.send('First task');
+  await bridge.steer('  Also cover the bridge  ');
+  const call = rpc.calls.find(entry => entry.method === 'turn/steer');
+  assert.deepEqual(call.params, {
+    threadId: 'thread-1', expectedTurnId: 'turn-1',
+    input: [{ type: 'text', text: 'Also cover the bridge', text_elements: [] }],
+  });
+  const user = bridge.snapshot().items.filter(item => item.kind === 'user').at(-1);
+  assert.equal(user.text, 'Also cover the bridge');
+  assert.equal(user.steer, true);
+  rpc.reply('Finished');
+  await assert.rejects(() => bridge.steer('Too late'), { code: 'not_running' });
+  await assert.rejects(() => bridge.steer('   '), { code: 'invalid_message' });
+});
+
+test('runs a review turn and folds review-mode findings into the snapshot', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  rpc.overrides.set('review/start', () => ({ reviewThreadId: 'thread-1', turn: { id: 'turn-r1' } }));
+  await bridge.review();
+  const call = rpc.calls.find(entry => entry.method === 'review/start');
+  assert.deepEqual(call.params, { threadId: 'thread-1', target: { type: 'uncommittedChanges' } });
+  assert.equal(bridge.snapshot().busy, true);
+  await assert.rejects(() => bridge.review({ branch: 'main' }), { code: 'turn_busy' });
+
+  rpc.event('item/started', { threadId: 'thread-1', turnId: 'turn-r1',
+    item: { type: 'enteredReviewMode', id: 'review-enter', review: { target: 'working tree' } } });
+  assert.deepEqual(bridge.snapshot().review.state, 'running');
+  rpc.event('item/completed', { threadId: 'thread-1', turnId: 'turn-r1',
+    item: { type: 'exitedReviewMode', id: 'review-exit', review: {
+      summary: 'One issue found.',
+      findings: [{ title: 'Loose comparison', body: 'Prefer ===.', path: 'src/a.ts', line: 12, priority: 'P1' }],
+    } } });
+  const review = bridge.snapshot().review;
+  assert.equal(review.state, 'complete');
+  assert.equal(review.summary, 'One issue found.');
+  assert.deepEqual(review.findings, [{ title: 'Loose comparison', body: 'Prefer ===.', path: 'src/a.ts', line: 12, priority: 'P1' }]);
+  rpc.event('turn/completed', { threadId: 'thread-1', turn: { id: 'turn-r1', status: 'completed' } });
+  assert.equal(bridge.snapshot().busy, false);
+});
+
+test('keeps the App Server markdown review report as the summary', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  rpc.overrides.set('review/start', () => ({ reviewThreadId: 'thread-1', turn: { id: 'turn-r2' } }));
+  await bridge.review();
+  const report = '## Findings\n\n- src/a.ts:12 Prefer `===`.\n';
+  rpc.event('item/started', { threadId: 'thread-1', turnId: 'turn-r2',
+    item: { type: 'enteredReviewMode', id: 'review-enter-2', review: 'uncommittedChanges' } });
+  rpc.event('item/completed', { threadId: 'thread-1', turnId: 'turn-r2',
+    item: { type: 'exitedReviewMode', id: 'review-exit-2', review: report } });
+  const review = bridge.snapshot().review;
+  assert.equal(review.state, 'complete');
+  assert.equal(review.summary, report.trim());
+  assert.deepEqual(review.findings, []);
+});
+
+test('reviews the desktop diff when Codex runs without desktop tools', async t => {
+  const shell = async ({ command }) => command.includes('status')
+    ? { stdout: ' M src/a.ts\n', stderr: '', exitCode: 0 }
+    : { stdout: 'diff --git a/src/a.ts b/src/a.ts\n+const a = 1;\n', stderr: '', exitCode: 0 };
+  const { bridge, server } = await setup(t, ok, { shell });
+  const [rpc] = server.transports;
+  rpc.overrides.set('review/start', () => ({ reviewThreadId: 'thread-1', turn: { id: 'turn-r4' } }));
+  await bridge.review();
+  const call = rpc.calls.find(entry => entry.method === 'review/start');
+  assert.deepEqual(call.params.threadId, 'thread-1');
+  assert.equal(call.params.target.type, 'custom');
+  assert.match(call.params.target.instructions, /git status --porcelain/u);
+  assert.match(call.params.target.instructions, /\+const a = 1;/u);
+});
+
+test('reads, updates and clears the thread goal', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  let stored = { threadId: 'thread-1', objective: 'Ship parity', status: 'active', tokensUsed: 12, timeUsedSeconds: 3 };
+  rpc.overrides.set('thread/goal/get', () => ({ goal: stored }));
+  rpc.overrides.set('thread/goal/set', params => {
+    stored = { ...stored, objective: params.objective, status: params.status ?? stored.status };
+    return {};
+  });
+  rpc.overrides.set('thread/goal/clear', () => { stored = null; return {}; });
+
+  const read = await bridge.goal({ action: 'get' });
+  assert.equal(read.goal.objective, 'Ship parity');
+  assert.equal(bridge.snapshot().goal.tokensUsed, 12);
+
+  const updated = await bridge.goal({ action: 'set', objective: 'Refactor the bridge' });
+  assert.equal(updated.goal.objective, 'Refactor the bridge');
+  assert.equal(bridge.snapshot().goal.objective, 'Refactor the bridge');
+  await assert.rejects(() => bridge.goal({ action: 'set' }), { code: 'invalid_request' });
+  await assert.rejects(() => bridge.goal({ action: 'set', objective: 'x', status: 'sleeping' }), { code: 'invalid_request' });
+  await assert.rejects(() => bridge.goal({ action: 'set', objective: 'x', tokenBudget: -2 }), { code: 'invalid_request' });
+  await assert.rejects(() => bridge.goal({ action: 'set', objective: 'x', tokenBudget: 1.5 }), { code: 'invalid_request' });
+
+  const cleared = await bridge.goal({ action: 'clear' });
+  assert.equal(cleared.goal, null);
+  assert.equal(bridge.snapshot().goal, null);
+
+  rpc.event('thread/goal/updated', { threadId: 'thread-1',
+    goal: { threadId: 'thread-1', objective: 'Echoed goal', status: 'active', tokensUsed: 3, timeUsedSeconds: 1 } });
+  assert.equal(bridge.snapshot().goal.objective, 'Echoed goal');
+  rpc.event('thread/goal/cleared', { threadId: 'thread-1' });
+  assert.equal(bridge.snapshot().goal, null);
+});
+
+test('exposes the latest turn diff from the notification stream', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  await bridge.send('Change a file');
+  rpc.event('turn/diff/updated', { threadId: 'thread-1', turnId: 'turn-1',
+    diff: 'diff --git a/src/a.ts b/src/a.ts\n+const a = 1;\n' });
+  const diff = bridge.snapshot().diff;
+  assert.equal(diff.turnId, 'turn-1');
+  assert.match(diff.patch, /const a = 1;/u);
+  rpc.reply('Done');
+});
+
+test('surfaces App Server error payloads and warning notices', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  rpc.event('error', { threadId: 'thread-1', turnId: 'turn-1', willRetry: false,
+    error: { message: 'stream disconnected', codexErrorInfo: null, additionalDetails: null, misalignment: null } });
+  assert.deepEqual(bridge.snapshot().error, { code: 'codex_error', detail: 'stream disconnected' });
+  rpc.event('warning', { threadId: null, message: 'Model switched to a fallback.' });
+  const notice = bridge.snapshot().items.find(entry => entry.kind === 'notice' && entry.code === 'codex_warning');
+  assert.equal(notice.text, 'Model switched to a fallback.');
+});
+
+test('renders compaction, generated images, subagents and notices', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  await bridge.send('Investigate');
+  const turnId = 'turn-1';
+  rpc.event('item/started', { threadId: 'thread-1', turnId, item: { type: 'contextCompaction', id: 'cc-1' } });
+  rpc.event('item/completed', { threadId: 'thread-1', turnId, item: { type: 'contextCompaction', id: 'cc-1' } });
+  rpc.event('item/started', { threadId: 'thread-1', turnId, item: { type: 'imageGeneration', id: 'img-1', status: 'inProgress' } });
+  rpc.event('item/completed', { threadId: 'thread-1', turnId,
+    item: { type: 'imageGeneration', id: 'img-1', status: 'completed', savedPath: '/tmp/generated.png' } });
+  rpc.event('item/started', { threadId: 'thread-1', turnId,
+    item: { type: 'collabAgentToolCall', id: 'sub-1', tool: 'spawn_agent', prompt: 'Check the tests',
+      agentsStates: { worker: { status: 'running' } } } });
+  rpc.event('item/completed', { threadId: 'thread-1', turnId,
+    item: { type: 'collabAgentToolCall', id: 'sub-1', status: 'completed', agentsStates: { worker: { status: 'done' } } } });
+  rpc.event('thread/compacted', { threadId: 'thread-1' });
+
+  const items = bridge.snapshot().items;
+  const notice = items.find(item => item.kind === 'notice' && item.notice === 'compaction');
+  assert.ok(notice);
+  assert.equal(notice.text, 'Context compacted.');
+  const image = items.find(item => item.kind === 'image' && item.id === 'img-1');
+  assert.equal(image.generated, true);
+  assert.equal(image.status, 'completed');
+  assert.equal(image.path, '/tmp/generated.png');
+  const subagent = items.find(item => item.id === 'sub-1');
+  assert.equal(subagent.name, 'subagent:spawn_agent');
+  assert.equal(subagent.status, 'completed');
+  assert.deepEqual(subagent.subagent.agentsStates, { worker: { status: 'done' } });
+  assert.ok(items.some(item => item.kind === 'notice' && item.notice === 'compacted'));
+  rpc.reply('Finished');
+});
+
+test('answers tool user-input requests through the desktop prompt', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  const pending = rpc.ask('item/tool/requestUserInput', {
+    threadId: 'thread-1', turnId: 'turn-1', itemId: 'ask-1', isBlocking: true,
+    questions: [{ id: 'q1', header: 'Target', question: 'Which environment?', options: [{ label: 'staging' }, { label: 'production' }] }],
+  });
+  const input = bridge.snapshot().inputRequest;
+  assert.equal(input.type, 'toolInput');
+  assert.equal(input.questions[0].header, 'Target');
+  bridge.answer({ id: 'ask-1', answers: { q1: 'staging' } });
+  assert.deepEqual(await pending, { answers: { q1: { answers: ['staging'] } } });
+  assert.equal(bridge.snapshot().inputRequest, null);
+  assert.throws(() => bridge.answer({ id: 'ask-1', answers: {} }), { code: 'question_expired' });
+});
+
+test('approves permission requests with the shared approval card', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  const requested = { network: { enabled: true }, fileSystem: { read: ['/tmp'] } };
+  const pending = rpc.ask('item/permissions/requestApproval', {
+    threadId: 'thread-1', turnId: 'turn-1', itemId: 'perm-1', cwd: '/tmp/project',
+    permissions: requested, reason: 'Run a networked test', startedAtMs: 1,
+  });
+  const item = bridge.snapshot().items.find(entry => entry.name === 'request_permissions');
+  assert.equal(item.status, 'approval');
+  assert.equal(item.approvalKind, 'permissions');
+  bridge.decide(item.id, true);
+  assert.deepEqual(await pending, { permissions: requested, scope: 'turn' });
+  assert.equal(bridge.snapshot().items.find(entry => entry.id === item.id).status, 'completed');
+});
+
+test('declines legacy apply-patch approvals with a ReviewDecision', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  const rejected = await rpc.ask('applyPatchApproval', {
+    conversationId: 'thread-1', callId: 'call-1', fileChanges: {}, reason: null,
+  });
+  assert.deepEqual(rejected, { decision: { denied: { rejection: 'The desktop handles approvals through its own tool flow.' } } });
+  assert.equal(bridge.snapshot().status, 'connected');
+});
+
+test('declines unsupported auth-refresh and attestation server requests', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  await assert.rejects(async () => rpc.ask('account/chatgptAuthTokens/refresh', { reason: 'unauthorized' }),
+    /cannot refresh ChatGPT tokens/u);
+  await assert.rejects(async () => rpc.ask('attestation/generate', {}), /attestation is unavailable/u);
+  await assert.rejects(async () => rpc.ask('vendor/unknown', {}), { code: 'unsupported_request' });
+  assert.equal(bridge.snapshot().status, 'connected');
+});
+
+test('attaches text files to a user message and enforces limits', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  await bridge.send('Read the notes', undefined, [{ name: 'notes.md', text: '# Notes\nShip it.' }]);
+  const call = rpc.calls.find(entry => entry.method === 'turn/start');
+  assert.deepEqual(call.params.input, [
+    { type: 'text', text: 'Read the notes', text_elements: [] },
+    { type: 'text', text: 'Attached file "notes.md":\n```\n# Notes\nShip it.\n```', text_elements: [] },
+  ]);
+  const user = bridge.snapshot().items.find(item => item.kind === 'user');
+  assert.deepEqual(user.files, [{ name: 'notes.md', size: 16 }]);
+
+  await assert.rejects(() => bridge.send('Too many', undefined,
+    Array.from({ length: 6 }, (_, index) => ({ name: 'f' + index + '.txt', text: 'x' }))), { code: 'file_too_large' });
+  await assert.rejects(() => bridge.send('Too big', undefined,
+    [{ name: 'huge.txt', text: 'x'.repeat(300 * 1024) }]), { code: 'file_too_large' });
+  await assert.rejects(() => bridge.send('No name', undefined,
+    [{ name: '', text: 'x' }]), { code: 'file_invalid' });
+});
+
+test('serves local git status, diffs, staging, branches and worktrees', async t => {
+  const shellCalls = [];
+  const shell = async ({ command, write }) => {
+    shellCalls.push({ command, write });
+    if (command.includes('status --porcelain')) {
+      return { exitCode: 0, stderr: '', stdout: '## main...origin/main [ahead 1]\0M  src/a.ts\0?? notes.md\0' };
+    }
+    if (command.includes('branch') && command.includes('--format')) return { exitCode: 0, stderr: '', stdout: 'main\nfeature\n' };
+    if (command.includes('rev-parse')) return { exitCode: 0, stderr: '', stdout: 'main\n' };
+    if (command.includes('diff --no-color')) {
+      return { exitCode: 0, stderr: '', stdout: 'diff --git a/src/a.ts b/src/a.ts\n+console.log(1)\n' };
+    }
+    if (command.includes('ls-files')) return { exitCode: 0, stderr: '', stdout: 'src/a.ts\n' };
+    if (command.includes('worktree list')) {
+      return { exitCode: 0, stderr: '', stdout: 'worktree /root/project\nHEAD abc\nbranch refs/heads/main\n\n'
+        + 'worktree /root/project/.codex/worktrees/w1\nHEAD def\nbranch refs/heads/codex/w1\n\n' };
+    }
+    if (command.includes('worktree add')) return { exitCode: 0, stderr: '', stdout: '' };
+    return { exitCode: 0, stderr: '', stdout: '' };
+  };
+  const { bridge, root } = await setup(t, ok, { shell });
+  assert.equal(bridge.snapshot().capabilities.changes, true);
+
+  const { status } = await bridge.changes({ op: 'status' });
+  assert.equal(status.branch, 'main');
+  assert.equal(status.ahead, 1);
+  assert.deepEqual(status.staged, [{ path: 'src/a.ts', status: 'M' }]);
+  assert.deepEqual(status.untracked, [{ path: 'notes.md' }]);
+  assert.equal(status.clean, false);
+
+  const { diff } = await bridge.changes({ op: 'diff', path: 'src/a.ts' });
+  assert.match(diff.patch, /console\.log/u);
+  assert.equal(diff.truncated, false);
+
+  await bridge.changes({ op: 'stage', path: 'src/a.ts' });
+  const add = shellCalls.find(entry => entry.command.includes(' add '));
+  assert.ok(add);
+  assert.equal(add.write, true);
+
+  const branches = await bridge.branches();
+  assert.deepEqual(branches.branches, [{ name: 'main', current: true }, { name: 'feature', current: false }]);
+
+  const { worktrees } = await bridge.worktrees({ op: 'list' });
+  assert.equal(worktrees.length, 2);
+  assert.equal(worktrees[1].path, '/root/project/.codex/worktrees/w1');
+
+  const created = await bridge.worktrees({ op: 'create', name: 'feature-x' });
+  assert.equal(created.path, path.join(await realpath(root), '.codex', 'worktrees', 'feature-x'));
+  assert.equal(created.branch, 'codex/feature-x');
+  await assert.rejects(() => bridge.changes({ op: 'revert', path: '../escape.txt' }), { code: 'invalid_path' });
+  await assert.rejects(() => bridge.changes({ op: 'stage', path: '/etc/passwd' }), { code: 'invalid_request' });
+  await assert.rejects(() => bridge.changes({ op: 'unknown' }), { code: 'invalid_request' });
 });

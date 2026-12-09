@@ -2,7 +2,9 @@ import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BridgeError, isRecord } from './errors.js';
 
-const MAX_LINE = 2 * 1024 * 1024;
+// One JSON-RPC message may carry image data URLs; the queue budget bounds total unflushed input.
+const MAX_LINE = 16 * 1024 * 1024;
+const MAX_QUEUE = 32 * 1024 * 1024;
 const APP_SERVER_COMMAND = ['env', 'CODEX_EXEC_SERVER_URL=none', 'codex', 'app-server', '--listen', 'stdio://'];
 
 function sshTargetArguments(executable, alias, options) {
@@ -91,7 +93,11 @@ export class JsonlRpc {
     if (this.#closed) return;
     try {
       const line = JSON.stringify(message) + '\n';
-      if (this.handle.stdin.writableLength + Buffer.byteLength(line) > MAX_LINE) {
+      if (Buffer.byteLength(line) > MAX_LINE) {
+        this.close(new BridgeError('rpc_backpressure', 'The SSH message exceeded the size limit.'));
+        return;
+      }
+      if (this.handle.stdin.writableLength + Buffer.byteLength(line) > MAX_QUEUE) {
         this.close(new BridgeError('rpc_backpressure', 'The SSH input queue exceeded the size limit.'));
         return;
       }

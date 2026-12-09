@@ -46,7 +46,7 @@ window.__ModuleLoader__.load({
       modelChip: 'Model and effort', modelMenu: 'Model and reasoning effort',
       followUpMode: 'Follow-up mode',
       followUpQueueHelp: 'Follow-ups wait until this turn finishes.',
-      followUpSteerHelp: 'Follow-ups interrupt this turn and steer it.',
+      followUpSteerHelp: 'Follow-ups join the running turn and steer it immediately.',
       followUpIdleHelp: 'Follow-up mode applies while Codex is running.',
       queueTitle: 'Queued messages', queuedChip: 'Queued', queuedAfterInterrupt: 'After interrupt',
       queuedCancel: 'Remove queued message', imagesOnly: 'Images only',
@@ -123,6 +123,7 @@ window.__ModuleLoader__.load({
       delete_failed: 'The conversation could not be deleted.', mcp_failed: 'MCP servers could not be refreshed.',
       approval_unsupported: 'This connection does not support approval policies.',
       invalid_policy: 'Choose a supported approval policy.', invalid_sandbox: 'Choose a supported sandbox.',
+      invalid_directory: 'Choose a readable absolute directory.', directory_unreadable: 'That directory cannot be read.',
       review_failed: 'The review request failed.',
       probe_unavailable: 'Connection probing is unavailable in this DSH profile.',
       reconnect_failed: 'The connection to the Codex host could not be restored.',
@@ -155,6 +156,105 @@ window.__ModuleLoader__.load({
       autoApproveSavedOn: 'Auto-approve enabled', autoApproveSavedOff: 'Auto-approve disabled',
       autoApproved: 'Auto-approved', allow: 'Allow',
       codexThinking: 'Codex is thinking…', thinkingFor: 'Thought for {seconds}s',
+      historyLoading: 'Loading conversation history…',
+      noticeCompaction: 'Compacting context…',
+      noticeCompacted: 'Context compacted',
+      noticeReview: 'Review', noticeSteer: 'Steered the running turn', noticeForked: 'Conversation forked',
+      noticeCodexWarning: 'Warning:',
+      reviewRunning: 'Codex is reviewing…',
+      reviewComplete: 'Code review complete',
+      reviewFindings: '{count} findings',
+      reviewNoFindings: 'No issues found.',
+      reviewFinding: 'Finding',
+      generatedImage: 'Generated image',
+      generating: 'Generating…',
+      agentsCount: '{count} agents',
+      settings: 'Settings',
+      settingsSendShortcut: 'Send shortcut',
+      settingsSendHelp: 'Choose how Enter sends a message.',
+      settingsSendEnter: 'Enter to send',
+      settingsSendCmdEnter: 'Cmd/Ctrl+Enter to send',
+      settingsFollowUp: 'Follow-up default',
+      settingsFollowUpHelp: 'The mode used while Codex is running.',
+      settingsFollowUpQueue: 'Queue',
+      settingsFollowUpSteer: 'Steer',
+      settingsNotifications: 'Desktop notifications',
+      settingsNotificationsHelp: 'Notify when a turn finishes while this panel is in the background.',
+      settingsNotificationsUnsupported: 'Desktop notifications are not available here.',
+      settingsNotificationsDenied: 'Notifications are blocked. Allow them in the browser settings to use this.',
+      notificationTitle: 'Codex finished',
+      notificationBody: 'The turn finished.',
+      attachFile: 'Attach a file',
+      fileRemove: 'Remove file',
+      fileTooLarge: 'Each text file must be 256 KB or smaller.',
+      fileLimit: 'You can attach up to 5 text files.',
+      fileTotal: 'Text attachments must total 1 MB or smaller.',
+      fileUnsupported: 'Binary files are not supported yet.',
+      filesOnly: 'Files',
+      goalChip: 'Goal',
+      goalTitle: 'Active goal',
+      goalObjective: 'Objective',
+      goalStatus: 'Status',
+      goalTokens: 'Tokens',
+      goalClear: 'Clear goal',
+      goalCleared: 'Goal cleared.',
+      goalStatusActive: 'Active',
+      goalStatusPaused: 'Paused',
+      goalStatusBlocked: 'Blocked',
+      goalStatusUsageLimited: 'Usage limited',
+      goalStatusBudgetLimited: 'Budget limited',
+      goalStatusComplete: 'Complete',
+      goalEdit: 'Edit goal', goalSave: 'Save goal', goalRefresh: 'Refresh goal', goalSaved: 'Goal saved.',
+      goalObjectiveRequired: 'Describe the goal first.', goalObjectiveTooLong: 'Keep the goal under 4,000 characters.',
+      goalBudget: 'Token budget', goalBudgetInvalid: 'Token budget must be a positive number.',
+      goalBudgetPlaceholder: 'Optional', goalTime: 'Time used', goalNone: 'No goal set for this conversation yet.',
+      commandGoal: 'Edit the conversation goal',
+      forkNotice: 'Forked this conversation.', panelMenu: 'Panel menu',
+      changesTitle: 'Changes', changesRefresh: 'Refresh changes', changesEmpty: 'No local changes.',
+      changesClean: 'Working tree clean', changesStaged: 'Staged', changesUnstaged: 'Unstaged',
+      changesUntracked: 'Untracked', changesStageAll: 'Stage all', changesUnstageAll: 'Unstage all',
+      changesDiff: 'Diff', changesDiffEmpty: 'No diff for this file.',
+      changesTruncated: 'The diff is truncated.', changesSelect: 'Select a file to see its diff.',
+      changesLoadFailed: 'Could not load local changes.', changesAhead: '{count} ahead', changesBehind: '{count} behind',
+      changesUnavailable: 'Local changes are unavailable for this connection.',
+      changesUnavailableHint: 'Connect a local workspace with shell access to use the Changes panel.',
+      stage: 'Stage', unstage: 'Unstage', revert: 'Revert',
+      revertTitle: 'Revert this file?', revertBody: 'Discard all local changes to {path}? This cannot be undone.',
+      revertConfirm: 'Revert file',
+      no_head: 'The repository has no commits yet.', not_tracked: 'This file is not tracked by git.',
+      invalid_name: 'Choose a shorter name with letters, digits, dots, dashes, and underscores.',
+      worktree_not_found: 'That worktree is no longer registered.',
+      shell_failed: 'The local shell could not run the command.',
+      shell_unavailable: 'The local shell is unavailable in this profile.',
+      invalid_action: 'Choose a supported action.',
+      auth_refresh_unsupported: 'This desktop uses the SSH host account; ChatGPT tokens cannot be refreshed here.',
+      git_failed: 'The git command failed.', changes_failed: 'The change action failed.',
+      changes_unavailable: 'Local changes are unavailable.', branches_failed: 'Branches could not be loaded.',
+      worktrees_unavailable: 'Worktrees are unavailable.', worktree_failed: 'The worktree action failed.',
+      question_expired: 'This question has already been answered.',
+      worktreesTitle: 'Worktrees', worktreesRefresh: 'Refresh worktrees', worktreeCreate: 'Create worktree',
+      worktreeName: 'Worktree name', worktreeNameHint: 'Lowercase letters, digits, dots, dashes, underscores; up to 41 characters.',
+      worktreeNameInvalid: 'Use a valid worktree name.', worktreeEmpty: 'No worktrees yet.',
+      worktreeCurrent: 'Current', worktreeRemove: 'Remove', worktreeRemoveTitle: 'Remove this worktree?',
+      worktreeRemoveBody: 'Remove the worktree at {path}? Uncommitted changes in it may be lost.',
+      worktreeRemoveConfirm: 'Remove worktree', worktreeConnectTitle: 'Connect in the new worktree?',
+      worktreeConnectBody: 'Created {path}. Disconnect this panel and connect in the new worktree?',
+      worktreeConnectAction: 'Connect there', worktreeConnected: 'Switched to {path}.',
+      worktreeBranches: 'Branches', worktreeBranchCurrent: 'current',
+      worktreePath: 'Path', worktreeBranch: 'Branch', worktreeHead: 'HEAD',
+      inputRequestTitle: 'Codex needs input', inputRequestHelp: 'Answer the questions to continue this turn.',
+      inputSubmit: 'Submit answers', inputOther: 'Other', inputAnswer: 'Your answer', inputSecret: 'Secret answer',
+      inputFailed: 'The answer could not be sent.',
+      mcpElicitationTitle: 'MCP server request', mcpElicitationHelp: '{server} is requesting input.',
+      mcpAccept: 'Accept', mcpDecline: 'Decline',
+      mentionSkills: 'Skills',
+      mentionApps: 'Apps',
+      mentionBranches: 'Branches',
+      file_invalid: 'One of the attached files is missing its name or text.',
+      file_too_large: 'Text attachments are too large (max 256 KB each, 1 MB total).',
+      steer_failed: 'The message could not be added to the running turn.',
+      goal_failed: 'The goal could not be updated.',
+      not_running: 'Codex is not working on a turn right now.',
     };
     const zh = {
       panel: 'Codex', cloud: 'SSH 主机', workspace: '本地工作区', connect: '连接',
@@ -195,7 +295,7 @@ window.__ModuleLoader__.load({
       modelChip: '模型与推理档', modelMenu: '模型与推理档',
       followUpMode: '跟进方式',
       followUpQueueHelp: '跟进消息会等本轮结束后发送。',
-      followUpSteerHelp: '跟进消息会打断并引导当前回合。',
+      followUpSteerHelp: '跟进消息会立即加入当前回合并引导它继续。',
       followUpIdleHelp: '仅在 Codex 运行中生效：排队或立即引导。',
       queueTitle: '排队消息', queuedChip: '排队中', queuedAfterInterrupt: '打断后发送',
       queuedCancel: '取消排队', imagesOnly: '仅图片',
@@ -272,6 +372,7 @@ window.__ModuleLoader__.load({
       delete_failed: '删除会话失败。', mcp_failed: '刷新 MCP 服务器失败。',
       approval_unsupported: '当前连接不支持审批策略。',
       invalid_policy: '请选择受支持的审批策略。', invalid_sandbox: '请选择受支持的沙箱策略。',
+      invalid_directory: '请选择一个可读取的绝对目录。', directory_unreadable: '无法读取该目录。',
       review_failed: '审查请求失败。',
       probe_unavailable: '当前 DSH profile 无法测试连接。',
       reconnect_failed: '无法恢复与 Codex 主机的连接。',
@@ -304,6 +405,105 @@ window.__ModuleLoader__.load({
       autoApproveSavedOn: '已开启自动批准', autoApproveSavedOff: '已关闭自动批准',
       autoApproved: '自动批准', allow: '允许',
       codexThinking: 'Codex 正在思考…', thinkingFor: '思考了 {seconds} 秒',
+      historyLoading: '正在加载历史消息…',
+      noticeCompaction: '正在压缩上下文…',
+      noticeCompacted: '上下文已压缩',
+      noticeReview: '审查', noticeSteer: '已引导当前回合', noticeForked: '会话已 Fork',
+      noticeCodexWarning: '警告：',
+      reviewRunning: 'Codex 正在审查…',
+      reviewComplete: '代码审查完成',
+      reviewFindings: '{count} 条发现',
+      reviewNoFindings: '未发现问题。',
+      reviewFinding: '发现',
+      generatedImage: '生成图片',
+      generating: '正在生成…',
+      agentsCount: '{count} 个 agent',
+      settings: '设置',
+      settingsSendShortcut: '发送快捷键',
+      settingsSendHelp: '选择 Enter 键如何发送消息。',
+      settingsSendEnter: 'Enter 发送',
+      settingsSendCmdEnter: 'Cmd/Ctrl+Enter 发送',
+      settingsFollowUp: '跟进默认方式',
+      settingsFollowUpHelp: 'Codex 运行中使用的默认方式。',
+      settingsFollowUpQueue: '排队',
+      settingsFollowUpSteer: '立即引导',
+      settingsNotifications: '桌面通知',
+      settingsNotificationsHelp: '面板在后台时，回合结束会发送系统通知。',
+      settingsNotificationsUnsupported: '当前环境不支持桌面通知。',
+      settingsNotificationsDenied: '通知已被阻止，请在浏览器设置中允许后使用。',
+      notificationTitle: 'Codex 完成',
+      notificationBody: '本轮已结束。',
+      attachFile: '添加文件',
+      fileRemove: '移除文件',
+      fileTooLarge: '每个文本文件不能超过 256 KB。',
+      fileLimit: '最多添加 5 个文本文件。',
+      fileTotal: '文本附件总计不能超过 1 MB。',
+      fileUnsupported: '暂不支持二进制文件。',
+      filesOnly: '文件',
+      goalChip: '目标',
+      goalTitle: '当前目标',
+      goalObjective: '目标',
+      goalStatus: '状态',
+      goalTokens: 'Token',
+      goalClear: '清除目标',
+      goalCleared: '目标已清除。',
+      goalStatusActive: '进行中',
+      goalStatusPaused: '已暂停',
+      goalStatusBlocked: '受阻',
+      goalStatusUsageLimited: '用量受限',
+      goalStatusBudgetLimited: '预算受限',
+      goalStatusComplete: '已完成',
+      goalEdit: '编辑目标', goalSave: '保存目标', goalRefresh: '刷新目标', goalSaved: '目标已保存。',
+      goalObjectiveRequired: '请先填写目标描述。', goalObjectiveTooLong: '目标不能超过 4000 个字符。',
+      goalBudget: 'Token 预算', goalBudgetInvalid: 'Token 预算必须是正数。',
+      goalBudgetPlaceholder: '可选', goalTime: '已用时间', goalNone: '这个会话还没有设置目标。',
+      commandGoal: '编辑会话目标',
+      forkNotice: '已 Fork 当前会话。', panelMenu: '面板菜单',
+      changesTitle: '变更', changesRefresh: '刷新变更', changesEmpty: '没有本地变更。',
+      changesClean: '工作区干净', changesStaged: '已暂存', changesUnstaged: '未暂存',
+      changesUntracked: '未跟踪', changesStageAll: '全部暂存', changesUnstageAll: '全部取消暂存',
+      changesDiff: '差异', changesDiffEmpty: '该文件没有差异。',
+      changesTruncated: '差异内容已截断。', changesSelect: '选择文件查看差异。',
+      changesLoadFailed: '无法读取本地变更。', changesAhead: '领先 {count}', changesBehind: '落后 {count}',
+      changesUnavailable: '当前连接不支持本地变更。',
+      changesUnavailableHint: '请连接带 shell 访问的本地工作区后再使用变更面板。',
+      stage: '暂存', unstage: '取消暂存', revert: '还原',
+      revertTitle: '还原此文件？', revertBody: '丢弃 {path} 的所有本地改动？此操作无法撤销。',
+      revertConfirm: '还原文件',
+      no_head: '仓库还没有任何提交。', not_tracked: '该文件未被 git 跟踪。',
+      invalid_name: '名称需更短，只能包含字母、数字、点、连字符和下划线。',
+      worktree_not_found: '该工作树已不在注册列表中。',
+      shell_failed: '本地 shell 无法执行该命令。',
+      shell_unavailable: '当前配置下本地 shell 不可用。',
+      invalid_action: '请选择受支持的操作。',
+      auth_refresh_unsupported: '当前桌面使用 SSH 宿主账号，无法在这里刷新 ChatGPT 令牌。',
+      git_failed: 'git 命令执行失败。', changes_failed: '变更操作失败。',
+      changes_unavailable: '本地变更是不可用的。', branches_failed: '无法加载分支。',
+      worktrees_unavailable: '工作树不可用。', worktree_failed: '工作树操作失败。',
+      question_expired: '该问题已回答过了。',
+      worktreesTitle: '工作树', worktreesRefresh: '刷新工作树', worktreeCreate: '创建工作树',
+      worktreeName: '工作树名称', worktreeNameHint: '小写字母、数字、点、横线、下划线，最多 41 个字符。',
+      worktreeNameInvalid: '请输入合法的工作树名称。', worktreeEmpty: '还没有工作树。',
+      worktreeCurrent: '当前', worktreeRemove: '移除', worktreeRemoveTitle: '移除此工作树？',
+      worktreeRemoveBody: '移除 {path} 的工作树？其中的未提交改动可能丢失。',
+      worktreeRemoveConfirm: '移除工作树', worktreeConnectTitle: '在新工作树中连接？',
+      worktreeConnectBody: '已创建 {path}。要断开当前连接并在新工作树中连接吗？',
+      worktreeConnectAction: '连接新工作树', worktreeConnected: '已切换到 {path}。',
+      worktreeBranches: '分支', worktreeBranchCurrent: '当前',
+      worktreePath: '路径', worktreeBranch: '分支', worktreeHead: 'HEAD',
+      inputRequestTitle: 'Codex 需要输入', inputRequestHelp: '回答问题以继续本轮。',
+      inputSubmit: '提交答案', inputOther: '其他', inputAnswer: '你的回答', inputSecret: '保密回答',
+      inputFailed: '答案发送失败。',
+      mcpElicitationTitle: 'MCP 服务器请求', mcpElicitationHelp: '{server} 正在请求输入。',
+      mcpAccept: '接受', mcpDecline: '拒绝',
+      mentionSkills: '技能',
+      mentionApps: '应用',
+      mentionBranches: '分支',
+      file_invalid: '附件缺少文件名或文本内容。',
+      file_too_large: '文本附件过大（单个 256 KB，总计 1 MB）。',
+      steer_failed: '无法将消息加入当前回合。',
+      goal_failed: '目标更新失败。',
+      not_running: '当前没有正在运行的回合。',
     };
     const toolNames = {
       local_git_status: 'git', local_list_files: 'list', local_read_file: 'read', local_run_tests: 'test',
@@ -318,10 +518,44 @@ window.__ModuleLoader__.load({
     const MAX_QUEUE_RETRIES = 2;
     const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
     const MAX_IMAGE_TOTAL = 10 * 1024 * 1024;
-    const COMMAND_ORDER = ['compact', 'status', 'help', 'new', 'review'];
+    const MAX_TEXT_FILES = 5;
+    const MAX_TEXT_FILE_BYTES = 256 * 1024;
+    const MAX_TEXT_TOTAL = 1024 * 1024;
+    const CLIENT_SETTINGS_KEY = 'dshcb:settings:v1';
+    // Serialize attachment intake so overlapping drops cannot race past the size/count limits.
+    let attachmentLock = Promise.resolve();
+    const INPUT_OTHER = '__dshcb_other__';
+    const WORKTREE_NAME = /^[a-z0-9][a-z0-9._-]{0,40}$/;
+    const TEXT_EXTENSIONS = new Set([
+      'txt', 'text', 'md', 'markdown', 'mdx', 'json', 'jsonc', 'json5', 'js', 'mjs', 'cjs', 'jsx',
+      'ts', 'tsx', 'mts', 'cts', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'c', 'h', 'cc', 'cpp',
+      'hpp', 'cs', 'php', 'swift', 'scala', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd',
+      'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'properties', 'env', 'csv', 'tsv', 'log',
+      'sql', 'xml', 'html', 'htm', 'css', 'scss', 'sass', 'less', 'vue', 'svelte', 'graphql',
+      'gql', 'proto', 'gradle', 'dockerignore', 'gitignore', 'gitattributes', 'editorconfig',
+    ]);
+    const TEXT_MIME_TYPES = new Set([
+      'application/json', 'application/ld+json', 'application/xml', 'application/xhtml+xml',
+      'application/x-yaml', 'application/yaml', 'application/toml', 'application/javascript',
+      'application/x-javascript', 'application/x-sh', 'application/x-httpd-php', 'application/sql',
+    ]);
+    const TEXT_FILE_NAMES = new Set([
+      'makefile', 'dockerfile', 'procfile', 'gemfile', 'rakefile', 'cmakelists.txt',
+      '.env', '.gitignore', '.gitattributes', '.editorconfig', '.npmrc', '.prettierrc',
+    ]);
+    const MENTION_KIND_ORDER = ['file', 'dir', 'skill', 'app', 'plugin', 'branch'];
+    const mentionSections = [
+      { kinds: ['file', 'dir'], title: 'mentionFiles' },
+      { kinds: ['skill'], title: 'mentionSkills' },
+      { kinds: ['app'], title: 'mentionApps' },
+      { kinds: ['plugin'], title: 'mentionPlugins' },
+      { kinds: ['branch'], title: 'mentionBranches' },
+    ];
+    const goalStatusKeys = { active: 'goalStatusActive', paused: 'goalStatusPaused', complete: 'goalStatusComplete' };
+    const COMMAND_ORDER = ['compact', 'status', 'help', 'new', 'review', 'goal'];
     const commandKeys = {
       compact: 'commandCompact', status: 'commandStatus', help: 'commandHelp',
-      new: 'commandNew', review: 'commandReview',
+      new: 'commandNew', review: 'commandReview', goal: 'commandGoal',
     };
     const baseCommands = ['compact', 'status', 'help', 'new'];
     const policyLabels = { untrusted: 'policyUntrusted', 'on-request': 'policyOnRequest', never: 'policyNever' };
@@ -514,6 +748,8 @@ window.__ModuleLoader__.load({
       '.dshcb-mention-item:hover,.dshcb-mention-item[data-active="true"]{background:var(--cb-soft);}',
       '.dshcb-mention-item[data-active="true"] svg{color:var(--cb-accent);}',
       '.dshcb-mention-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--dsw-alias-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;}',
+      '.dshcb-mention-prefix{color:var(--cb-accent);font-weight:700;margin-inline-end:1px;}',
+      '.dshcb-settings-btn{width:30px;height:30px;padding:0;border-radius:9px;}',
       '.dshcb-mention-detail{flex:none;font-size:10.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
       '.dshcb-mention-empty{padding:9px 10px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));line-height:1.45;}',
       '.dshcb-mention[data-failed="true"] .dshcb-mention-empty{color:var(--cb-error);}',
@@ -717,6 +953,95 @@ window.__ModuleLoader__.load({
       '.dshcb-switch[aria-checked="true"] .dshcb-switch-thumb{transform:translateX(13px);}',
       '.dshcb-auto-approve-row{display:flex;margin:-4px 0 16px;}',
       '.dshcb-confirm-overlay .dshcb-modal[data-kind="autoApprove"]{border-color:color-mix(in srgb,var(--cb-warn) 40%,transparent);}',
+      '.dshcb-feed-item{display:flex;flex-direction:column;min-width:0;}',
+      '.dshcb-feed-item[data-history="true"]{animation:none;}',
+      '.dshcb-history-loading{display:flex;align-items:center;justify-content:center;gap:8px;padding:7px 12px;font-size:11.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-history-loading .dshcb-dots{color:var(--cb-accent);}',
+      '.dshcb-divider{display:flex;align-items:center;gap:10px;padding:2px 0;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-size:11px;line-height:1.45;text-align:center;white-space:pre-wrap;}',
+      '.dshcb-divider::before,.dshcb-divider::after{content:"";flex:1;height:1px;background:var(--cb-line);}',
+      '.dshcb-divider>span{flex:none;max-width:82%;overflow-wrap:anywhere;}',
+      '.dshcb-review{border:1px solid color-mix(in srgb,var(--cb-accent) 26%,transparent);border-radius:14px;padding:12px 14px;margin-bottom:16px;font-size:12.5px;background:linear-gradient(180deg,color-mix(in srgb,var(--cb-accent) 7%,transparent),color-mix(in srgb,var(--cb-accent) 3%,transparent));}',
+      '.dshcb-review[data-state="complete"]{border-color:color-mix(in srgb,var(--cb-success) 28%,transparent);background:color-mix(in srgb,var(--cb-success) 5%,transparent);}',
+      '.dshcb-review-head{display:flex;align-items:center;gap:8px;min-width:0;font-weight:650;}',
+      '.dshcb-review-head svg{flex:none;color:var(--cb-accent);}',
+      '.dshcb-review[data-state="complete"] .dshcb-review-head svg{color:var(--cb-success);}',
+      '.dshcb-review-head .dshcb-badge{margin-inline-start:auto;font-weight:550;}',
+      '.dshcb-review-summary{margin:7px 0 0;color:var(--dsw-alias-label-secondary);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;}',
+      '.dshcb-review-empty{margin:7px 0 0;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-findings{display:flex;flex-direction:column;gap:8px;margin-top:9px;}',
+      '.dshcb-finding{border:1px solid var(--cb-line);border-radius:11px;padding:9px 11px;background:var(--cb-surface);}',
+      '.dshcb-finding-head{display:flex;align-items:center;gap:8px;min-width:0;}',
+      '.dshcb-finding-head strong{flex:1;min-width:0;font-size:12.5px;font-weight:600;overflow-wrap:anywhere;}',
+      '.dshcb-finding-priority{color:var(--cb-warn);border-color:color-mix(in srgb,var(--cb-warn) 34%,transparent);background:color-mix(in srgb,var(--cb-warn) 10%,transparent);text-transform:uppercase;}',
+      '.dshcb-finding-priority[data-priority="p0"],.dshcb-finding-priority[data-priority="high"],.dshcb-finding-priority[data-priority="critical"]{color:var(--cb-error);border-color:color-mix(in srgb,var(--cb-error) 34%,transparent);background:color-mix(in srgb,var(--cb-error) 10%,transparent);}',
+      '.dshcb-finding-body{margin:5px 0 0;color:var(--dsw-alias-label-secondary);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;}',
+      '.dshcb-finding-path{display:block;margin-top:6px;font-family:var(--dsw-alias-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));overflow-wrap:anywhere;}',
+      '.dshcb-image-path{display:block;max-width:100%;margin-top:5px;font-family:var(--dsw-alias-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:10.5px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));overflow-wrap:anywhere;}',
+      '.dshcb-image-row{display:flex;flex-direction:column;align-items:flex-end;gap:2px;}',
+      '.dshcb-image-status{font-size:10px;color:var(--cb-accent);}',
+      '.dshcb-image-placeholder[data-generated="true"]{border-style:solid;border-color:color-mix(in srgb,var(--cb-accent) 34%,transparent);color:var(--cb-accent);}',
+      '.dshcb-attachment-icon{flex:none;width:34px;height:34px;border-radius:7px;display:grid;place-items:center;background:var(--cb-surface-hi);color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-goal-wrap{position:relative;display:inline-flex;min-width:0;}',
+      '.dshcb-goal-chip{font:inherit;display:inline-flex;align-items:center;gap:4px;max-width:220px;padding:2px 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--cb-accent) 30%,transparent);background:var(--cb-soft);color:var(--cb-accent);font-size:10.5px;font-weight:650;cursor:pointer;white-space:nowrap;overflow:hidden;}',
+      '.dshcb-goal-chip:hover{background:color-mix(in srgb,var(--cb-accent) 16%,transparent);}',
+      '.dshcb-goal-chip:focus-visible{outline:2px solid var(--cb-accent);outline-offset:2px;}',
+      '.dshcb-goal-chip-text{overflow:hidden;text-overflow:ellipsis;}',
+      '.dshcb-goal-popover{position:absolute;top:calc(100% + 6px);left:0;z-index:7;width:min(330px,82vw);display:flex;flex-direction:column;gap:8px;padding:11px 12px;border:1px solid var(--cb-line-strong);border-radius:13px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 16px 40px rgba(0,0,0,.28);animation:dshcb-in .16s ease;}',
+      '.dshcb-goal-objective{font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);}',
+      '.dshcb-goal-meta{display:flex;flex-wrap:wrap;gap:5px 12px;font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));}',
+      '.dshcb-goal-meta strong{color:var(--dsw-alias-label-secondary);font-weight:600;}',
+      '.dshcb-goal-popover .dshcb-actions{justify-content:flex-end;}',
+      '.dshcb-settings-overlay{z-index:9;align-items:center;}',
+      '.dshcb-settings-modal{width:min(520px,92%);}',
+      '.dshcb-setting-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid var(--cb-line);}',
+      '.dshcb-setting-row:last-of-type{border-bottom:0;}',
+      '.dshcb-setting-text{display:flex;flex-direction:column;gap:2px;min-width:0;}',
+      '.dshcb-setting-label{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary);}',
+      '.dshcb-setting-help{font-size:11px;line-height:1.45;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));overflow-wrap:anywhere;}',
+      '.dshcb-setting-help[data-tone="error"]{color:var(--cb-error);}',
+      '.dshcb-setting-row .dshcb-select{max-width:230px;}',
+      '.dshcb-header-menu-wrap{position:relative;display:inline-flex;}',
+      '.dshcb-header-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:7;display:flex;flex-direction:column;gap:2px;min-width:190px;padding:6px;border:1px solid var(--cb-line-strong);border-radius:12px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 16px 40px rgba(0,0,0,.28);animation:dshcb-in .16s ease;}',
+      '.dshcb-menu-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;text-align:left;cursor:pointer;}',
+      '.dshcb-menu-item:hover:not(:disabled){background:var(--cb-soft);}',
+      '.dshcb-menu-item:disabled{opacity:.5;cursor:default;}',
+      '.dshcb-menu-item[data-danger="true"]{color:var(--cb-error);}',
+      '.dshcb-menu-item svg{flex:none;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-changes-chip{display:inline-flex;align-items:center;gap:5px;max-width:190px;padding:2px 8px;border-radius:999px;border:1px solid var(--cb-line);background:var(--cb-surface);color:var(--dsw-alias-label-secondary);font-size:11px;white-space:nowrap;overflow:hidden;}',
+      '.dshcb-changes-chip strong{color:var(--dsw-alias-label-primary);font-weight:600;overflow:hidden;text-overflow:ellipsis;}',
+      '.dshcb-changes-count{min-width:16px;padding:0 5px;border-radius:999px;background:var(--cb-soft);color:var(--cb-accent);font-size:10px;font-weight:650;text-align:center;}',
+      '.dshcb-changes-group{display:flex;flex-direction:column;gap:2px;margin-top:8px;}',
+      '.dshcb-changes-head{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:650;color:var(--dsw-alias-label-secondary);text-transform:uppercase;letter-spacing:.04em;margin:6px 0 2px;}',
+      '.dshcb-change-row{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;text-align:left;cursor:pointer;}',
+      '.dshcb-change-row:hover{background:var(--cb-surface);}',
+      '.dshcb-change-row[data-selected="true"]{border-color:color-mix(in srgb,var(--cb-accent) 34%,transparent);background:var(--cb-soft);}',
+      '.dshcb-change-status{flex:none;min-width:18px;padding:0 4px;border-radius:5px;background:var(--cb-surface-hi);color:var(--dsw-alias-label-secondary);font-family:var(--dsw-alias-font-mono,ui-monospace,Menlo,monospace);font-size:10px;text-align:center;}',
+      '.dshcb-change-status[data-status="M"]{color:var(--cb-warn);}',
+      '.dshcb-change-status[data-status="A"]{color:var(--cb-success);}',
+      '.dshcb-change-status[data-status="D"]{color:var(--cb-error);}',
+      '.dshcb-change-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--dsw-alias-font-mono,ui-monospace,Menlo,monospace);font-size:11px;}',
+      '.dshcb-change-actions{display:flex;flex-wrap:wrap;gap:4px;padding:4px 2px;}',
+      '.dshcb-drawer-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}',
+      '.dshcb-patch{max-height:42vh;overflow:auto;margin:0;padding:10px;border:1px solid var(--cb-line);border-radius:10px;background:var(--cb-surface);color:var(--dsw-alias-label-primary);font-family:var(--dsw-alias-font-mono,ui-monospace,Menlo,monospace);font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;}',
+      '.dshcb-worktree-row{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--cb-line);border-radius:10px;background:var(--cb-surface);}',
+      '.dshcb-worktree-row[data-current="true"]{border-color:color-mix(in srgb,var(--cb-success) 34%,transparent);}',
+      '.dshcb-worktree-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--dsw-alias-font-mono,ui-monospace,Menlo,monospace);font-size:11px;}',
+      '.dshcb-worktree-meta{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:10.5px;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-field{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-field input,.dshcb-field textarea,.dshcb-field select{font:inherit;font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--cb-line);background:var(--dsw-alias-bg-base,Canvas);color:var(--dsw-alias-label-primary);}',
+      '.dshcb-field textarea{resize:vertical;min-height:74px;}',
+      '.dshcb-input-question{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-bottom:1px solid var(--cb-line);}',
+      '.dshcb-input-question:last-of-type{border-bottom:0;}',
+      '.dshcb-input-header{font-size:10.5px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;color:var(--dsw-alias-label-secondary);}',
+      '.dshcb-input-question-text{font-size:12.5px;line-height:1.45;color:var(--dsw-alias-label-primary);}',
+      '.dshcb-input-options{display:flex;flex-direction:column;gap:3px;}',
+      '.dshcb-input-option{display:flex;align-items:flex-start;gap:7px;padding:5px 8px;border:1px solid var(--cb-line);border-radius:8px;font-size:12px;cursor:pointer;}',
+      '.dshcb-input-option[data-selected="true"]{border-color:color-mix(in srgb,var(--cb-accent) 40%,transparent);background:var(--cb-soft);}',
+      '.dshcb-input-option input{margin-top:2px;}',
+      '.dshcb-input-option span{min-width:0;}',
+      '.dshcb-input-option small{display:block;color:var(--dsw-alias-label-secondary);font-size:10.5px;}',
+      '.dshcb-goal-editor{display:flex;flex-direction:column;gap:7px;}',
+      '.dshcb-goal-editor .dshcb-field textarea{min-height:64px;}',
     ].join('\n');
 
     const terminalGlyph = 'M4.5 8h12a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Zm1.5 4 2.5 2.5L6 17m5.5 0H15M16 4a6 6 0 0 1 5 5m-5-2a3 3 0 0 1 2 2';
@@ -748,6 +1073,8 @@ window.__ModuleLoader__.load({
       shield: 'M12 3 5 6v5c0 4.6 3 7.6 7 9 4-1.4 7-4.4 7-9V6l-7-3ZM9.5 12l1.8 1.8L15 10',
       arrowUp: 'M12 19V5M5.5 11.5 12 5l6.5 6.5',
       hand: 'M7.5 12V5.8a1.3 1.3 0 0 1 2.6 0V11m0-6.5a1.3 1.3 0 0 1 2.6 0V11m0-5.2a1.3 1.3 0 0 1 2.6 0v6.4l1.9-1.6a1.4 1.4 0 0 1 2.2 1.1v3.2A6.5 6.5 0 0 1 12.9 21h-2.4a6 6 0 0 1-3.9-1.5L3.5 16.6a1.4 1.4 0 0 1 2-2l2 2',
+      settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5a7.6 7.6 0 0 0-2.6 1.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 2.6-1.5l2.4 1 2-3.4-2-1.6Z',
+      branch: 'M6 4v10a4 4 0 0 0 4 4h4M6 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm10 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
       folder: 'M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-11Z',
     };
     const toolIcons = {
@@ -998,31 +1325,204 @@ window.__ModuleLoader__.load({
       return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
     }
 
+    function defaultClientSettings() {
+      return { sendShortcut: 'enter', followUpDefault: 'queue', notifications: false };
+    }
+
+    function normalizeClientSettings(value) {
+      const source = value && typeof value === 'object' ? value : {};
+      const defaults = defaultClientSettings();
+      return {
+        sendShortcut: source.sendShortcut === 'cmdEnter' ? 'cmdEnter' : defaults.sendShortcut,
+        followUpDefault: source.followUpDefault === 'steer' ? 'steer' : defaults.followUpDefault,
+        notifications: source.notifications === true,
+      };
+    }
+
+    let clientSettingsCache = null;
+    function readClientSettings() {
+      if (clientSettingsCache) return { ...clientSettingsCache };
+      let stored = null;
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage) {
+          const raw = localStorage.getItem(CLIENT_SETTINGS_KEY);
+          if (raw) stored = JSON.parse(raw);
+        }
+      } catch {
+        // Corrupt or unavailable storage falls back to defaults.
+        stored = null;
+      }
+      clientSettingsCache = normalizeClientSettings(stored);
+      return { ...clientSettingsCache };
+    }
+
+    function writeClientSettings(value) {
+      const next = normalizeClientSettings(value);
+      clientSettingsCache = next;
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage) {
+          localStorage.setItem(CLIENT_SETTINGS_KEY, JSON.stringify(next));
+        }
+      } catch {
+        // Settings persistence is best effort, exactly like drafts.
+      }
+    }
+
+    function currentNotificationPermission() {
+      try {
+        if (typeof Notification === 'undefined' || typeof Notification !== 'function'
+          || typeof Notification.requestPermission !== 'function') return 'unsupported';
+        const permission = typeof Notification.permission === 'string' ? Notification.permission : 'default';
+        return permission === 'granted' || permission === 'denied' ? permission : 'default';
+      } catch {
+        return 'unsupported';
+      }
+    }
+
+    function isTextFileCandidate(file) {
+      const name = typeof file?.name === 'string' ? file.name.toLowerCase() : '';
+      const type = typeof file?.type === 'string' ? file.type.toLowerCase() : '';
+      if (type.startsWith('text/') || TEXT_MIME_TYPES.has(type)) return true;
+      if (TEXT_FILE_NAMES.has(name)) return true;
+      const dot = name.lastIndexOf('.');
+      return dot > 0 && TEXT_EXTENSIONS.has(name.slice(dot + 1));
+    }
+
+    function looksBinaryText(text) {
+      const value = typeof text === 'string' ? text : '';
+      if (!value) return false;
+      if (value.includes('\u0000')) return true;
+      const sample = value.slice(0, 4096);
+      let suspicious = 0;
+      for (const character of sample) {
+        const code = character.codePointAt(0);
+        // Replacement characters and raw control bytes mean this is not a text file.
+        if (code === 0xFFFD || (code < 32 && code !== 9 && code !== 10 && code !== 13)) suspicious += 1;
+      }
+      return sample.length > 0 && suspicious / sample.length > 0.02;
+    }
+
+    function readFileText(file) {
+      return new Promise(resolve => {
+        try {
+          if (typeof file.text === 'function') {
+            Promise.resolve(file.text()).then(
+              value => resolve(typeof value === 'string' ? value : null),
+              () => resolve(null),
+            );
+            return;
+          }
+          if (typeof FileReader !== 'function') {
+            resolve(null);
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          if (typeof reader.readAsText === 'function') reader.readAsText(file);
+          else resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+
+    function mentionKind(entry) {
+      const kind = entry && typeof entry.kind === 'string' ? entry.kind : '';
+      return MENTION_KIND_ORDER.includes(kind) ? kind : 'file';
+    }
+
+    function mentionOptionLabel(option) {
+      const entry = option.entry ?? {};
+      if (['skill', 'app', 'plugin', 'branch'].includes(option.kind)) {
+        return typeof entry.name === 'string' && entry.name ? entry.name : String(entry.path ?? '');
+      }
+      const path = typeof entry.path === 'string' && entry.path
+        ? entry.path : (typeof entry.name === 'string' ? entry.name : '');
+      return path + (option.kind === 'dir' && path && !path.endsWith('/') ? '/' : '');
+    }
+
+    function mentionPrefix(kind) {
+      if (kind === 'skill') return '$';
+      if (['app', 'plugin', 'branch'].includes(kind)) return '@';
+      return '';
+    }
+
+    function mentionInsertToken(option) {
+      const entry = option.entry ?? {};
+      const kind = option.kind;
+      const name = typeof entry.name === 'string' ? entry.name : '';
+      const raw = typeof entry.insert === 'string' ? entry.insert.trim() : '';
+      if (kind === 'skill') return raw ? (raw.startsWith('$') ? raw : '$' + raw) : '$' + name;
+      if (['app', 'plugin', 'branch'].includes(kind)) {
+        return raw ? (raw.startsWith('@') ? raw : '@' + raw) : '@' + name;
+      }
+      let path = raw || (typeof entry.path === 'string' && entry.path ? entry.path : name);
+      path = path.replace(/^@/, '');
+      if (kind === 'dir' && path && !path.endsWith('/')) path += '/';
+      if (path.length >= 2 && path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1);
+      return '@' + quoteMentionPath(path);
+    }
+
+    function imageStatusLabel(t, status) {
+      if (!status) return '';
+      if (status === 'generating') return t('generating');
+      const key = statusKeys[status];
+      return key ? t(key) : String(status);
+    }
+
     function FeedImage({ item, t, preview, onOpen }) {
-      const caption = item.name || t('image');
+      const generated = item.generated === true;
+      const caption = item.name || (generated ? t('generatedImage') : t('image'));
       // The host persists image items without their data URL; live previews come from the
-      // send response and are looked up by item id.
+      // send response and are looked up by item id. Generated/viewed images only carry a path
+      // on the Codex host, so they are never fetched from here (no broken cross-host images).
       const url = (typeof item.url === 'string' && item.url) || (typeof preview === 'string' ? preview : '');
+      const path = typeof item.path === 'string' && item.path ? item.path : '';
+      const status = imageStatusLabel(t, item.status);
       if (!url) {
         // Restored history shows a labelled chip instead of an <img> with an undefined source.
         const size = formatBytes(Number(item.size));
-        return h('div', { className: 'dshcb-image-row' },
-          h('span', { className: 'dshcb-image-placeholder', title: caption },
-            h(Icon, { name: 'image', size: 14 }),
-            h('span', { className: 'dshcb-image-placeholder-name' }, caption),
-            size && h('span', { className: 'dshcb-image-placeholder-size' }, size)));
+        const label = generated ? t('generatedImage') : caption;
+        return h('div', { className: 'dshcb-image-row', 'data-generated': generated ? 'true' : 'false' },
+          h('span', {
+            className: 'dshcb-image-placeholder', title: path || caption,
+            'data-generated': generated ? 'true' : 'false',
+          },
+          h(Icon, { name: generated ? 'spark' : 'image', size: 14 }),
+          h('span', { className: 'dshcb-image-placeholder-name' }, label),
+          size && h('span', { className: 'dshcb-image-placeholder-size' }, size),
+          status && h('span', { className: 'dshcb-image-status' }, status)),
+          path && h('code', { className: 'dshcb-image-path' }, path));
       }
-      return h('div', { className: 'dshcb-image-row' },
+      return h('div', { className: 'dshcb-image-row', 'data-generated': generated ? 'true' : 'false' },
         h('button', {
           type: 'button', className: 'dshcb-image-open', title: caption,
           'aria-label': t('image') + ': ' + caption,
           onClick: typeof onOpen === 'function' ? () => onOpen(url) : undefined,
-        }, h('img', { className: 'dshcb-image-thumb', src: url, alt: caption })));
+        }, h('img', { className: 'dshcb-image-thumb', src: url, alt: caption })),
+        path && h('code', { className: 'dshcb-image-path' }, path));
     }
 
-    function FeedNotice({ item }) {
+    function FeedNotice({ item, t }) {
+      const kind = typeof item.notice === 'string' && item.notice
+        ? item.notice : typeof item.code === 'string' ? item.code : '';
+      const keyFor = {
+        compaction: 'noticeCompaction', compacted: 'noticeCompacted', review: 'noticeReview',
+        steer: 'noticeSteer', forked: 'noticeForked', codex_warning: 'noticeCodexWarning',
+      }[kind];
+      const raw = typeof item.text === 'string' ? item.text : '';
+      const label = keyFor
+        ? (kind === 'codex_warning' && raw ? t(keyFor) + ' ' + raw : t(keyFor))
+        : raw;
+      if (['compaction', 'compacted', 'review'].includes(kind)) {
+        return h('div', {
+          className: 'dshcb-divider', 'data-notice': kind, role: 'status',
+        }, h('span', null, label));
+      }
+      if (!label) return null;
       return h('div', { className: 'dshcb-notice', role: 'status' },
-        h(Icon, { name: 'info', size: 14 }), h('span', null, item.text));
+        h(Icon, { name: 'info', size: 14 }), h('span', null, label));
     }
 
     function parseToolOutput(output) {
@@ -1035,6 +1535,17 @@ window.__ModuleLoader__.load({
       if (value >= 1_000_000) return (value / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
       if (value >= 1_000) return (value / 1_000).toFixed(1).replace(/\.0$/, '') + 'k';
       return String(value);
+    }
+
+    function formatDuration(seconds) {
+      if (!Number.isFinite(seconds) || seconds < 0) return '\u2014';
+      const total = Math.round(seconds);
+      const hours = Math.floor(total / 3600);
+      const minutes = Math.floor((total % 3600) / 60);
+      const secs = total % 60;
+      if (hours > 0) return hours + 'h ' + minutes + 'm';
+      if (minutes > 0) return minutes + 'm ' + secs + 's';
+      return secs + 's';
     }
 
     function relativeTime(seconds) {
@@ -1100,6 +1611,13 @@ window.__ModuleLoader__.load({
       const titleKey = item.name === 'native_file_change' ? changeNames[item.changeAction] : toolNames[item.name];
       const title = titleKey ? t(titleKey) : item.name;
       const isCommand = item.name === 'local_run_command' || item.name === 'native_command';
+      const subagent = item.subagent && typeof item.subagent === 'object' ? item.subagent : null;
+      const agents = subagent
+        ? (Array.isArray(subagent.agentsStates) ? subagent.agentsStates.length
+          : (subagent.agentsStates && typeof subagent.agentsStates === 'object'
+            ? Object.keys(subagent.agentsStates).length : 0))
+        : 0;
+      const isSubagent = Boolean(subagent) || String(item.name ?? '').startsWith('subagent:');
       const result = parseToolOutput(item.output);
       let status = statusKeys[item.status] || 'failed';
       if (result?.timedOut === true) status = 'commandTimedOut';
@@ -1108,9 +1626,11 @@ window.__ModuleLoader__.load({
       const active = item.status === 'running' || item.status === 'queued';
       return h('article', { className: 'dshcb-tool', 'data-status': item.status },
         h('div', { className: 'dshcb-tool-title' },
-          h('span', { className: 'dshcb-tool-icon', 'aria-hidden': true }, glyph(toolIcons[item.name] || 'terminal', 13)),
+          h('span', { className: 'dshcb-tool-icon', 'aria-hidden': true },
+            glyph(isSubagent ? 'fork' : (toolIcons[item.name] || 'terminal'), 13)),
           h('strong', null, title),
           item.autoApproved === true && h('span', { className: 'dshcb-badge dshcb-badge-auto' }, t('autoApproved')),
+          agents > 0 && h('span', { className: 'dshcb-badge' }, fill(t('agentsCount'), { count: agents })),
           h('span', { className: 'dshcb-tool-state' },
             h('span', { className: 'dshcb-dot', 'data-status': item.status, 'aria-hidden': true }),
             t(status)),
@@ -1184,8 +1704,10 @@ window.__ModuleLoader__.load({
     }
 
     function PlanCard({ plan, t }) {
-      const steps = Array.isArray(plan?.steps) ? plan.steps : [];
-      const done = steps.filter(step => step.status === 'completed').length;
+      const steps = Array.isArray(plan?.steps) ? plan.steps.filter(step => step !== null && step !== undefined) : [];
+      const statusOf = step => (step && typeof step === 'object' && typeof step.status === 'string' ? step.status : null);
+      const textOf = step => (step && typeof step === 'object' ? step.step : String(step ?? ''));
+      const done = steps.filter(step => statusOf(step) === 'completed').length;
       const percent = steps.length ? Math.round((done / steps.length) * 100) : 0;
       return h('section', { className: 'dshcb-plan', 'aria-label': t('plan') },
         h('div', { className: 'dshcb-plan-head' },
@@ -1194,9 +1716,58 @@ window.__ModuleLoader__.load({
         steps.length > 0 && h('div', { className: 'dshcb-plan-track', 'aria-hidden': true },
           h('span', { style: { width: percent + '%' } })),
         plan?.explanation && h('p', { className: 'dshcb-plan-explain' }, plan.explanation),
-        h('ol', null, steps.map((step, index) => h('li', { key: index, 'data-status': step.status },
-          h('span', { className: 'dshcb-plan-mark', 'aria-hidden': true }, step.status === 'completed' ? '\u2713' : ''),
-          step.step))));
+        h('ol', null, steps.map((step, index) => h('li', {
+          key: index, 'data-status': statusOf(step) ?? 'pending',
+        },
+        h('span', { className: 'dshcb-plan-mark', 'aria-hidden': true }, statusOf(step) === 'completed' ? '\u2713' : ''),
+        textOf(step)))));
+    }
+
+    function ReviewBanner({ review, t }) {
+      const running = review.state === 'running';
+      const findings = Array.isArray(review.findings)
+        ? review.findings.filter(finding => finding && typeof finding === 'object') : [];
+      if (running) {
+        return h('section', {
+          className: 'dshcb-review', 'data-state': 'running', role: 'status',
+          'aria-label': t('reviewRunning'),
+        },
+        h('div', { className: 'dshcb-review-head' },
+          h(Icon, { name: 'search', size: 14 }),
+          h('strong', null, t('reviewRunning')),
+          h('span', { className: 'dshcb-dots', 'aria-hidden': true }, h('i'), h('i'), h('i'))));
+      }
+      return h('section', {
+        className: 'dshcb-review', 'data-state': 'complete', role: 'region',
+        'aria-label': t('reviewComplete'),
+      },
+      h('div', { className: 'dshcb-review-head' },
+        h(Icon, { name: 'shield', size: 14 }),
+        h('strong', null, t('reviewComplete')),
+        findings.length > 0 && h('span', { className: 'dshcb-badge' },
+          fill(t('reviewFindings'), { count: findings.length }))),
+      typeof review.summary === 'string' && review.summary
+        && h('div', { className: 'dshcb-review-summary' }, markdownBlocks(review.summary)),
+      !findings.length && !(typeof review.summary === 'string' && review.summary.trim())
+        && h('p', { className: 'dshcb-review-empty' }, t('reviewNoFindings')),
+      findings.length > 0 && h('div', { className: 'dshcb-findings' }, findings.map((finding, index) => {
+        const path = typeof finding.path === 'string' && finding.path ? finding.path : '';
+        const line = Number.isFinite(finding.line) ? finding.line
+          : Number.isFinite(Number(finding.line)) && finding.line !== null && finding.line !== '' ? Number(finding.line) : null;
+        const location = path ? path + (line !== null ? ':' + line : '') : '';
+        return h('article', { key: 'finding-' + index, className: 'dshcb-finding' },
+          h('div', { className: 'dshcb-finding-head' },
+            h('strong', null, typeof finding.title === 'string' && finding.title
+              ? finding.title : t('reviewFinding')),
+            typeof finding.priority === 'string' && finding.priority
+              && h('span', {
+                className: 'dshcb-badge dshcb-finding-priority',
+                'data-priority': finding.priority.toLowerCase(),
+              }, finding.priority)),
+          typeof finding.body === 'string' && finding.body
+            && h('p', { className: 'dshcb-finding-body' }, finding.body),
+          location && h('code', { className: 'dshcb-finding-path' }, location));
+      })));
     }
 
     function Panel({ t }) {
@@ -1229,7 +1800,33 @@ window.__ModuleLoader__.load({
       const [openReasoning, setOpenReasoning] = useState({});
       const [reasoningElapsed, setReasoningElapsed] = useState({});
       const [autoApprove, setAutoApprove] = useState(false);
-      const [followUpMode, setFollowUpMode] = useState('queue');
+      const [clientSettings, setClientSettings] = useState(readClientSettings());
+      const [followUpMode, setFollowUpMode] = useState(
+        readClientSettings().followUpDefault === 'steer' ? 'steer' : 'queue',
+      );
+      const [settingsOpen, setSettingsOpen] = useState(false);
+      const [goalOpen, setGoalOpen] = useState(false);
+      const [goalObjective, setGoalObjective] = useState('');
+      const [goalStatusValue, setGoalStatusValue] = useState('active');
+      const [goalBudget, setGoalBudget] = useState('');
+      const [goalBusy, setGoalBusy] = useState(false);
+      const [goalError, setGoalError] = useState(null);
+      const [headerMenu, setHeaderMenu] = useState(false);
+      const [changesOpen, setChangesOpen] = useState(false);
+      const [changesState, setChangesState] = useState({
+        status: null, loading: false, failed: false, error: null,
+        selected: null, diff: null, diffLoading: false, diffError: null, actionBusy: null,
+      });
+      const [worktreesOpen, setWorktreesOpen] = useState(false);
+      const [worktreeState, setWorktreeState] = useState({
+        list: null, loading: false, failed: false, error: null, name: '',
+        creating: false, connecting: false, branches: null, branchesLoading: false, removing: null,
+      });
+      const [inputAnswers, setInputAnswers] = useState({});
+      const [inputOther, setInputOther] = useState({});
+      const [inputSubmitting, setInputSubmitting] = useState(false);
+      const [inputError, setInputError] = useState(null);
+      const [notificationPermission, setNotificationPermission] = useState(currentNotificationPermission());
       const [queued, setQueued] = useState([]);
       const [modelMenu, setModelMenu] = useState(false);
       const [mention, setMention] = useState(null);
@@ -1258,6 +1855,21 @@ window.__ModuleLoader__.load({
       const lastThread = useRef(null);
       const mentionSeq = useRef(0);
       const browseSeq = useRef(0);
+      const settingsModal = useRef(null);
+      const headerMenuRef = useRef(null);
+      const changesSeq = useRef(0);
+      const diffSeq = useRef(0);
+      const changesAutoKey = useRef(null);
+      const goalSyncKey = useRef(null);
+      const inputModal = useRef(null);
+      const changesDrawer = useRef(null);
+      const worktreesModal = useRef(null);
+      const settingsButton = useRef(null);
+      const wasBusy = useRef(false);
+      const historyIds = useRef(new Set());
+      const historyKey = useRef(null);
+      const wasHistoryLoading = useRef(false);
+      const wasHistoryComplete = useRef(false);
 
       const state = typeof snapshot?.status === 'string' ? snapshot.status : null;
       const connected = state === 'connected';
@@ -1318,23 +1930,57 @@ window.__ModuleLoader__.load({
         && (connecting || reconnecting || reconnectFailure || reconnectFailed));
       const mcpServers = mcpState?.servers ?? snapshot?.mcp ?? null;
       const mcpLoading = Boolean(mcpState?.loading);
+      // History replay: the host reports when the replay finished. While it is loading every
+      // item already in the snapshot is history; afterwards only the ids captured at load time.
+      const historyState = snapshot?.history && typeof snapshot.history === 'object' ? snapshot.history : null;
+      const historyLoading = historyState?.loaded === false;
+      const historyComplete = historyState?.loaded === true;
+      const review = snapshot?.review && typeof snapshot.review === 'object' ? snapshot.review : null;
+      const goal = snapshot?.goal && typeof snapshot.goal === 'object' ? snapshot.goal : null;
+      const goalActive = Boolean(goal && goal.status !== 'complete');
+      const steerSupported = capabilities.steer !== false;
       const slashText = connected && !attachments.length && draft.startsWith('/')
         ? ((/^\/([a-z-]*)/i.exec(draft) ?? ['', ''])[1]).toLowerCase()
         : null;
       const slashMatches = slashText === null ? [] : availableCommands().filter(id => id.startsWith(slashText));
       const paletteOpen = slashText !== null && !paletteDismissed && slashMatches.length > 0;
       const paletteSelection = Math.min(paletteIndex, Math.max(0, slashMatches.length - 1));
-      const mentionOptions = mention ? [
-        ...(Array.isArray(mention.entries) ? mention.entries : []).map(entry => ({
-          kind: entry.kind === 'dir' ? 'dir' : 'file', entry, key: 'mention-file-' + entry.path,
-        })),
-        ...(Array.isArray(mention.plugins) ? mention.plugins : []).map(plugin => ({
-          kind: 'plugin', entry: plugin, key: 'mention-plugin-' + plugin.name,
-        })),
+      const mentionEntries = mention ? [
+        ...(Array.isArray(mention.entries) ? mention.entries : []),
+        ...(Array.isArray(mention.plugins) ? mention.plugins.map(plugin => ({ ...plugin, kind: plugin?.kind || 'plugin' })) : []),
       ] : [];
+      const mentionOptions = mentionEntries
+        .filter(entry => entry && typeof entry === 'object')
+        .map((entry, index) => {
+          const kind = mentionKind(entry);
+          const id = typeof entry.path === 'string' && entry.path ? entry.path
+            : (typeof entry.name === 'string' ? entry.name : String(index));
+          return { kind, entry, key: 'mention-' + kind + '-' + id + '-' + index };
+        });
       const mentionSelection = Math.min(mention?.selected ?? 0, Math.max(0, mentionOptions.length - 1));
-      const mentionFiles = mentionOptions.filter(option => option.kind !== 'plugin');
-      const mentionPlugins = mentionOptions.filter(option => option.kind === 'plugin');
+      const lastAssistantText = (() => {
+        const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
+        for (let index = items.length - 1; index >= 0; index -= 1) {
+          const item = items[index];
+          if (item && item.kind === 'assistant' && item.status !== 'running'
+            && typeof item.text === 'string' && item.text.trim()) return item.text.trim();
+        }
+        return '';
+      })();
+      const notificationsSupported = notificationPermission !== 'unsupported';
+      const notificationsDenied = notificationPermission === 'denied';
+      const inputRequestRaw = snapshot?.inputRequest;
+      const inputRequest = inputRequestRaw && typeof inputRequestRaw === 'object'
+        && typeof inputRequestRaw.id === 'string' ? inputRequestRaw : null;
+      const inputQuestions = inputRequest && Array.isArray(inputRequest.questions)
+        ? inputRequest.questions.filter(question => question && typeof question === 'object'
+          && typeof question.id === 'string') : [];
+      const changesCapable = connected && capabilities.changes === true;
+      const changesStatus = changesState.status;
+      const changeCount = changesStatus
+        ? ['staged', 'unstaged', 'untracked'].reduce((total, key) => total
+          + (Array.isArray(changesStatus[key]) ? changesStatus[key].length : 0), 0) : 0;
+      const worktreeList = Array.isArray(worktreeState.list) ? worktreeState.list : [];
 
       function availableCommands() {
         const listed = Array.isArray(capabilities.slash)
@@ -1381,13 +2027,34 @@ window.__ModuleLoader__.load({
       }, []);
 
       useEffect(() => {
-        if ((!statusOpen && !confirm && !lightbox && !workspaceOpen && !browse && !modelMenu)
-          || typeof document === 'undefined') return;
+        if ((!statusOpen && !confirm && !lightbox && !workspaceOpen && !browse && !modelMenu
+          && !settingsOpen && !goalOpen && !changesOpen && !worktreesOpen && !headerMenu
+          && !inputRequest) || typeof document === 'undefined') return;
         const dismiss = event => {
           if (event.key !== 'Escape') return;
           // Escape only closes the topmost surface, never a whole stack at once.
+          if (inputRequest) {
+            if (!inputSubmitting) void cancelInputRequest();
+            return;
+          }
+          if (settingsOpen) {
+            closeSettings();
+            return;
+          }
           if (confirm) {
             setConfirm(null);
+            return;
+          }
+          if (changesOpen) {
+            closeChanges();
+            return;
+          }
+          if (worktreesOpen) {
+            closeWorktrees();
+            return;
+          }
+          if (headerMenu) {
+            setHeaderMenu(false);
             return;
           }
           if (browse) {
@@ -1406,12 +2073,17 @@ window.__ModuleLoader__.load({
             setModelMenu(false);
             return;
           }
+          if (goalOpen) {
+            setGoalOpen(false);
+            return;
+          }
           setStatusOpen(false);
         };
         document.addEventListener('keydown', dismiss);
         return () => document.removeEventListener('keydown', dismiss);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [statusOpen, confirm, lightbox, workspaceOpen, browse, modelMenu]);
+      }, [statusOpen, confirm, lightbox, workspaceOpen, browse, modelMenu, settingsOpen, goalOpen,
+        changesOpen, worktreesOpen, headerMenu, inputRequest?.id, inputSubmitting]);
 
       useEffect(() => {
         // Clicking outside the model/effort popover dismisses it.
@@ -1425,6 +2097,152 @@ window.__ModuleLoader__.load({
         return () => document.removeEventListener('mousedown', dismiss);
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [modelMenu]);
+
+      useEffect(() => {
+        // Clicking outside the goal popover dismisses it.
+        if (!goalOpen || typeof document === 'undefined') return;
+        const dismiss = event => {
+          const target = event?.target;
+          if (target?.closest?.('.dshcb-goal-wrap')) return;
+          setGoalOpen(false);
+        };
+        document.addEventListener('mousedown', dismiss);
+        return () => document.removeEventListener('mousedown', dismiss);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [goalOpen]);
+
+      useEffect(() => {
+        // Clicking outside the header menu dismisses it.
+        if (!headerMenu || typeof document === 'undefined') return;
+        const dismiss = event => {
+          const target = event?.target;
+          if (target?.closest?.('.dshcb-header-menu-wrap')) return;
+          setHeaderMenu(false);
+        };
+        document.addEventListener('mousedown', dismiss);
+        return () => document.removeEventListener('mousedown', dismiss);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [headerMenu]);
+
+      useEffect(() => {
+        // Reset per-question drafts whenever Codex opens a new input request.
+        setInputAnswers({});
+        setInputOther({});
+        setInputError(null);
+        setInputSubmitting(false);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [inputRequest?.id]);
+
+      useEffect(() => {
+        if (!inputRequest?.id || typeof document === 'undefined') return;
+        const node = inputModal.current;
+        const first = node?.querySelector?.('textarea, input, select, button');
+        try { first?.focus?.(); } catch { /* progressive enhancement */ }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [inputRequest?.id]);
+
+      useEffect(() => {
+        if (typeof document === 'undefined' || (!changesOpen && !worktreesOpen)) return;
+        const node = changesOpen ? changesDrawer.current : worktreesModal.current;
+        const first = node?.querySelector?.('input, select, textarea, button:not([disabled])');
+        try { first?.focus?.(); } catch { /* progressive enhancement */ }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [changesOpen, worktreesOpen]);
+
+      useEffect(() => {
+        // Fetch the thread goal once per connection when the host advertises goals.
+        if (!connected || !binding?.threadId) return;
+        if (!Array.isArray(capabilities.slash) || !capabilities.slash.includes('goal')) return;
+        const key = String(snapshot?.connectionId ?? '') + '|' + String(binding.threadId);
+        if (goalSyncKey.current === key) return;
+        goalSyncKey.current = key;
+        void post('goal', { action: 'get' }).then(result => {
+          if (result.ok) mergeGoal(result.value);
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [connected, binding?.threadId, snapshot?.connectionId, capabilities.slash]);
+
+      useEffect(() => {
+        // Seed the header change badge without opening the drawer.
+        if (!connected || capabilities.changes !== true) return;
+        const key = String(snapshot?.connectionId ?? '') + '|' + String(binding?.workspace ?? '');
+        if (changesAutoKey.current === key) return;
+        changesAutoKey.current = key;
+        void post('changes', { op: 'status' }).then(result => {
+          if (!result.ok) return;
+          const status = result.value?.status;
+          if (status && typeof status === 'object') {
+            setChangesState(current => ({ ...current, status, loading: false, failed: false }));
+          }
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [connected, snapshot?.connectionId, binding?.workspace, capabilities.changes]);
+
+      useEffect(() => {
+        // Focus the first control when the settings dialog opens and return focus on close.
+        if (typeof document === 'undefined') return;
+        if (!settingsOpen) return;
+        const node = settingsModal.current;
+        const first = node?.querySelector?.('select, button:not([disabled])');
+        try { first?.focus?.(); } catch { /* progressive enhancement */ }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [settingsOpen]);
+
+      useEffect(() => {
+        // Track which items were replayed by the host so history never animates like live
+        // streamed text. Reset on every connection or conversation switch.
+        const key = String(connected ? snapshot?.connectionId ?? '' : '')
+          + '|' + String(binding?.threadId ?? '');
+        if (historyKey.current !== key) {
+          historyKey.current = key;
+          historyIds.current = new Set();
+          wasHistoryLoading.current = false;
+        }
+        const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
+        const state = snapshot?.history;
+        if (!state || typeof state !== 'object') return;
+        if (state.loaded === false) {
+          for (const item of items) {
+            if (item && typeof item.id === 'string') historyIds.current.add(item.id);
+          }
+          return;
+        }
+        if (state.loaded === true && !wasHistoryLoading.current) {
+          wasHistoryLoading.current = true;
+          for (const item of items) {
+            if (item && typeof item.id === 'string') historyIds.current.add(item.id);
+          }
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [snapshot?.connectionId, binding?.threadId, snapshot?.history?.loaded, snapshot?.items, connected]);
+
+      useEffect(() => {
+        // Desktop notification when a turn finishes while the panel is in the background.
+        const previous = wasBusy.current;
+        wasBusy.current = busy;
+        if (!previous || busy) return;
+        if (!connected || streamError) return;
+        if (clientSettings.notifications !== true) return;
+        if (typeof document === 'undefined' || document.hidden !== true) return;
+        if (typeof Notification === 'undefined' || typeof Notification !== 'function') return;
+        let permission = 'denied';
+        try {
+          permission = typeof Notification.permission === 'string' ? Notification.permission : 'default';
+        } catch {
+          return;
+        }
+        if (permission !== 'granted') return;
+        try {
+          const body = lastAssistantText
+            ? lastAssistantText.slice(0, 120)
+            : t('notificationBody');
+          // eslint-disable-next-line no-new
+          new Notification(t('notificationTitle'), { body, tag: 'dshcb-turn' });
+        } catch {
+          // Notifications are an enhancement; never break the turn finished state.
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [busy, connected, streamError, clientSettings.notifications, lastAssistantText]);
 
       useEffect(() => {
         if (!drawer || !connected || mcpAutoLoaded.current || snapshot?.mcp != null) return;
@@ -1542,8 +2360,8 @@ window.__ModuleLoader__.load({
         if (busy) return;
         // The follow-up gesture only matters while a turn is running; forget it afterwards.
         awaitingQueuedSend.current = false;
-        setFollowUpMode('queue');
-      }, [busy]);
+        setFollowUpMode(clientSettings.followUpDefault === 'steer' ? 'steer' : 'queue');
+      }, [busy, clientSettings.followUpDefault]);
 
       useEffect(() => {
         if (busy || !connected || streamError || controlBusy || isBusy('send')) return;
@@ -1563,7 +2381,7 @@ window.__ModuleLoader__.load({
           }, delay);
         };
         void sendPayload(first.text, first.images, {
-          restoreText: first.text, restoreEntries: first.entries, keepOnFailure: true,
+          restoreText: first.text, restoreEntries: first.entries, files: first.files, keepOnFailure: true,
         }).then(ok => {
           if (ok) {
             // The next queued item waits for the host to report busy=true then false. If
@@ -1642,9 +2460,18 @@ window.__ModuleLoader__.load({
         if (view && connected && (stickToEnd.current || !wasConnected.current)) {
           view.scrollTop = view.scrollHeight;
         }
+        // Once the replayed history has been rendered, pin the view to the newest message so
+        // a restored conversation opens at its end instead of its beginning. Only on the
+        // loading→complete transition, so scrolling up afterwards is never hijacked.
+        if (view && connected && historyComplete && !wasHistoryComplete.current) {
+          view.scrollTop = view.scrollHeight;
+          stickToEnd.current = true;
+        }
+        if (!connected || historyLoading) wasHistoryComplete.current = false;
+        else if (historyComplete) wasHistoryComplete.current = true;
         if (view && !connected && wasConnected.current) view.scrollTop = 0;
         wasConnected.current = connected;
-      }, [snapshot, connected, reconnectView]);
+      }, [snapshot, connected, reconnectView, historyComplete, historyLoading]);
 
       async function post(action, data = {}) {
         try {
@@ -1773,8 +2600,11 @@ window.__ModuleLoader__.load({
       async function sendPayload(text, images, options = {}) {
         stickToEnd.current = true;
         setAttachmentError(null);
+        const files = Array.isArray(options.files) ? options.files : [];
         const value = await request('send', {
-          ...(text ? { text } : {}), ...(images && images.length ? { images } : {}),
+          ...(text ? { text } : {}),
+          ...(images && images.length ? { images } : {}),
+          ...(files.length ? { files } : {}),
         });
         if (value) {
           mergeImagePreviews(value.images);
@@ -1787,25 +2617,27 @@ window.__ModuleLoader__.load({
         return false;
       }
 
-      function enqueueMessage(text, images, entries) {
-        const mode = followUpMode === 'steer' ? 'steer' : 'queue';
+      function enqueueMessage(text, images, files, entries, mode = 'queue', { preserveDraft = false } = {}) {
         const item = {
           id: 'queued-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
-          text, images, entries, mode,
+          text, images, files, entries, mode: mode === 'steer' ? 'steer' : 'queue',
         };
         setQueued(list => [...list, item]);
+        if (!preserveDraft) clearComposerInput();
+      }
+
+      async function steerMessage(text, entries) {
+        // True steering: the host folds the text into the running turn. There is no
+        // stop-then-queue fallback on success, and no queued chip.
         clearComposerInput();
-        // Steering interrupts the running turn first; the message itself still waits in
-        // the queue until the snapshot reports that the turn is over.
-        if (mode === 'steer' && !isBusy('stop')) {
-          let failure = null;
-          void request('stop', {}, { onError: value => { failure = value; } }).then(value => {
-            if (!value && failure) {
-              setFollowUpMode('queue');
-              pushNotice(errorText(t, failure), 'error');
-            }
-          });
-        }
+        stickToEnd.current = true;
+        // A rejected steer is reported by request() itself, including network failures.
+        const value = await request('steer', { text }, { notice: true });
+        if (value) return;
+        // The turn may have ended between typing and sending, or this Codex build may not
+        // support steering. Keep the message rather than dropping it.
+        // Do not clear the composer here: the draft may already hold newer typing.
+        enqueueMessage(text, [], [], entries, 'queue', { preserveDraft: true });
       }
 
       function cancelQueued(id) {
@@ -1816,10 +2648,13 @@ window.__ModuleLoader__.load({
         if (!connected || streamError) return;
         const text = draft.trim();
         const entries = attachments;
-        const images = entries.map(entry => ({ name: entry.name, mime: entry.mime, dataUrl: entry.dataUrl }));
-        if (!text && !images.length) return;
+        const images = entries.filter(entry => entry.kind !== 'text')
+          .map(entry => ({ name: entry.name, mime: entry.mime, dataUrl: entry.dataUrl }));
+        const files = entries.filter(entry => entry.kind === 'text')
+          .map(entry => ({ name: entry.name, text: typeof entry.text === 'string' ? entry.text : '' }));
+        if (!text && !images.length && !files.length) return;
         if (!busy) {
-          if (!images.length && text.startsWith('/')) {
+          if (!images.length && !files.length && text.startsWith('/')) {
             const exact = text.slice(1).split(/\s+/)[0].toLowerCase();
             if (availableCommands().includes(exact)) {
               await executeCommand(exact);
@@ -1832,12 +2667,18 @@ window.__ModuleLoader__.load({
           }
         }
         if (busy) {
-          enqueueMessage(text, images, entries);
+          // Steering only carries text (the app-server turn/steer input); attachments keep
+          // the regular queued follow-up path so nothing is silently dropped.
+          if (followUpMode === 'steer' && steerSupported && text && !images.length && !files.length) {
+            await steerMessage(text, entries);
+            return;
+          }
+          enqueueMessage(text, images, files, entries, 'queue');
           return;
         }
         if (controlBusy || isBusy('send')) return;
         clearComposerInput();
-        await sendPayload(text, images, { restoreText: text, restoreEntries: entries });
+        await sendPayload(text, images, { restoreText: text, restoreEntries: entries, files });
       }
 
       function scheduleMentionFetch(query, tokenStart, seq) {
@@ -1878,6 +2719,16 @@ window.__ModuleLoader__.load({
         const sameToken = Boolean(mention && mention.tokenStart === tokenStart);
         mentionSeq.current += 1;
         const seq = mentionSeq.current;
+        if (!query) {
+          // A bare @ lists nothing: skip the host round-trip until the user types a query.
+          if (mentionTimer.current && typeof clearTimeout === 'function') clearTimeout(mentionTimer.current);
+          mentionTimer.current = null;
+          setMention({
+            tokenStart, end: caret, query, seq, selected: 0, loading: false, failed: false,
+            entries: [], plugins: [],
+          });
+          return;
+        }
         setMention(current => ({
           tokenStart, end: caret, query, seq, selected: 0, loading: true, failed: false,
           entries: sameToken ? (current?.entries ?? []) : [],
@@ -1888,12 +2739,7 @@ window.__ModuleLoader__.load({
 
       function insertMention(option) {
         if (!mention || !option) return;
-        let token;
-        if (option.kind === 'plugin') token = '@' + option.entry.name;
-        else {
-          const target = option.entry.path + (option.kind === 'dir' ? '/' : '');
-          token = '@' + quoteMentionPath(target);
-        }
+        const token = mentionInsertToken(option);
         const next = draft.slice(0, mention.tokenStart) + token + ' ' + draft.slice(mention.end);
         const caret = mention.tokenStart + token.length + 1;
         setDraft(next);
@@ -1967,6 +2813,7 @@ window.__ModuleLoader__.load({
               }
               resolve({
                 id: 'image-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+                kind: 'image',
                 name: typeof file.name === 'string' && file.name ? file.name : t('image'),
                 mime: typeof file.type === 'string' ? file.type : 'image/*',
                 dataUrl: result,
@@ -1981,55 +2828,477 @@ window.__ModuleLoader__.load({
         });
       }
 
-      async function addFiles(input) {
+      async function readTextAttachment(file) {
+        const text = await readFileText(file);
+        if (typeof text !== 'string') return { error: 'fileUnsupported' };
+        if (looksBinaryText(text)) return { error: 'fileUnsupported' };
+        return {
+          entry: {
+            id: 'file-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+            kind: 'text',
+            name: typeof file.name === 'string' && file.name ? file.name : t('filesOnly'),
+            mime: 'text/plain',
+            size: Number.isFinite(file.size) ? file.size : text.length,
+            text: text.slice(0, MAX_TEXT_FILE_BYTES),
+          },
+        };
+      }
+
+      function addFiles(input) {
+        const task = attachmentLock.then(() => addFilesLocked(input));
+        attachmentLock = task.catch(() => {});
+        return task;
+      }
+
+      async function addFilesLocked(input) {
         if (!connected) return;
         const files = Array.from(input ?? []).filter(Boolean);
         if (!files.length) return;
         let failure = null;
-        const room = Math.max(0, MAX_IMAGES - attachments.length);
-        const accepted = [];
+        const currentImages = attachments.filter(entry => entry.kind !== 'text');
+        const currentTexts = attachments.filter(entry => entry.kind === 'text');
+        let imageCount = currentImages.length;
+        let imageBytes = currentImages.reduce((sum, entry) => sum + (Number(entry.size) || 0), 0);
+        let textCount = currentTexts.length;
+        let textBytes = currentTexts.reduce((sum, entry) => sum + (Number(entry.size) || 0), 0);
+        const imageCandidates = [];
+        const textCandidates = [];
         for (const file of files) {
           const mime = typeof file.type === 'string' ? file.type : '';
-          if (!mime.startsWith('image/')) {
-            failure = failure || 'imageInvalid';
+          const size = Number.isFinite(file.size) ? file.size : 0;
+          if (mime.startsWith('image/')) {
+            if (imageCount >= MAX_IMAGES) { failure = failure || 'imageLimit'; continue; }
+            if (size > MAX_IMAGE_BYTES || imageBytes + size > MAX_IMAGE_TOTAL) {
+              failure = failure || 'imageTooLarge';
+              continue;
+            }
+            imageCandidates.push(file);
+            imageCount += 1;
+            imageBytes += size;
             continue;
           }
-          if (Number.isFinite(file.size) && file.size > MAX_IMAGE_BYTES) {
-            failure = failure || 'imageTooLarge';
+          // Text attachments: known text types, plus a best-effort read for other files
+          // (dropped files may have no useful MIME type). Binary content is rejected below.
+          const likelyText = isTextFileCandidate(file);
+          if (!likelyText && !(typeof file.text === 'function' && size <= MAX_TEXT_FILE_BYTES)) {
+            failure = failure || 'fileUnsupported';
             continue;
           }
-          if (accepted.length >= room) {
-            failure = failure || 'imageLimit';
+          if (size > MAX_TEXT_FILE_BYTES) {
+            failure = failure || (likelyText ? 'fileTooLarge' : 'fileUnsupported');
             continue;
           }
-          accepted.push(file);
+          if (textCount >= MAX_TEXT_FILES) { failure = failure || 'fileLimit'; continue; }
+          if (textBytes + size > MAX_TEXT_TOTAL) { failure = failure || 'fileTotal'; continue; }
+          textCandidates.push(file);
+          textCount += 1;
+          textBytes += size;
         }
-        const total = attachments.reduce((sum, entry) => sum + (Number(entry.size) || 0), 0)
-          + accepted.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
-        if (total > MAX_IMAGE_TOTAL) {
-          setAttachmentError('imageTooLarge');
+        if (!imageCandidates.length && !textCandidates.length) {
+          setAttachmentError(failure || 'fileUnsupported');
           return;
         }
-        if (!accepted.length) {
-          setAttachmentError(failure);
+        const imageLoaded = imageCandidates.length && typeof FileReader === 'function'
+          ? (await Promise.all(imageCandidates.map(file => readAttachment(file)))).filter(Boolean)
+          : [];
+        if (imageCandidates.length && imageLoaded.length < imageCandidates.length) {
+          failure = failure || 'imageInvalid';
+        }
+        const textLoaded = [];
+        for (const file of textCandidates) {
+          const result = await readTextAttachment(file);
+          if (result?.entry) textLoaded.push(result.entry);
+          else failure = failure || result?.error || 'fileUnsupported';
+        }
+        if (!imageLoaded.length && !textLoaded.length) {
+          setAttachmentError(failure || 'fileUnsupported');
           return;
         }
-        if (typeof FileReader !== 'function') {
-          setAttachmentError('imageInvalid');
-          return;
-        }
-        const loaded = (await Promise.all(accepted.map(file => readAttachment(file)))).filter(Boolean);
-        if (!loaded.length) {
-          setAttachmentError('imageInvalid');
-          return;
-        }
-        setAttachments(list => [...list, ...loaded].slice(0, MAX_IMAGES));
-        setAttachmentError(loaded.length < accepted.length ? 'imageInvalid' : failure);
+        setAttachments(list => {
+          // Re-apply the limits against the latest list: two overlapping drops each passed
+          // validation against an older snapshot, and the serialized intake still merges both.
+          const next = [...list, ...imageLoaded, ...textLoaded];
+          const counts = { image: 0, text: 0 };
+          const bytes = { image: 0, text: 0 };
+          const kept = [];
+          for (const entry of next) {
+            const kind = entry.kind === 'text' ? 'text' : 'image';
+            const size = Number(entry.size) || 0;
+            const maxCount = kind === 'text' ? MAX_TEXT_FILES : MAX_IMAGES;
+            const maxBytes = kind === 'text' ? MAX_TEXT_TOTAL : MAX_IMAGE_TOTAL;
+            if (counts[kind] >= maxCount || bytes[kind] + size > maxBytes) continue;
+            counts[kind] += 1;
+            bytes[kind] += size;
+            kept.push(entry);
+          }
+          return kept;
+        });
+        setAttachmentError(failure);
       }
 
       function removeAttachment(id) {
         setAttachments(list => list.filter(entry => entry.id !== id));
         setAttachmentError(null);
+      }
+
+      function updateClientSettings(patch) {
+        const next = { ...clientSettings, ...patch };
+        setClientSettings(next);
+        writeClientSettings(next);
+        if (typeof patch.followUpDefault === 'string') {
+          setFollowUpMode(patch.followUpDefault === 'steer' ? 'steer' : 'queue');
+        }
+      }
+
+      function openSettings() {
+        setSettingsOpen(true);
+      }
+
+      function closeSettings() {
+        setSettingsOpen(false);
+        try {
+          settingsButton.current?.focus?.();
+        } catch {
+          // Focus restoration is a progressive enhancement.
+        }
+      }
+
+      async function toggleNotifications() {
+        if (!notificationsSupported) return;
+        if (clientSettings.notifications) {
+          updateClientSettings({ notifications: false });
+          return;
+        }
+        if (notificationsDenied) return;
+        let permission = 'denied';
+        try {
+          const result = await Notification.requestPermission();
+          permission = typeof result === 'string' ? result
+            : (typeof Notification.permission === 'string' ? Notification.permission : 'denied');
+        } catch {
+          permission = 'denied';
+        }
+        const normalized = permission === 'granted' ? 'granted' : permission === 'denied' ? 'denied' : 'default';
+        setNotificationPermission(normalized);
+        if (normalized === 'granted') updateClientSettings({ notifications: true });
+      }
+
+      function mergeGoal(value) {
+        if (!value || typeof value !== 'object' || !Object.hasOwn(value, 'goal')) return;
+        const next = value.goal && typeof value.goal === 'object' ? value.goal : null;
+        setSnapshot(current => (current ? { ...current, goal: next } : current));
+      }
+
+      function openGoalEditor() {
+        const current = goal && typeof goal === 'object' ? goal : null;
+        setGoalObjective(typeof current?.objective === 'string' ? current.objective : '');
+        setGoalStatusValue(typeof current?.status === 'string'
+          && ['active', 'paused', 'complete'].includes(current.status) ? current.status : 'active');
+        setGoalBudget(Number.isFinite(current?.tokenBudget) && current.tokenBudget > 0
+          ? String(current.tokenBudget) : '');
+        setGoalError(null);
+        setGoalOpen(true);
+      }
+
+      function closeGoalEditor() {
+        setGoalOpen(false);
+        setGoalError(null);
+      }
+
+      async function refreshGoal() {
+        if (goalBusy) return;
+        setGoalBusy(true);
+        const { ok, value } = await post('goal', { action: 'get' });
+        setGoalBusy(false);
+        if (!ok) {
+          setGoalError(errorText(t, value));
+          return;
+        }
+        mergeGoal(value);
+        const current = value?.goal && typeof value.goal === 'object' ? value.goal : null;
+        if (current) {
+          setGoalObjective(typeof current.objective === 'string' ? current.objective : '');
+          setGoalStatusValue(typeof current.status === 'string'
+            && ['active', 'paused', 'complete'].includes(current.status) ? current.status : 'active');
+          setGoalBudget(Number.isFinite(current.tokenBudget) && current.tokenBudget > 0
+            ? String(current.tokenBudget) : '');
+        }
+        setGoalError(null);
+      }
+
+      async function saveGoal() {
+        if (goalBusy) return;
+        const objective = goalObjective.trim();
+        if (!objective) {
+          setGoalError(t('goalObjectiveRequired'));
+          return;
+        }
+        if (objective.length > 4000) {
+          setGoalError(t('goalObjectiveTooLong'));
+          return;
+        }
+        let tokenBudget;
+        if (String(goalBudget).trim()) {
+          const parsed = Number(String(goalBudget).trim());
+          if (!Number.isFinite(parsed) || parsed <= 0) {
+            setGoalError(t('goalBudgetInvalid'));
+            return;
+          }
+          tokenBudget = Math.floor(parsed);
+        }
+        setGoalBusy(true);
+        setGoalError(null);
+        const body = { action: 'set', objective, status: goalStatusValue };
+        if (tokenBudget !== undefined) body.tokenBudget = tokenBudget;
+        const { ok, value } = await post('goal', body);
+        setGoalBusy(false);
+        if (!ok) {
+          setGoalError(errorText(t, value));
+          return;
+        }
+        mergeGoal(value);
+        setGoalOpen(false);
+        pushNotice(t('goalSaved'));
+      }
+
+      async function clearGoal() {
+        if (goalBusy) return;
+        setGoalBusy(true);
+        const { ok, value } = await post('goal', { action: 'clear' });
+        setGoalBusy(false);
+        if (!ok) {
+          setGoalError(errorText(t, value));
+          return;
+        }
+        mergeGoal(value);
+        setGoalOpen(false);
+        pushNotice(t('goalCleared'));
+      }
+
+      function openChanges() {
+        setHeaderMenu(false);
+        setChangesOpen(true);
+        void refreshChanges();
+      }
+
+      function closeChanges() {
+        setChangesOpen(false);
+      }
+
+      async function refreshChanges() {
+        const seq = changesSeq.current + 1;
+        changesSeq.current = seq;
+        setChangesState(current => ({ ...current, loading: true, failed: false, error: null }));
+        const { ok, value } = await post('changes', { op: 'status' });
+        if (changesSeq.current !== seq) return;
+        if (!ok) {
+          setChangesState(current => ({ ...current, loading: false, failed: true, error: value }));
+          return;
+        }
+        const status = value && typeof value.status === 'object' && value.status ? value.status : null;
+        setChangesState(current => ({
+          ...current,
+          loading: false,
+          failed: !status,
+          status: status ?? current.status,
+          error: status ? null : { code: 'changes_failed' },
+        }));
+      }
+
+      async function selectChange(path, staged) {
+        if (typeof path !== 'string' || !path) return;
+        const seq = diffSeq.current + 1;
+        diffSeq.current = seq;
+        setChangesState(current => ({
+          ...current,
+          selected: { path, staged: staged === true },
+          diff: null,
+          diffLoading: true,
+          diffError: null,
+        }));
+        const { ok, value } = await post('changes', { op: 'diff', path, staged: staged === true });
+        if (diffSeq.current !== seq) return;
+        if (!ok) {
+          setChangesState(current => ({ ...current, diffLoading: false, diffError: value }));
+          return;
+        }
+        const diff = value && typeof value.diff === 'object' && value.diff ? value.diff : null;
+        setChangesState(current => ({ ...current, diffLoading: false, diff }));
+      }
+
+      async function changesAction(op, path) {
+        if (changesState.actionBusy) return;
+        setChangesState(current => ({ ...current, actionBusy: op, error: null }));
+        const body = { op };
+        if (typeof path === 'string' && path) body.path = path;
+        const { ok, value } = await post('changes', body);
+        if (!ok) {
+          setChangesState(current => ({ ...current, actionBusy: null, error: value }));
+          return;
+        }
+        const status = value && typeof value.status === 'object' && value.status ? value.status : null;
+        setChangesState(current => ({
+          ...current,
+          actionBusy: null,
+          selected: null,
+          diff: null,
+          diffError: null,
+          ...(status ? { status, failed: false } : {}),
+        }));
+        if (!status) await refreshChanges();
+      }
+
+      function askRevert(entry) {
+        if (!entry?.path) return;
+        setConfirm({ kind: 'revert', entry: { path: entry.path, staged: entry.staged === true } });
+      }
+
+      function openWorktrees() {
+        setHeaderMenu(false);
+        setWorktreesOpen(true);
+        setWorktreeState(current => ({
+          ...current, loading: true, failed: false, error: null, branchesLoading: true,
+        }));
+        void refreshWorktrees();
+        void loadWorktreeBranches();
+      }
+
+      function closeWorktrees() {
+        setWorktreesOpen(false);
+      }
+
+      async function refreshWorktrees() {
+        setWorktreeState(current => ({ ...current, loading: true, failed: false, error: null }));
+        const { ok, value } = await post('worktrees', { op: 'list' });
+        if (!ok) {
+          setWorktreeState(current => ({ ...current, loading: false, failed: true, error: value }));
+          return;
+        }
+        const list = Array.isArray(value?.worktrees) ? value.worktrees : [];
+        setWorktreeState(current => ({ ...current, loading: false, failed: false, list }));
+      }
+
+      async function loadWorktreeBranches() {
+        setWorktreeState(current => ({ ...current, branchesLoading: true }));
+        const { ok, value } = await post('branches', {});
+        setWorktreeState(current => ({
+          ...current,
+          branchesLoading: false,
+          branches: ok && Array.isArray(value?.branches) ? value.branches : [],
+        }));
+      }
+
+      async function createWorktree() {
+        if (worktreeState.creating) return;
+        const name = String(worktreeState.name ?? '').trim();
+        if (!WORKTREE_NAME.test(name)) return;
+        setWorktreeState(current => ({ ...current, creating: true, error: null }));
+        const { ok, value } = await post('worktrees', { op: 'create', name });
+        setWorktreeState(current => ({ ...current, creating: false, ...(ok ? {} : { error: value }) }));
+        if (!ok) return;
+        const created = typeof value?.path === 'string' ? value.path : '';
+        if (created) {
+          setConfirm({
+            kind: 'connectWorktree',
+            entry: { path: created, branch: typeof value.branch === 'string' ? value.branch : '' },
+          });
+        }
+        await refreshWorktrees();
+      }
+
+      function askRemoveWorktree(entry) {
+        if (!entry?.path) return;
+        setConfirm({ kind: 'removeWorktree', entry: { path: entry.path } });
+      }
+
+      async function removeWorktree(path) {
+        if (typeof path !== 'string' || !path) return;
+        setWorktreeState(current => ({ ...current, removing: path, error: null }));
+        const { ok, value } = await post('worktrees', { op: 'remove', path });
+        setWorktreeState(current => ({ ...current, removing: null, ...(ok ? {} : { error: value }) }));
+        if (ok) await refreshWorktrees();
+      }
+
+      async function connectWorktree(entry) {
+        const host = binding?.alias;
+        const target = typeof entry?.path === 'string' ? entry.path : '';
+        if (!host || !target || worktreeState.connecting) return;
+        setWorktreeState(current => ({ ...current, connecting: true, error: null }));
+        let failure = null;
+        const stopped = await request('disconnect', {}, { onError: value => { failure = value; } });
+        if (!stopped) {
+          setWorktreeState(current => ({
+            ...current, connecting: false, error: failure ?? { code: 'operation_failed' },
+          }));
+          return;
+        }
+        const value = await connect({ alias: host, workspace: target, native: binding?.native === true });
+        if (!value) {
+          setWorktreeState(current => ({ ...current, connecting: false }));
+          return;
+        }
+        setWorktreeState(current => ({ ...current, connecting: false, error: null }));
+        setWorktreesOpen(false);
+        stickToEnd.current = true;
+        pushNotice(fill(t('worktreeConnected'), { path: workspaceBasename(target) }));
+      }
+
+      function applyForkResult(value) {
+        if (value && typeof value === 'object' && value.binding && Array.isArray(value.items)) setSnapshot(value);
+        stickToEnd.current = true;
+        pushNotice(t('forkNotice'));
+      }
+
+      async function forkCurrent() {
+        if (!connected || !binding?.threadId || busy || controlBusy || isBusy('fork')) return;
+        setHeaderMenu(false);
+        const value = await request('fork', { threadId: binding.threadId });
+        if (!value) return;
+        applyForkResult(value);
+      }
+
+      function setInputAnswer(questionId, value) {
+        setInputAnswers(current => ({ ...current, [questionId]: value }));
+      }
+
+      function inputAnswerFor(question) {
+        const selected = inputAnswers[question.id];
+        if (question.isOther === true && selected === INPUT_OTHER) {
+          return String(inputOther[question.id] ?? '').trim();
+        }
+        return typeof selected === 'string' ? selected.trim() : '';
+      }
+
+      async function submitInputRequest() {
+        if (!inputRequest || inputSubmitting) return;
+        const answers = {};
+        for (const question of inputQuestions) {
+          const answer = inputAnswerFor(question);
+          if (answer) answers[question.id] = answer;
+        }
+        setInputSubmitting(true);
+        setInputError(null);
+        const { ok, value } = await post('answer', { id: inputRequest.id, answers });
+        setInputSubmitting(false);
+        if (!ok) setInputError(errorText(t, value) || t('inputFailed'));
+      }
+
+      async function cancelInputRequest() {
+        if (!inputRequest || inputSubmitting) return;
+        setInputSubmitting(true);
+        setInputError(null);
+        const { ok, value } = await post('answer', { id: inputRequest.id, answers: {} });
+        setInputSubmitting(false);
+        if (!ok) setInputError(errorText(t, value) || t('inputFailed'));
+      }
+
+      async function answerMcp(action) {
+        if (!inputRequest || inputSubmitting) return;
+        setInputSubmitting(true);
+        setInputError(null);
+        const { ok, value } = await post('answer', { id: inputRequest.id, action });
+        setInputSubmitting(false);
+        if (!ok) setInputError(errorText(t, value) || t('inputFailed'));
       }
 
       async function applyPrefs(patch) {
@@ -2125,6 +3394,10 @@ window.__ModuleLoader__.load({
             : t('commandNone'));
           return;
         }
+        if (id === 'goal') {
+          openGoalEditor();
+          return;
+        }
         if (id === 'compact' || id === 'new' || id === 'review') {
           const value = await request(id, {}, { notice: true });
           if (value && id === 'new') setAttachments([]);
@@ -2180,7 +3453,7 @@ window.__ModuleLoader__.load({
         if (!value) return;
         setThreadMenu(null);
         setDrawer(null);
-        stickToEnd.current = true;
+        applyForkResult(value);
       }
 
       async function toggleArchive(entry) {
@@ -2212,6 +3485,18 @@ window.__ModuleLoader__.load({
         if (current.kind === 'delete' && current.thread?.id) {
           const value = await request('delete', { threadId: current.thread.id });
           if (value) await reloadThreads();
+          return;
+        }
+        if (current.kind === 'revert' && current.entry?.path) {
+          await changesAction('revert', current.entry.path);
+          return;
+        }
+        if (current.kind === 'removeWorktree' && current.entry?.path) {
+          await removeWorktree(current.entry.path);
+          return;
+        }
+        if (current.kind === 'connectWorktree' && current.entry?.path) {
+          await connectWorktree(current.entry);
           return;
         }
         if (current.kind === 'forgetWorkspace' && current.entry) {
@@ -2583,6 +3868,72 @@ window.__ModuleLoader__.load({
           })));
       }
 
+      function goalEditor() {
+        const current = goal && typeof goal === 'object' ? goal : null;
+        const statusKey = typeof current?.status === 'string' && goalStatusKeys[current.status]
+          ? goalStatusKeys[current.status] : null;
+        const statusText = statusKey ? t(statusKey) : (current?.status || '\u2014');
+        const tokens = current && Number.isFinite(current.tokensUsed)
+          ? (Number.isFinite(current.tokenBudget)
+            ? formatCount(current.tokensUsed) + ' / ' + formatCount(current.tokenBudget)
+            : formatCount(current.tokensUsed))
+          : '\u2014';
+        const time = current && Number.isFinite(current.timeUsedSeconds)
+          ? formatDuration(current.timeUsedSeconds) : null;
+        return h('div', {
+          className: 'dshcb-goal-popover dshcb-goal-editor', role: 'dialog', 'aria-label': t('goalTitle'),
+          onClick: event => event.stopPropagation(),
+        },
+        h('div', { className: 'dshcb-setting-row' },
+          h('div', { className: 'dshcb-setting-text' },
+            h('span', { className: 'dshcb-setting-label' }, t('goalEdit')),
+            !current && h('span', { className: 'dshcb-setting-help' }, t('goalNone'))),
+          button(null, {
+            className: 'dshcb-ghost', icon: 'refresh', title: t('goalRefresh'),
+            'aria-label': t('goalRefresh'), disabled: goalBusy,
+            onClick: () => void refreshGoal(),
+          })),
+        h('div', { className: 'dshcb-goal-meta' },
+          h('span', null, h('strong', null, t('goalStatus') + ': '), statusText),
+          h('span', null, h('strong', null, t('goalTokens') + ': '), tokens),
+          time && h('span', null, h('strong', null, t('goalTime') + ': '), time)),
+        h('label', { className: 'dshcb-field' }, t('goalObjective'),
+          h('textarea', {
+            className: 'dshcb-input', value: goalObjective, rows: 3, maxLength: 4000,
+            'aria-label': t('goalObjective'),
+            onChange: event => setGoalObjective(event.target.value),
+          })),
+        h('label', { className: 'dshcb-field' }, t('goalStatus'),
+          h('select', {
+            className: 'dshcb-select', value: goalStatusValue, 'aria-label': t('goalStatus'),
+            onChange: event => setGoalStatusValue(event.target.value),
+          },
+          h('option', { value: 'active' }, t('goalStatusActive')),
+          h('option', { value: 'paused' }, t('goalStatusPaused')),
+          h('option', { value: 'blocked' }, t('goalStatusBlocked')),
+          h('option', { value: 'usageLimited' }, t('goalStatusUsageLimited')),
+          h('option', { value: 'budgetLimited' }, t('goalStatusBudgetLimited')),
+          h('option', { value: 'complete' }, t('goalStatusComplete')))),
+        h('label', { className: 'dshcb-field' }, t('goalBudget'),
+          h('input', {
+            className: 'dshcb-input', type: 'number', min: 1, value: goalBudget,
+            placeholder: t('goalBudgetPlaceholder'), 'aria-label': t('goalBudget'),
+            onChange: event => setGoalBudget(event.target.value),
+          })),
+        goalError && h('div', { className: 'dshcb-setting-help', 'data-tone': 'error', role: 'alert' }, goalError),
+        h('div', { className: 'dshcb-actions' },
+          button(t('goalSave'), {
+            disabled: goalBusy || !goalObjective.trim(),
+            onClick: () => void saveGoal(),
+          }, true, true),
+          current && button(t('goalClear'), {
+            className: 'dshcb-ghost', icon: 'trash',
+            disabled: goalBusy || isBusy('goal'),
+            onClick: () => void clearGoal(),
+          }),
+          button(t('close'), { className: 'dshcb-ghost', onClick: () => closeGoalEditor() })));
+      }
+
       function header() {
         return h('header', { className: 'dshcb-head' },
           h('div', { className: 'dshcb-brand' },
@@ -2590,7 +3941,19 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dshcb-identity' },
               h('div', { className: 'dshcb-title-row' },
                 h('h1', null, t('panel')),
-                connected && binding?.native && h('span', { className: 'dshcb-badge dshcb-badge-accent' }, t('nativeActive'))),
+                connected && binding?.native && h('span', { className: 'dshcb-badge dshcb-badge-accent' }, t('nativeActive')),
+                (goalActive || goalOpen) && h('div', { className: 'dshcb-goal-wrap' },
+                  goalActive && h('button', {
+                    type: 'button', className: 'dshcb-goal-chip',
+                    title: [t('goalTitle'), goal.objective].filter(Boolean).join(': '),
+                    'aria-label': t('goalTitle'),
+                    'aria-haspopup': 'dialog', 'aria-expanded': goalOpen ? 'true' : 'false',
+                    onClick: () => (goalOpen ? closeGoalEditor() : openGoalEditor()),
+                  },
+                  glyph('spark', 11),
+                  h('span', { className: 'dshcb-goal-chip-text' },
+                    typeof goal.objective === 'string' && goal.objective ? goal.objective : t('goalChip'))),
+                  goalOpen && goalEditor())),
               h('button', {
                 type: 'button', className: 'dshcb-workspace-chip',
                 title: binding
@@ -2603,6 +3966,42 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dshcb-workspace-chip-name' },
                 binding?.workspace ? workspaceBasename(binding.workspace) : t('workspaces'))))),
           h('div', { className: 'dshcb-meta' },
+            changesCapable && h('button', {
+              type: 'button', className: 'dshcb-btn dshcb-ghost dshcb-changes-btn',
+              title: t('changesTitle'), 'aria-label': t('changesTitle'),
+              'aria-haspopup': 'dialog',
+              disabled: controlBusy || streamError,
+              onClick: () => openChanges(),
+            },
+            glyph('git', 12),
+            h('span', { className: 'dshcb-changes-chip' },
+              h('strong', null, changesStatus?.branch || t('changesTitle')),
+              (changeCount > 0 || (snapshot?.diff && typeof snapshot.diff === 'object'))
+                && h('span', { className: 'dshcb-changes-count' }, changeCount > 0 ? String(changeCount) : '\u2022'))),
+            h('div', { className: 'dshcb-header-menu-wrap', ref: headerMenuRef },
+              h('button', {
+                type: 'button', className: 'dshcb-btn dshcb-ghost',
+                title: t('panelMenu'), 'aria-label': t('panelMenu'),
+                'aria-haspopup': 'menu', 'aria-expanded': headerMenu ? 'true' : 'false',
+                disabled: Boolean(busy) || controlBusy || reconnecting,
+                onClick: () => setHeaderMenu(open => !open),
+              }, glyph('more', 14)),
+              headerMenu && h('div', { className: 'dshcb-header-menu', role: 'menu' },
+                button(t('forkThread'), {
+                  className: 'dshcb-menu-item', icon: 'fork',
+                  disabled: !connected || !binding?.threadId || busy || controlBusy || isBusy('fork'),
+                  onClick: () => void forkCurrent(),
+                }),
+                button(t('worktreesTitle'), {
+                  className: 'dshcb-menu-item', icon: 'branch',
+                  disabled: !connected || !binding || busy || controlBusy,
+                  onClick: () => openWorktrees(),
+                }))),
+            button(null, {
+              className: 'dshcb-btn dshcb-ghost dshcb-settings-btn', icon: 'settings',
+              title: t('settings'), 'aria-label': t('settings'), ref: settingsButton,
+              onClick: () => openSettings(),
+            }),
             account?.planType && h('span', { className: 'dshcb-badge dshcb-badge-accent' }, account.planType),
             h('span', { className: 'dshcb-state', 'data-connected': connected, 'data-connecting': connecting || reconnecting, role: 'status' },
               statusText()),
@@ -2679,34 +4078,44 @@ window.__ModuleLoader__.load({
           || (last.kind === 'reasoning' && last.status === 'running')
           || (last.kind === 'tool' && ['running', 'queued', 'approval'].includes(last.status))));
         const waiting = busy && !live;
+        const isHistory = item => historyLoading
+          || (typeof item?.id === 'string' && historyIds.current.has(item.id));
         return h('div', { className: 'dshcb-feed', 'aria-label': t('panel') },
-          items.map(item => {
+          historyLoading && h('div', { className: 'dshcb-history-loading', role: 'status' },
+            h('span', { className: 'dshcb-dots', 'aria-hidden': true }, h('i'), h('i'), h('i')),
+            h('span', null, t('historyLoading'))),
+          items.map((item, index) => {
             if (!item || typeof item !== 'object') return null;
+            let child = null;
             if (item.kind === 'tool') {
-              return h(ToolRow, {
-                key: item.id, item, t,
-                disabled: controlBusy || streamError, act: request,
+              child = h(ToolRow, {
+                item, t, disabled: controlBusy || streamError, act: request,
               });
-            }
-            if (item.kind === 'reasoning') {
-              return h(ReasoningRow, {
-                key: item.id, item, t,
+            } else if (item.kind === 'reasoning') {
+              child = h(ReasoningRow, {
+                item, t,
                 open: openReasoning[item.id] === true,
                 elapsed: reasoningElapsed[item.id],
                 onToggle: () => setOpenReasoning(current => ({
                   ...current, [item.id]: !(current[item.id] === true),
                 })),
               });
+            } else if (item.kind === 'user' && !String(item.text ?? '').trim()) {
+              return null;
+            } else if (item.kind === 'image') {
+              child = h(FeedImage, { item, t, preview: previews.get(item.id), onOpen: setLightbox });
+            } else if (item.kind === 'notice') {
+              child = h(FeedNotice, { item, t });
+            } else {
+              child = h(MessageRow, { item, t, streaming: item.id === streamingId });
             }
-            if (item.kind === 'user' && !String(item.text ?? '').trim()) return null;
-            if (item.kind === 'image') {
-              return h(FeedImage, { key: item.id, item, t, preview: previews.get(item.id), onOpen: setLightbox });
-            }
-            if (item.kind === 'notice') return h(FeedNotice, { key: item.id, item });
-            return h(MessageRow, {
-              key: item.id, item, t,
-              streaming: item.id === streamingId,
-            });
+            if (!child) return null;
+            const history = isHistory(item);
+            return h('div', {
+              key: 'feed-' + String(item.id ?? index),
+              className: 'dshcb-feed-item',
+              'data-history': history ? 'true' : 'false',
+            }, child);
           }),
           waiting && waitingRow(),
           commandNotices.map(notice => h('div', {
@@ -2734,6 +4143,7 @@ window.__ModuleLoader__.load({
               }, text)))),
           connected && !binding?.native && !binding?.commandToolEnabled
             && h('p', { className: 'dshcb-note' }, t('commandNeedsNewThread')),
+          review && h(ReviewBanner, { review, t }),
           plan && h(PlanCard, { plan, t }),
           feed()));
       }
@@ -2762,7 +4172,8 @@ window.__ModuleLoader__.load({
           },
           h('span', { className: 'dshcb-queue-label' },
             t(entry.mode === 'steer' ? 'queuedAfterInterrupt' : 'queuedChip')),
-          h('span', { className: 'dshcb-queue-text', title: entry.text }, entry.text || t('imagesOnly')),
+          h('span', { className: 'dshcb-queue-text', title: entry.text },
+            entry.text || (entry.files?.length ? t('filesOnly') : t('imagesOnly'))),
           button(null, {
             className: 'dshcb-ghost dshcb-queue-cancel', icon: 'close',
             title: t('queuedCancel'), 'aria-label': t('queuedCancel'),
@@ -2772,26 +4183,37 @@ window.__ModuleLoader__.load({
 
       function mentionOptionRow(option, index) {
         const active = index === mentionSelection;
-        const isPlugin = option.kind === 'plugin';
+        const prefix = mentionPrefix(option.kind);
+        const iconName = option.kind === 'dir' ? 'folder'
+          : option.kind === 'skill' ? 'spark'
+            : option.kind === 'app' ? 'globe'
+              : option.kind === 'plugin' ? 'spark'
+                : option.kind === 'branch' ? 'branch' : 'file';
+        const detail = typeof option.entry.description === 'string' && option.entry.description
+          ? option.entry.description
+          : (typeof option.entry.detail === 'string' ? option.entry.detail : '');
         return h('button', {
           key: option.key, type: 'button', role: 'option', 'aria-selected': active,
-          'data-active': active ? 'true' : 'false', className: 'dshcb-mention-item',
+          'data-active': active ? 'true' : 'false', 'data-kind': option.kind,
+          className: 'dshcb-mention-item',
           onMouseDown: event => event.preventDefault(),
           onClick: () => insertMention(option),
         },
-        glyph(isPlugin ? 'spark' : (option.kind === 'dir' ? 'folder' : 'file'), 14),
+        glyph(iconName, 14),
         h('span', { className: 'dshcb-mention-path' },
-          isPlugin ? option.entry.name : option.entry.path),
-        isPlugin && h('span', { className: 'dshcb-mention-detail' },
-          option.entry.detail || t('mentionPlugins')));
+          prefix && h('span', { className: 'dshcb-mention-prefix' }, prefix),
+          mentionOptionLabel(option)),
+        detail && h('span', { className: 'dshcb-mention-detail' }, detail));
       }
 
       function mentionPanel() {
         if (!mention) return null;
-        const section = (title, list) => list.length
-          ? [h('div', { key: 'mention-head-' + title, className: 'dshcb-mention-head' }, title),
-            ...list.map(option => mentionOptionRow(option, mentionOptions.indexOf(option)))]
-          : [];
+        const section = (title, kinds) => {
+          const list = mentionOptions.filter(option => kinds.includes(option.kind));
+          if (!list.length) return [];
+          return [h('div', { key: 'mention-head-' + title, className: 'dshcb-mention-head' }, title),
+            ...list.map(option => mentionOptionRow(option, mentionOptions.indexOf(option)))];
+        };
         return h('div', {
           className: 'dshcb-mention', role: 'listbox', 'aria-label': t('mentionTitle'),
           'data-failed': mention.failed ? 'true' : 'false',
@@ -2804,8 +4226,7 @@ window.__ModuleLoader__.load({
           && h('div', { className: 'dshcb-mention-empty', role: 'alert' }, t('mentionFailed')),
         !mention.loading && !mention.failed && !mentionOptions.length
           && h('div', { className: 'dshcb-mention-empty' }, t('mentionEmpty')),
-        ...section(t('mentionFiles'), mentionFiles),
-        ...section(t('mentionPlugins'), mentionPlugins),
+        ...mentionSections.flatMap(entry => section(t(entry.title), entry.kinds)),
         mentionOptions.length > 0 && h('div', { className: 'dshcb-mention-hint' }, t('mentionHint')));
       }
 
@@ -2862,7 +4283,7 @@ window.__ModuleLoader__.load({
             mention && mentionPanel(),
             paletteOpen && palettePanel(),
             h('input', {
-              ref: fileInput, type: 'file', accept: 'image/*', multiple: true, tabIndex: -1,
+              ref: fileInput, type: 'file', multiple: true, tabIndex: -1,
               style: { display: 'none' }, 'aria-hidden': true,
               onChange: event => {
                 const files = event.target?.files;
@@ -2887,16 +4308,21 @@ window.__ModuleLoader__.load({
               },
             },
             attachments.length > 0 && h('div', { className: 'dshcb-attachments' },
-              attachments.map(entry => h('div', { key: entry.id, className: 'dshcb-attachment' },
-                h('img', { className: 'dshcb-attachment-thumb', src: entry.dataUrl, alt: entry.name }),
-                h('div', { className: 'dshcb-attachment-meta' },
-                  h('span', { className: 'dshcb-attachment-name', title: entry.name }, entry.name),
-                  entry.size > 0 && h('span', { className: 'dshcb-attachment-size' }, formatBytes(entry.size))),
-                button(null, {
-                  className: 'dshcb-ghost dshcb-attachment-remove', icon: 'close',
-                  title: t('imageRemove'), 'aria-label': t('imageRemove') + ': ' + entry.name,
-                  onClick: () => removeAttachment(entry.id),
-                })))),
+              attachments.map(entry => h('div', {
+                key: entry.id, className: 'dshcb-attachment', 'data-kind': entry.kind === 'text' ? 'file' : 'image',
+              },
+              entry.kind === 'text'
+                ? h('span', { className: 'dshcb-attachment-icon', 'aria-hidden': true }, glyph('file', 15))
+                : h('img', { className: 'dshcb-attachment-thumb', src: entry.dataUrl, alt: entry.name }),
+              h('div', { className: 'dshcb-attachment-meta' },
+                h('span', { className: 'dshcb-attachment-name', title: entry.name }, entry.name),
+                entry.size > 0 && h('span', { className: 'dshcb-attachment-size' }, formatBytes(entry.size))),
+              button(null, {
+                className: 'dshcb-ghost dshcb-attachment-remove', icon: 'close',
+                title: entry.kind === 'text' ? t('fileRemove') : t('imageRemove'),
+                'aria-label': (entry.kind === 'text' ? t('fileRemove') : t('imageRemove')) + ': ' + entry.name,
+                onClick: () => removeAttachment(entry.id),
+              })))),
             h('div', { className: 'dshcb-prompt-row' },
               h('textarea', {
                 className: 'dshcb-text', rows: 1, maxLength: 12000, value: draft, ref: composerRef,
@@ -2982,6 +4408,9 @@ window.__ModuleLoader__.load({
                   if (event.key !== 'Enter') return;
                   const modified = event.metaKey || event.ctrlKey;
                   if (!modified && event.shiftKey) return;
+                  // In Cmd/Ctrl+Enter mode a plain Enter stays a newline; only the modified
+                  // chord sends. In Enter mode both plain Enter and the chord send.
+                  if (clientSettings.sendShortcut === 'cmdEnter' && !modified) return;
                   event.preventDefault();
                   void submitComposer();
                 },
@@ -2990,19 +4419,20 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dshcb-compose-tools' },
                 button(null, {
                   className: 'dshcb-ghost dshcb-attach-btn', icon: 'plus',
-                  title: t('attachImage'), 'aria-label': t('attachImage'),
-                  disabled: controlBusy || isBusy('send') || attachments.length >= MAX_IMAGES,
+                  title: t('attachFile'), 'aria-label': t('attachFile'),
+                  disabled: controlBusy || isBusy('send'),
                   onClick: () => fileInput.current?.click(),
                 }),
                 button(null, {
                   className: 'dshcb-tool-toggle', icon: 'hand',
-                  title: busy
+                  title: !steerSupported ? t('followUpQueueHelp') : busy
                     ? t(followUpMode === 'steer' ? 'followUpSteerHelp' : 'followUpQueueHelp')
                     : t('followUpIdleHelp'),
                   'aria-label': t('followUpMode'),
                   'aria-pressed': followUpMode === 'steer' ? 'true' : 'false',
                   'data-mode': followUpMode,
                   'data-idle': busy ? 'false' : 'true',
+                  disabled: !steerSupported,
                   onClick: () => setFollowUpMode(mode => (mode === 'steer' ? 'queue' : 'steer')),
                 })),
               h('div', { className: 'dshcb-compose-spacer' }),
@@ -3230,22 +4660,372 @@ window.__ModuleLoader__.load({
           }, h('dt', null, label), h('dd', null, value))))));
       }
 
+      function settingsOverlay() {
+        const notifyHint = !notificationsSupported ? t('settingsNotificationsUnsupported')
+          : notificationsDenied ? t('settingsNotificationsDenied') : t('settingsNotificationsHelp');
+        const notifyDisabled = !notificationsSupported
+          || (notificationsDenied && clientSettings.notifications !== true);
+        return h('div', {
+          className: 'dshcb-overlay dshcb-overlay-center dshcb-settings-overlay', role: 'dialog',
+          'aria-modal': 'true', 'aria-label': t('settings'),
+          onClick: event => { if (event.target === event.currentTarget) closeSettings(); },
+        },
+        h('div', { className: 'dshcb-modal dshcb-settings-modal', ref: settingsModal },
+          h('div', { className: 'dshcb-modal-head' },
+            h('strong', null, t('settings')),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'close', 'aria-label': t('close'),
+              onClick: () => closeSettings(),
+            })),
+          h('div', { className: 'dshcb-drawer-section' },
+            h('div', { className: 'dshcb-setting-row' },
+              h('div', { className: 'dshcb-setting-text' },
+                h('span', { className: 'dshcb-setting-label' }, t('settingsSendShortcut')),
+                h('span', { className: 'dshcb-setting-help' }, t('settingsSendHelp'))),
+              h('select', {
+                className: 'dshcb-select', value: clientSettings.sendShortcut,
+                'aria-label': t('settingsSendShortcut'),
+                onChange: event => updateClientSettings({ sendShortcut: event.target.value }),
+              },
+              h('option', { value: 'enter' }, t('settingsSendEnter')),
+              h('option', { value: 'cmdEnter' }, t('settingsSendCmdEnter')))),
+            h('div', { className: 'dshcb-setting-row' },
+              h('div', { className: 'dshcb-setting-text' },
+                h('span', { className: 'dshcb-setting-label' }, t('settingsFollowUp')),
+                h('span', { className: 'dshcb-setting-help' }, t('settingsFollowUpHelp'))),
+              h('select', {
+                className: 'dshcb-select', value: clientSettings.followUpDefault,
+                'aria-label': t('settingsFollowUp'),
+                onChange: event => updateClientSettings({ followUpDefault: event.target.value }),
+              },
+              h('option', { value: 'queue' }, t('settingsFollowUpQueue')),
+              h('option', { value: 'steer' }, t('settingsFollowUpSteer')))),
+            h('div', { className: 'dshcb-setting-row' },
+              h('div', { className: 'dshcb-setting-text' },
+                h('span', { className: 'dshcb-setting-label' }, t('settingsNotifications')),
+                h('span', {
+                  className: 'dshcb-setting-help',
+                  'data-tone': !notificationsSupported || notificationsDenied ? 'error' : undefined,
+                  role: !notificationsSupported || notificationsDenied ? 'status' : undefined,
+                }, notifyHint)),
+              h('button', {
+                type: 'button', className: 'dshcb-switch', role: 'switch',
+                'aria-checked': clientSettings.notifications ? 'true' : 'false',
+                'aria-label': t('settingsNotifications'), title: t('settingsNotifications'),
+                disabled: notifyDisabled,
+                onClick: () => void toggleNotifications(),
+              }, h('span', { className: 'dshcb-switch-thumb', 'aria-hidden': true })))),
+          h('div', { className: 'dshcb-actions' },
+            button(t('close'), { className: 'dshcb-ghost', onClick: () => closeSettings() }))));
+      }
+
+      function changesGroups() {
+        const status = changesState.status;
+        if (!status || typeof status !== 'object') return [];
+        const pick = key => (Array.isArray(status[key]) ? status[key].filter(entry => entry && typeof entry.path === 'string') : []);
+        return [
+          { key: 'staged', title: t('changesStaged'), staged: true, entries: pick('staged'), action: 'unstage', actionLabel: t('unstage') },
+          { key: 'unstaged', title: t('changesUnstaged'), staged: false, entries: pick('unstaged'), action: 'stage', actionLabel: t('stage') },
+          { key: 'untracked', title: t('changesUntracked'), staged: false, entries: pick('untracked'), action: 'stage', actionLabel: t('stage') },
+        ];
+      }
+
+      function changeRow(entry, group) {
+        const path = entry.path;
+        const selected = changesState.selected
+          && changesState.selected.path === path && changesState.selected.staged === group.staged;
+        const status = typeof entry.status === 'string' && entry.status
+          ? entry.status : (group.key === 'untracked' ? '??' : '');
+        return h('button', {
+          key: group.key + ':' + path, type: 'button', className: 'dshcb-change-row',
+          'data-selected': selected ? 'true' : 'false', title: path,
+          onClick: () => void selectChange(path, group.staged),
+        },
+        h('span', { className: 'dshcb-change-status', 'data-status': status }, status || '\u2022'),
+        h('span', { className: 'dshcb-change-path' }, path));
+      }
+
+      function changeActions() {
+        const selected = changesState.selected;
+        if (!selected) return null;
+        const busy = Boolean(changesState.actionBusy) || changesState.diffLoading;
+        return h('div', { className: 'dshcb-change-actions' },
+          selected.staged
+            ? button(t('unstage'), {
+              disabled: busy, onClick: () => void changesAction('unstage', selected.path),
+            })
+            : button(t('stage'), {
+              disabled: busy, onClick: () => void changesAction('stage', selected.path),
+            }),
+          button(t('revert'), {
+            className: 'dshcb-ghost', disabled: busy,
+            onClick: () => askRevert({ path: selected.path, staged: selected.staged }),
+          }));
+      }
+
+      function changesOverlay() {
+        const status = changesState.status;
+        const groups = changesGroups();
+        const ahead = Number(status?.ahead) || 0;
+        const behind = Number(status?.behind) || 0;
+        const error = changesState.error ? errorText(t, changesState.error) : '';
+        const selected = changesState.selected;
+        return h('div', {
+          className: 'dshcb-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('changesTitle'),
+          onClick: event => { if (event.target === event.currentTarget) closeChanges(); },
+        },
+        h('div', { className: 'dshcb-drawer', ref: changesDrawer },
+          h('div', { className: 'dshcb-drawer-head' },
+            h('strong', null, t('changesTitle')),
+            status && h('span', { className: 'dshcb-changes-chip' },
+              glyph('branch', 12),
+              h('strong', null, typeof status.branch === 'string' && status.branch ? status.branch : '\u2014'),
+              ahead > 0 && h('span', null, fill(t('changesAhead'), { count: ahead })),
+              behind > 0 && h('span', null, fill(t('changesBehind'), { count: behind }))),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'refresh', title: t('changesRefresh'),
+              'aria-label': t('changesRefresh'), disabled: changesState.loading,
+              onClick: () => void refreshChanges(),
+            }),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'close', 'aria-label': t('close'),
+              onClick: () => closeChanges(),
+            })),
+          h('div', { className: 'dshcb-drawer-scroll' },
+            changesState.loading && !status
+              && h('p', { className: 'dshcb-note' }, t('loading')),
+            !changesState.loading && !status
+              && h('p', { className: 'dshcb-note', role: 'alert' }, t('changesLoadFailed')),
+            error && h('div', { className: 'dshcb-error', role: 'alert' }, error),
+            status && changeCount === 0 && h('p', { className: 'dshcb-note' }, t('changesEmpty')),
+            status && changeCount > 0 && h('div', { className: 'dshcb-drawer-actions' },
+              button(t('changesStageAll'), {
+                className: 'dshcb-ghost', disabled: Boolean(changesState.actionBusy),
+                onClick: () => void changesAction('stageAll'),
+              }),
+              button(t('changesUnstageAll'), {
+                className: 'dshcb-ghost', disabled: Boolean(changesState.actionBusy),
+                onClick: () => void changesAction('unstageAll'),
+              })),
+            status && groups.map(group => (group.entries.length === 0 ? null : h('div', {
+              key: group.key, className: 'dshcb-changes-group',
+            },
+            h('div', { className: 'dshcb-changes-head' }, group.title + ' (' + group.entries.length + ')'),
+            group.entries.map(entry => changeRow(entry, group))))),
+            status && !selected && changeCount > 0
+              && h('p', { className: 'dshcb-setting-help' }, t('changesSelect')),
+            selected && h('div', null,
+              h('div', { className: 'dshcb-changes-head' },
+                t('changesDiff') + ': ' + selected.path),
+              changeActions(),
+              changesState.diffLoading && h('p', { className: 'dshcb-note' }, t('loading')),
+              changesState.diffError
+                && h('div', { className: 'dshcb-error', role: 'alert' }, errorText(t, changesState.diffError)),
+              changesState.diff && (typeof changesState.diff.patch === 'string' && changesState.diff.patch
+                ? h('pre', { className: 'dshcb-patch', tabIndex: 0 }, changesState.diff.patch)
+                : h('p', { className: 'dshcb-note' }, t('changesDiffEmpty'))),
+              changesState.diff?.truncated === true
+                && h('p', { className: 'dshcb-note' }, t('changesTruncated')))),
+          h('div', { className: 'dshcb-actions' },
+            button(t('close'), { className: 'dshcb-ghost', onClick: () => closeChanges() }))));
+      }
+
+      function worktreesOverlay() {
+        const state = worktreeState;
+        const list = worktreeList;
+        const branches = Array.isArray(state.branches) ? state.branches : [];
+        const name = String(state.name ?? '');
+        const nameValid = WORKTREE_NAME.test(name.trim());
+        const error = state.error ? errorText(t, state.error) : '';
+        return h('div', {
+          className: 'dshcb-overlay dshcb-overlay-center', role: 'dialog', 'aria-modal': 'true',
+          'aria-label': t('worktreesTitle'),
+          onClick: event => { if (event.target === event.currentTarget) closeWorktrees(); },
+        },
+        h('div', { className: 'dshcb-modal dshcb-worktrees-modal', ref: worktreesModal },
+          h('div', { className: 'dshcb-modal-head' },
+            h('strong', null, t('worktreesTitle')),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'refresh', title: t('worktreesRefresh'),
+              'aria-label': t('worktreesRefresh'), disabled: state.loading || state.branchesLoading,
+              onClick: () => {
+                void refreshWorktrees();
+                void loadWorktreeBranches();
+              },
+            }),
+            button(null, {
+              className: 'dshcb-ghost', icon: 'close', 'aria-label': t('close'),
+              onClick: () => closeWorktrees(),
+            })),
+          error && h('div', { className: 'dshcb-error', role: 'alert' }, error),
+          h('div', { className: 'dshcb-setting-text' },
+            h('span', { className: 'dshcb-setting-label' }, t('worktreeCreate')),
+            h('span', { className: 'dshcb-setting-help' }, t('worktreeNameHint'))),
+          h('div', { className: 'dshcb-actions' },
+            h('input', {
+              className: 'dshcb-input', value: name, maxLength: 41,
+              placeholder: t('worktreeName'), 'aria-label': t('worktreeName'),
+              onChange: event => setWorktreeState(current => ({ ...current, name: event.target.value })),
+            }),
+            button(t('worktreeCreate'), {
+              disabled: state.creating || !nameValid,
+              onClick: () => void createWorktree(),
+            }, true)),
+          name && !nameValid && h('span', { className: 'dshcb-setting-help', 'data-tone': 'error' }, t('worktreeNameInvalid')),
+          (branches.length > 0 || state.branchesLoading) && h('div', { className: 'dshcb-worktree-meta' },
+            h('span', { className: 'dshcb-setting-label' }, t('worktreeBranches')),
+            state.branchesLoading && h('span', null, t('loading')),
+            ...branches.slice(0, 12).map(branch => h('span', {
+              key: 'branch-' + branch.name, className: 'dshcb-badge',
+            }, branch.name + (branch.current === true ? ' \u00b7 ' + t('worktreeBranchCurrent') : '')))),
+          h('div', { className: 'dshcb-drawer-scroll' },
+            state.loading && list.length === 0 && h('p', { className: 'dshcb-note' }, t('loading')),
+            !state.loading && list.length === 0 && h('p', { className: 'dshcb-note' }, t('worktreeEmpty')),
+            list.map(entry => h('div', {
+              key: 'worktree-' + entry.path, className: 'dshcb-worktree-row',
+              'data-current': entry.current === true ? 'true' : 'false',
+            },
+            h('div', { className: 'dshcb-worktree-path', title: entry.path }, entry.path),
+            h('div', { className: 'dshcb-worktree-meta' },
+              typeof entry.branch === 'string' && entry.branch
+                && h('span', null, glyph('branch', 11), ' ' + entry.branch),
+              typeof entry.head === 'string' && entry.head
+                && h('span', null, t('worktreeHead') + ' ' + entry.head.slice(0, 7)),
+              entry.current === true && h('span', { className: 'dshcb-badge' }, t('worktreeCurrent'))),
+            entry.current !== true && button(t('worktreeRemove'), {
+              className: 'dshcb-ghost', icon: 'trash',
+              disabled: state.removing === entry.path,
+              onClick: () => askRemoveWorktree(entry),
+            })))),
+          h('div', { className: 'dshcb-actions' },
+            button(t('close'), { className: 'dshcb-ghost', onClick: () => closeWorktrees() }))));
+      }
+
+      function inputQuestion(question) {
+        const id = String(question.id);
+        const options = Array.isArray(question.options)
+          ? question.options.filter(option => option && typeof option.label === 'string') : [];
+        const selected = inputAnswers[id];
+        const isOther = question.isOther === true;
+        const otherValue = String(inputOther[id] ?? '');
+        return h('div', { key: 'input-' + id, className: 'dshcb-input-question' },
+          typeof question.header === 'string' && question.header
+            && h('div', { className: 'dshcb-input-header' }, question.header),
+          h('div', { className: 'dshcb-input-question-text' },
+            typeof question.question === 'string' ? question.question : ''),
+          options.length > 0
+            ? h('div', {
+              className: 'dshcb-input-options', role: 'radiogroup',
+              'aria-label': typeof question.header === 'string' && question.header
+                ? question.header : t('inputRequestTitle'),
+            },
+            options.map((option, index) => h('label', {
+              key: 'option-' + id + '-' + index, className: 'dshcb-input-option',
+              'data-selected': selected === option.label ? 'true' : 'false',
+            },
+            h('input', {
+              type: 'radio', name: 'input-' + id, value: option.label,
+              checked: selected === option.label,
+              onChange: () => setInputAnswer(id, option.label),
+            }),
+            h('span', null, option.label,
+              typeof option.description === 'string' && option.description
+                && h('small', null, option.description)))),
+            isOther && h('label', {
+              key: 'option-other-' + id, className: 'dshcb-input-option',
+              'data-selected': selected === INPUT_OTHER ? 'true' : 'false',
+            },
+            h('input', {
+              type: 'radio', name: 'input-' + id, value: INPUT_OTHER,
+              checked: selected === INPUT_OTHER,
+              onChange: () => setInputAnswer(id, INPUT_OTHER),
+            }),
+            h('span', null, t('inputOther'),
+              selected === INPUT_OTHER && h('small', null,
+                h('input', {
+                  className: 'dshcb-input', type: question.isSecret === true ? 'password' : 'text',
+                  value: otherValue, maxLength: 4000, placeholder: t('inputAnswer'),
+                  onChange: event => setInputOther(current => ({ ...current, [id]: event.target.value })),
+                })))))
+            : h('input', {
+              className: 'dshcb-input',
+              type: question.isSecret === true ? 'password' : 'text',
+              value: typeof selected === 'string' ? selected : '',
+              maxLength: 4000,
+              placeholder: question.isSecret === true ? t('inputSecret') : t('inputAnswer'),
+              onChange: event => setInputAnswer(id, event.target.value),
+            }));
+      }
+
+      function inputOverlay() {
+        if (!inputRequest) return null;
+        const toolInput = inputRequest.type !== 'mcpElicitation';
+        const server = typeof inputRequest.serverName === 'string' ? inputRequest.serverName : '';
+        return h('div', {
+          className: 'dshcb-overlay dshcb-overlay-center dshcb-input-overlay', role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': toolInput ? t('inputRequestTitle') : t('mcpElicitationTitle'),
+        },
+        h('div', { className: 'dshcb-modal', ref: inputModal },
+          h('div', { className: 'dshcb-modal-head' },
+            h('strong', null, toolInput ? t('inputRequestTitle') : t('mcpElicitationTitle')),
+            !toolInput && h('span', { className: 'dshcb-badge' }, server || 'MCP')),
+          toolInput
+            ? h('div', null,
+              h('p', { className: 'dshcb-setting-help' }, t('inputRequestHelp')),
+              inputQuestions.map(question => inputQuestion(question)),
+              inputError && h('div', { className: 'dshcb-error', role: 'alert' }, inputError),
+              h('div', { className: 'dshcb-actions' },
+                button(t('inputSubmit'), {
+                  disabled: inputSubmitting,
+                  onClick: () => void submitInputRequest(),
+                }, true, true),
+                button(t('cancel'), {
+                  className: 'dshcb-ghost', disabled: inputSubmitting,
+                  onClick: () => void cancelInputRequest(),
+                })))
+            : h('div', null,
+              h('p', { className: 'dshcb-setting-help' },
+                fill(t('mcpElicitationHelp'), { server: server || 'MCP' })),
+              inputError && h('div', { className: 'dshcb-error', role: 'alert' }, inputError),
+              h('div', { className: 'dshcb-actions' },
+                button(t('mcpAccept'), {
+                  disabled: inputSubmitting, onClick: () => void answerMcp('accept'),
+                }, true, true),
+                button(t('mcpDecline'), {
+                  className: 'dshcb-ghost', disabled: inputSubmitting, onClick: () => void answerMcp('decline'),
+                }),
+                button(t('cancel'), {
+                  className: 'dshcb-ghost', disabled: inputSubmitting, onClick: () => void answerMcp('cancel'),
+                })))));
+      }
+
       function confirmOverlay() {
         if (!confirm) return null;
         const kind = confirm.kind;
         const title = kind === 'forgetWorkspace' ? t('removeWorkspaceConfirm')
           : kind === 'sandbox' ? t('dangerConfirmTitle')
-            : kind === 'autoApprove' ? t('autoApproveConfirmTitle') : t('deleteTitle');
+            : kind === 'autoApprove' ? t('autoApproveConfirmTitle')
+              : kind === 'revert' ? t('revertTitle')
+                : kind === 'removeWorktree' ? t('worktreeRemoveTitle')
+                  : kind === 'connectWorktree' ? t('worktreeConnectTitle') : t('deleteTitle');
         const body = kind === 'forgetWorkspace'
           ? fill(t('removeWorkspaceBody'), {
             workspace: workspaceBasename(confirm.entry?.workspace),
             alias: confirm.entry?.alias ?? '',
           })
           : kind === 'sandbox' ? t('dangerConfirmBody')
-            : kind === 'autoApprove' ? t('autoApproveConfirmBody') : t('deleteBody');
+            : kind === 'autoApprove' ? t('autoApproveConfirmBody')
+              : kind === 'revert' ? fill(t('revertBody'), { path: confirm.entry?.path ?? '' })
+                : kind === 'removeWorktree' ? fill(t('worktreeRemoveBody'), { path: confirm.entry?.path ?? '' })
+                  : kind === 'connectWorktree' ? fill(t('worktreeConnectBody'), { path: confirm.entry?.path ?? '' })
+                    : t('deleteBody');
         const confirmLabel = kind === 'forgetWorkspace' ? t('removeWorkspace')
           : kind === 'sandbox' ? t('confirm')
-            : kind === 'autoApprove' ? t('autoApproveEnable') : t('deleteConfirm');
+            : kind === 'autoApprove' ? t('autoApproveEnable')
+              : kind === 'revert' ? t('revertConfirm')
+                : kind === 'removeWorktree' ? t('worktreeRemoveConfirm')
+                  : kind === 'connectWorktree' ? t('worktreeConnectAction') : t('deleteConfirm');
         return h('div', {
           className: 'dshcb-overlay dshcb-overlay-center dshcb-confirm-overlay', role: 'dialog',
           'aria-modal': 'true', 'aria-label': title,
@@ -3440,7 +5220,11 @@ window.__ModuleLoader__.load({
         lightbox && lightboxOverlay(),
         workspaceOpen && workspaceOverlay(),
         browse && browseOverlay(),
-        confirm && confirmOverlay());
+        confirm && confirmOverlay(),
+        changesOpen && changesOverlay(),
+        worktreesOpen && worktreesOverlay(),
+        settingsOpen && settingsOverlay(),
+        inputRequest && inputOverlay());
 
     }
     return {
