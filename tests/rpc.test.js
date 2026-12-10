@@ -27,7 +27,8 @@ test('SSH options bind identity to the configured host and reject option injecti
   const args = sshArguments('ssh', 'codex-vps');
   assert.ok(args.includes('BatchMode=yes'));
   assert.ok(args.includes('StrictHostKeyChecking=yes'));
-  assert.deepEqual(args.slice(-7), ['codex-vps', 'env', 'CODEX_EXEC_SERVER_URL=none', 'codex', 'app-server', '--listen', 'stdio://']);
+  assert.deepEqual(args.slice(-9), ['codex-vps', 'env', 'CODEX_EXEC_SERVER_URL=none', 'codex',
+    '-c', 'model_reasoning_summary=auto', 'app-server', '--listen', 'stdio://']);
 });
 
 test('decodes split UTF-8 and replies to a server tool request on the same connection', async t => {
@@ -149,9 +150,10 @@ test('native execution opens only one loopback reverse forward and requires its 
   assert.ok(nativeSpawned.argv.includes('ExitOnForwardFailure=yes'));
   assert.ok(nativeSpawned.argv.includes('ControlPath=none'));
   assert.ok(nativeSpawned.argv.includes('127.0.0.1:0:127.0.0.1:30124'));
-  assert.deepEqual(nativeSpawned.argv.slice(-7),
-    ['codex-vps', 'env', 'CODEX_EXEC_SERVER_URL=none', 'codex', 'app-server', '--listen', 'stdio://']);
-  assert.deepEqual(calls[0].argv, [nativeSpawned.argv[0], '-G', ...nativeSpawned.argv.slice(1, -6)]);
+  assert.deepEqual(nativeSpawned.argv.slice(-9),
+    ['codex-vps', 'env', 'CODEX_EXEC_SERVER_URL=none', 'codex',
+      '-c', 'model_reasoning_summary=auto', 'app-server', '--listen', 'stdio://']);
+  assert.deepEqual(calls[0].argv, [nativeSpawned.argv[0], '-G', ...nativeSpawned.argv.slice(1, -8)]);
   const request = rpc.request('initialize', {});
   const outgoing = JSON.parse((await received.next()).value);
   handle.stdout.write(JSON.stringify({ id: outgoing.id, result: {} }) + '\n');

@@ -1502,3 +1502,51 @@ test('serves local git status, diffs, staging, branches and worktrees', async t 
   await assert.rejects(() => bridge.changes({ op: 'stage', path: '/etc/passwd' }), { code: 'invalid_request' });
   await assert.rejects(() => bridge.changes({ op: 'unknown' }), { code: 'invalid_request' });
 });
+
+test('reports hidden reasoning when a turn spends reasoning tokens without a visible summary', async t => {
+  const { bridge, server } = await setup(t, assert.fail);
+  await bridge.send('Think about the project');
+  const rpc = server.transports[0];
+  const turn = { threadId: 'thread-1', turnId: 'turn-1' };
+  rpc.event('thread/tokenUsage/updated', {
+    ...turn,
+    tokenUsage: {
+      last: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 37, totalTokens: 15 },
+      total: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 37, totalTokens: 15 },
+      modelContextWindow: 128_000,
+    },
+  });
+  rpc.reply('The project uses the bridge.');
+  await until(bridge, state => !state.busy);
+  const notice = bridge.snapshot().items.find(item => item.notice === 'reasoning_hidden');
+  assert.ok(notice, 'expected a hidden-reasoning notice');
+  assert.equal(notice.text, '37');
+});
+
+test('keeps the web-search query and ignores an empty result payload', async t => {
+  const { bridge, server } = await setup(t, assert.fail);
+  await bridge.send('Search the web');
+  const rpc = server.transports[0];
+  const turn = { threadId: 'thread-1', turnId: 'turn-1' };
+  rpc.event('item/started', { ...turn, item: { type: 'webSearch', id: 'search-1', query: 'codex app-server reasoning' } });
+  let item = bridge.snapshot().items.find(entry => entry.name === 'web_search');
+  assert.equal(item.command, 'codex app-server reasoning');
+  assert.equal(item.status, 'running');
+  rpc.event('item/completed', {
+    ...turn,
+    item: { type: 'webSearch', id: 'search-1', query: 'codex app-server reasoning',
+      action: { type: 'search', query: 'codex app-server reasoning' }, results: [] },
+  });
+  item = bridge.snapshot().items.find(entry => entry.name === 'web_search');
+  assert.equal(item.status, 'completed');
+  assert.equal(item.output, undefined);
+  rpc.event('item/started', { ...turn, item: { type: 'webSearch', id: 'search-2', query: 'second query' } });
+  rpc.event('item/completed', {
+    ...turn,
+    item: { type: 'webSearch', id: 'search-2', query: 'second query', results: [{ title: 'A result' }] },
+  });
+  const second = bridge.snapshot().items.find(entry => entry.id === 'search-2');
+  assert.match(second.output, /A result/u);
+  rpc.reply('done');
+  await until(bridge, state => !state.busy);
+});

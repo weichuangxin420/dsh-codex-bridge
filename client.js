@@ -19,7 +19,8 @@ window.__ModuleLoader__.load({
       failed: 'Failed', declined: 'Declined', stopped: 'Stopped', truncated: 'Output shortened',
       stdout: 'Output', stderr: 'Errors', exit: 'Exit code',
       git: 'Git status', list: 'List files', read: 'Read file', test: 'Run tests', command: 'Run command',
-      web: 'Web search', applyPatch: 'Apply patch',
+      web: 'Web search', applyPatch: 'Apply patch', searchQuery: 'Search query',
+      webSearchHint: 'Results go into the model context; Codex does not return the raw results to the client.',
       commandText: 'Command', workdir: 'Working directory', timeLimit: 'Requested time limit', effectiveTimeLimit: 'Effective time limit', seconds: 's',
       commandTimedOut: 'Timed out', commandCanceled: 'Canceled',
       liveOutput: 'Live command output', commandNeedsNewThread: 'To use local commands, choose Disconnect, then New conversation.',
@@ -162,6 +163,7 @@ window.__ModuleLoader__.load({
       noticeCompacted: 'Context compacted',
       noticeReview: 'Review', noticeSteer: 'Steered the running turn', noticeForked: 'Conversation forked',
       noticeCodexWarning: 'Warning:',
+      noticeReasoningHidden: 'Model thought for ~{tokens} reasoning tokens, but this Codex build does not stream a reasoning summary.',
       reviewRunning: 'Codex is reviewing…',
       reviewComplete: 'Code review complete',
       reviewFindings: '{count} findings',
@@ -269,7 +271,8 @@ window.__ModuleLoader__.load({
       failed: '失败', declined: '已拒绝', stopped: '已停止', truncated: '输出已截断',
       stdout: '标准输出', stderr: '错误输出', exit: '退出码',
       git: 'Git 状态', list: '列出文件', read: '读取文件', test: '运行测试', command: '运行命令',
-      web: '联网搜索', applyPatch: '应用补丁',
+      web: '联网搜索', applyPatch: '应用补丁', searchQuery: '搜索词',
+      webSearchHint: '搜索结果会直接进入模型上下文，Codex 协议不回传原始结果。',
       commandText: '命令', workdir: '工作目录', timeLimit: '请求时限', effectiveTimeLimit: '实际时限', seconds: '秒',
       commandTimedOut: '运行超时', commandCanceled: '已取消',
       liveOutput: '实时命令输出', commandNeedsNewThread: '要使用本机命令，请先点「断开」，再点「新会话」。',
@@ -412,6 +415,7 @@ window.__ModuleLoader__.load({
       noticeCompacted: '上下文已压缩',
       noticeReview: '审查', noticeSteer: '已引导当前回合', noticeForked: '会话已 Fork',
       noticeCodexWarning: '警告：',
+      noticeReasoningHidden: '模型思考了约 {tokens} 个 reasoning tokens，但当前 Codex 版本不回传思考摘要。',
       reviewRunning: 'Codex 正在审查…',
       reviewComplete: '代码审查完成',
       reviewFindings: '{count} 条发现',
@@ -666,6 +670,7 @@ window.__ModuleLoader__.load({
       '.dshcb-tool-details[open]>summary{margin-bottom:4px;}',
       '.dshcb-tool-body{display:flex;flex-direction:column;gap:2px;padding-top:4px;}',
       '.dshcb-tool-output{display:flex;flex-direction:column;gap:2px;}',
+      '.dshcb-tool-hint{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-size:11px;}',
       '.dshcb-tool-title{display:flex;align-items:center;gap:7px;margin-bottom:4px;min-width:0;flex-wrap:wrap;}',
       '.dshcb-tool-icon{flex:none;width:22px;height:22px;border-radius:7px;display:grid;place-items:center;color:var(--dsw-alias-label-secondary);background:var(--cb-surface-hi);}',
       '.dshcb-tool-title strong{font-size:12.5px;font-weight:600;overflow-wrap:anywhere;}',
@@ -1537,11 +1542,13 @@ window.__ModuleLoader__.load({
       const keyFor = {
         compaction: 'noticeCompaction', compacted: 'noticeCompacted', review: 'noticeReview',
         steer: 'noticeSteer', forked: 'noticeForked', codex_warning: 'noticeCodexWarning',
+        reasoning_hidden: 'noticeReasoningHidden',
       }[kind];
       const raw = typeof item.text === 'string' ? item.text : '';
-      const label = keyFor
-        ? (kind === 'codex_warning' && raw ? t(keyFor) + ' ' + raw : t(keyFor))
-        : raw;
+      const label = !keyFor ? raw
+        : kind === 'codex_warning' && raw ? t(keyFor) + ' ' + raw
+        : kind === 'reasoning_hidden' ? fill(t(keyFor), { tokens: raw })
+        : t(keyFor);
       if (['compaction', 'compacted', 'review'].includes(kind)) {
         return h('div', {
           className: 'dshcb-divider', 'data-notice': kind, role: 'status',
@@ -1638,6 +1645,7 @@ window.__ModuleLoader__.load({
       const titleKey = item.name === 'native_file_change' ? changeNames[item.changeAction] : toolNames[item.name];
       const title = titleKey ? t(titleKey) : item.name;
       const isCommand = item.name === 'local_run_command' || item.name === 'native_command';
+      const isWebSearch = item.name === 'web_search';
       const subagent = item.subagent && typeof item.subagent === 'object' ? item.subagent : null;
       const agents = subagent
         ? (Array.isArray(subagent.agentsStates) ? subagent.agentsStates.length
@@ -1670,9 +1678,10 @@ window.__ModuleLoader__.load({
               Number.isFinite(result?.timeoutMs) && result.timeoutMs !== item.timeoutSeconds * 1000
                 ? t('effectiveTimeLimit') + ' ' + result.timeoutMs / 1000 + ' ' + t('seconds')
                 : t('timeLimit') + ' ' + item.timeoutSeconds + ' ' + t('seconds')),
-            item.command && (isCommand
-              ? h(React.Fragment, null, h('div', { className: 'dshcb-tool-label' }, t('commandText')),
-                h('pre', { className: 'dshcb-command', tabIndex: 0, 'aria-label': t('commandText') }, item.command))
+            item.command && (isCommand || isWebSearch
+              ? h(React.Fragment, null,
+                h('div', { className: 'dshcb-tool-label' }, isWebSearch ? t('searchQuery') : t('commandText')),
+                h('pre', { className: 'dshcb-command', tabIndex: 0, 'aria-label': isWebSearch ? t('searchQuery') : t('commandText') }, item.command))
               : h('code', null, item.command)),
             item.change && ['before', 'after'].map(side => typeof item.change[side] === 'string'
               && h('section', { key: side }, h('div', { className: 'dshcb-tool-label' }, t(side)),
@@ -1681,9 +1690,13 @@ window.__ModuleLoader__.load({
                     character => '\\u{' + character.codePointAt(0).toString(16) + '}')))),
             item.progress && h('pre', { className: 'dshcb-tool-label' }, item.progress),
             item.status === 'running' && item.liveOutput?.text && h(LiveOutput, { output: item.liveOutput, t }),
-            item.output && h('div', { className: 'dshcb-tool-output' },
+            (item.output || isWebSearch) && h('div', { className: 'dshcb-tool-output' },
               h('div', { className: 'dshcb-tool-label' }, t('output')),
-              h(ToolOutput, { output: item.output, value: result, t })))),
+              isWebSearch
+                ? (item.output
+                  ? h('pre', null, item.output)
+                  : h('span', { className: 'dshcb-tool-hint' }, t('webSearchHint')))
+                : h(ToolOutput, { output: item.output, value: result, t })))),
         item.status === 'approval' && h('div', { className: 'dshcb-actions' },
           button(t(item.change ? 'applyChange' : 'allow'), {
             className: 'dshcb-approve', disabled,

@@ -552,7 +552,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.7' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.8' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
@@ -641,7 +641,7 @@ export class CodexBridge {
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
     if (this.#turn || this.#switching) throw new BridgeError('turn_busy', 'Wait for the current turn or conversation switch.');
-    const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false };
+    const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false, reasoningTokens: 0, sawReasoning: false };
     this.#turn = turn;
     this.error = null;
     const imageItems = attachments.map(attachment => {
@@ -765,7 +765,7 @@ export class CodexBridge {
         label = 'desktop diff';
       }
     }
-    const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false, review: true };
+    const turn = { connection, id: null, controller: new AbortController(), count: 0, interruptSent: false, review: true, reasoningTokens: 0, sawReasoning: false };
     this.#review = { state: 'running', target: label, findings: [], summary: '' };
     this.#turn = turn;
     this.error = null;
@@ -1715,6 +1715,7 @@ export class CodexBridge {
       const usage = normalizeUsage(params.tokenUsage);
       if (usage) {
         this.meta.usage = usage;
+        if (this.#turn) this.#turn.reasoningTokens = usage.last?.reasoningOutputTokens || usage.total?.reasoningOutputTokens || 0;
         this.#emit();
       }
       return;
@@ -1885,6 +1886,7 @@ export class CodexBridge {
       return;
     }
     if (item.type === 'reasoning') {
+      if (this.#turn) this.#turn.sawReasoning = true;
       if (!this.items.some(entry => entry.kind === 'reasoning' && entry.id === item.id)) {
         this.#add({ id: item.id, kind: 'reasoning', status: 'running', text: '', summary: '' });
       }
@@ -1908,6 +1910,7 @@ export class CodexBridge {
     }
     item[field] = ((item[field] ?? '') + params.delta).slice(-MAX_REASONING);
     item.status = 'running';
+    if (this.#turn) this.#turn.sawReasoning = true;
     this.#emit();
   }
 
@@ -1946,6 +1949,7 @@ export class CodexBridge {
       return;
     }
     if (item.type === 'reasoning') {
+      if (this.#turn) this.#turn.sawReasoning = true;
       let entry = this.items.find(candidate => candidate.kind === 'reasoning' && candidate.id === item.id);
       const text = reasoningText(item.content) || reasoningText(item.summary);
       if (!entry) {
@@ -1961,8 +1965,14 @@ export class CodexBridge {
       const entry = this.items.find(candidate => candidate.kind === 'tool' && candidate.id === item.id);
       if (!entry) return;
       entry.status = item.status === 'failed' ? 'failed' : 'completed';
-      const payload = item.result ?? item.error ?? item.results ?? item.action ?? null;
-      if (payload !== null && payload !== undefined) entry.output = JSON.stringify(payload).slice(0, MAX_MESSAGE);
+      if (item.type === 'webSearch') {
+        if (typeof item.query === 'string' && item.query.trim()) entry.command = item.query.slice(0, 2000);
+        const results = Array.isArray(item.results) ? item.results.filter(Boolean) : [];
+        if (results.length) entry.output = JSON.stringify(results).slice(0, MAX_MESSAGE);
+      } else {
+        const payload = item.result ?? item.error ?? null;
+        if (payload !== null && payload !== undefined) entry.output = JSON.stringify(payload).slice(0, MAX_MESSAGE);
+      }
       this.#emit();
     }
   }
@@ -2014,6 +2024,9 @@ export class CodexBridge {
         ? 'Review finished with ' + this.#review.findings.length + ' finding(s).' : 'Review finished.');
     }
     this.#cancelInputRequest('canceled');
+    if (turn.reasoningTokens > 0 && !turn.sawReasoning) {
+      this.#notice('reasoning_hidden', String(turn.reasoningTokens));
+    }
     if (this.binding) {
       // A steer message may be folded into the next turn by Codex; keep the running indicator accurate.
       for (const item of this.items) {

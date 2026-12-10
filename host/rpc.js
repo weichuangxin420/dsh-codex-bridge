@@ -5,7 +5,10 @@ import { BridgeError, isRecord } from './errors.js';
 // One JSON-RPC message may carry image data URLs; the queue budget bounds total unflushed input.
 const MAX_LINE = 16 * 1024 * 1024;
 const MAX_QUEUE = 32 * 1024 * 1024;
-const APP_SERVER_COMMAND = ['env', 'CODEX_EXEC_SERVER_URL=none', 'codex', 'app-server', '--listen', 'stdio://'];
+// Reasoning summaries are opt-in for the CLI; enable them so the desktop can show "thinking".
+// Ask Codex for reasoning summaries; older app-server builds still stream only encrypted reasoning.
+const APP_SERVER_COMMAND = ['env', 'CODEX_EXEC_SERVER_URL=none', 'codex',
+  '-c', 'model_reasoning_summary=auto', 'app-server', '--listen', 'stdio://'];
 
 function sshTargetArguments(executable, alias, options) {
   if (typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(alias)) {
