@@ -1453,6 +1453,33 @@ test('finished command details stay collapsed until expanded', async () => {
   assert.equal(byClass(running.type(running.props), 'dshcb-tool-details').props.open, true);
 });
 
+test('web-search cards show the query and explain missing result text', () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection,
+    items: [{ id: 's1', kind: 'tool', name: 'web_search', status: 'completed', command: 'codex app-server reasoning' }],
+  });
+  const view = panel.render();
+  const card = find(view, element => element.props?.item?.id === 's1');
+  const rendered = card.type(card.props);
+  assert.ok(containsText(rendered, 'Search query'));
+  assert.ok(containsText(rendered, 'Results go into the model context'));
+  assert.ok(byClass(rendered, 'dshcb-tool-hint'));
+});
+
+test('a hidden-reasoning notice renders the reasoning token count', () => {
+  const panel = createPanel(() => success, { translations: true });
+  panel.update({
+    ...connection,
+    items: [{ id: 'n1', kind: 'notice', notice: 'reasoning_hidden', code: 'reasoning_hidden', text: '37' }],
+  });
+  const view = panel.render();
+  const node = find(view, element => element.props?.item?.id === 'n1');
+  const rendered = node.type(node.props);
+  assert.ok(containsText(rendered, '37'));
+  assert.ok(containsText(rendered, 'does not stream a reasoning summary'));
+});
+
 test('tool cards show approval actions and the auto-approved badge', () => {
   const panel = createPanel(() => success, { translations: true });
   panel.update({
