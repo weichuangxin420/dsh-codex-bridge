@@ -1,4 +1,4 @@
 {
-  "description": "连接 SSH 主机上的 Codex，在本地运行已授权的工作区工具。",
-  "title": "Codex 桥接"
+  "description": "连接 SSH 主机上的 VPS Codex，在本地运行已授权的工作区工具。",
+  "title": "VPS Codex"
 }

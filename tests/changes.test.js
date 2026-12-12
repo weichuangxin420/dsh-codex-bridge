@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { gitAction, gitBranches, gitDiff, gitStatus } from '../host/changes.js';
+import { addedFileDiff, gitAction, gitBranches, gitDiff, gitStatus } from '../host/changes.js';
 import { BridgeError } from '../host/errors.js';
 
 const WORKSPACE = '/workspace/project';
@@ -42,7 +42,7 @@ test('gitStatus parses branch, ahead/behind, staged, unstaged, untracked, rename
   const { exec, calls } = scripted(reply(STATUS));
   const status = await gitStatus(exec, { workspace: WORKSPACE });
 
-  assert.deepEqual(calls[0].command, ['git', '-C', WORKSPACE, 'status', '--porcelain=v1', '-z', '-b']);
+  assert.deepEqual(calls[0].command, ['git', '-C', WORKSPACE, 'status', '--porcelain=v1', '-z', '-b', '--untracked-files=all']);
   assert.equal(status.branch, 'feature');
   assert.equal(status.ahead, 2);
   assert.equal(status.behind, 1);
@@ -83,6 +83,20 @@ test('gitStatus reports a clean tree, unborn branches, and detached HEAD', async
   ).exec, { workspace: WORKSPACE });
   assert.equal(detached.branch, null);
   assert.deepEqual(detached.untracked, [{ path: 'loose.txt' }]);
+});
+
+test('an untracked diff preserves blank lines and newline markers within the normal UTF-8 limit', () => {
+  assert.deepEqual(addedFileDiff('new doc', { text: 'one\r\n\r\nthree' }), {
+    patch: '--- /dev/null\n+++ b/new doc\n@@ -0,0 +1,3 @@\n+one\n+\n+three\n\\ No newline at end of file\n',
+    truncated: false,
+  });
+  assert.equal(addedFileDiff('empty', { text: '' }).patch, '--- /dev/null\n+++ b/empty\n');
+  assert.match(addedFileDiff('one', { text: '\n' }).patch, /@@ -0,0 \+1,1 @@\n\+\n$/);
+  const long = addedFileDiff('unicode', { text: '汉字'.repeat(50000) });
+  assert.equal(long.truncated, true);
+  assert.ok(Buffer.byteLength(long.patch) <= 200000);
+  assert.equal(long.patch.includes('\ufffd'), false);
+  assert.throws(() => addedFileDiff('../outside', { text: '' }), { code: 'invalid_path' });
 });
 
 test('gitDiff builds safe argv, supports staged and path-less diffs, and truncates by bytes', async () => {

@@ -94,9 +94,11 @@ function historyItem(item, { maxText } = {}) {
       if (!text && image) text = '[image]';
       return text ? { id, kind: 'user', text: text.slice(0, messageLimit) } : null;
     }
+    case 'plan':
     case 'agentMessage': {
       if (typeof item.text !== 'string' || !item.text) return null;
-      return { id, kind: 'assistant', text: item.text.slice(0, messageLimit) };
+      return { id, kind: 'assistant', text: item.text.slice(0, messageLimit),
+        ...(item.type === 'plan' ? { proposedPlan: true } : {}) };
     }
     case 'reasoning': {
       const content = reasoningText(item.content);
@@ -174,7 +176,7 @@ function historyItem(item, { maxText } = {}) {
       return { id, kind: 'tool', name: ('subagent:' + kind).slice(0, MAX_TOOL_NAME), status: 'completed' };
     }
     default:
-      // plan, hookPrompt, functionCallOutput, sleep, enteredReviewMode, exitedReviewMode, ...
+      // hookPrompt, functionCallOutput, sleep, enteredReviewMode, exitedReviewMode, ...
       return null;
   }
 }

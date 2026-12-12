@@ -35,6 +35,7 @@ function createPanel(reply = () => success, options = {}) {
   if (options.settings) storage.set('dshcb:settings:v1', JSON.stringify(options.settings));
 
   const React = {
+    useMemo: callback => callback(),
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useState(initial) {
       const index = cursor++;
@@ -169,6 +170,11 @@ function createPanel(reply = () => success, options = {}) {
       effectCleanups.length = 0;
       hooks.length = 0;
     },
+    mountChild(child) {
+      this.unmount();
+      panel = child;
+      return render();
+    },
     dispose() { for (const cleanup of pluginCleanups) cleanup(); },
     delays: () => [...timers.values()].map(timer => timer.delay),
     flushTimers: () => {
@@ -181,6 +187,265 @@ function createPanel(reply = () => success, options = {}) {
     update: state => streams.at(-1).onmessage({ data: JSON.stringify(state) }),
   };
 }
+
+function queueFollowUp(panel, text) {
+  typeIntoComposer(panel.render(), text);
+  submitMessage(panel.render());
+}
+
+test('an unmounted chat drains each follow-up once and targets its original conversation', async () => {
+  const panel = createPanel();
+  const running = { ...connection, busy: true, turnId: 'turn-1' };
+  panel.update(running);
+  queueFollowUp(panel, 'First');
+  queueFollowUp(panel, 'Second');
+  panel.unmount();
+  panel.update(connection);
+  panel.update(connection);
+  await setImmediate();
+  const sends = () => panel.calls.filter(call => call.action === 'send').map(call => call.body);
+  const expected = { connectionId: connection.connectionId, threadId: connection.binding.threadId };
+  assert.deepEqual(sends(), [{ text: 'First', expected }]);
+  panel.update({ ...running, turnId: 'turn-2' });
+  panel.update(connection);
+  await setImmediate();
+  panel.render();
+  panel.update(connection);
+  await settle(panel);
+  assert.deepEqual(sends(), [{ text: 'First', expected }, { text: 'Second', expected }]);
+  assert.equal(byClass(panel.render(), 'dshcb-queue'), undefined);
+});
+
+test('a paused follow-up can be edited and reprioritized without overwriting a draft', async () => {
+  const panel = createPanel();
+  panel.update({ ...connection, busy: true });
+  queueFollowUp(panel, 'One');
+  queueFollowUp(panel, 'Two');
+  typeIntoComposer(panel.render(), 'Unsent draft');
+  byText(panel.render(), 'pauseQueue').props.onClick();
+  byAria(panel.render(), 'prioritize').props.onClick();
+  byAria(panel.render(), 'editQueued').props.onClick();
+  byAria(panel.render(), 'editQueued').props.onChange({ target: { value: 'Two edited' } });
+  byAria(panel.render(), 'save').props.onClick();
+  panel.update(connection);
+  const view = await settle(panel);
+  assert.equal(panel.requests.includes('send'), false);
+  byText(view, 'resumeQueue').props.onClick();
+  await settle(panel);
+  assert.equal(panel.calls.find(call => call.action === 'send').body.text, 'Two edited');
+  assert.equal(composerTextarea(panel.render()).props.value, 'Unsent draft');
+  assert.ok(containsText(byClass(panel.render(), 'dshcb-queue'), 'One'));
+});
+
+test('stopping a turn pauses subsequent work until the user resumes the queue', async () => {
+  const panel = createPanel();
+  panel.update({ ...connection, busy: true });
+  queueFollowUp(panel, 'Wait for confirmation');
+  byAria(panel.render(), 'stop').props.onClick();
+  panel.update(connection);
+  const view = await settle(panel);
+  assert.ok(panel.requests.includes('stop'));
+  assert.equal(panel.requests.includes('send'), false);
+  assert.ok(byText(view, 'resumeQueue'));
+});
+
+test('a queued text message can steer the active turn without being sent twice', async () => {
+  const panel = createPanel();
+  panel.update({ ...connection, busy: true, turnId: 'turn-1', capabilities: { steer: true } });
+  queueFollowUp(panel, 'Focus on tests');
+  byAria(panel.render(), 'steerNow').props.onClick();
+  await settle(panel);
+  panel.update(connection);
+  await settle(panel);
+  assert.deepEqual(panel.calls.filter(call => ['send', 'steer'].includes(call.action)), [{
+    action: 'steer', body: { text: 'Focus on tests', expected: {
+      connectionId: connection.connectionId, threadId: connection.binding.threadId, turnId: 'turn-1',
+    } },
+  }]);
+});
+
+test('a thread switch keeps pending follow-ups in the original conversation until explicitly resumed', async () => {
+  const panel = createPanel();
+  panel.update({ ...connection, busy: true });
+  queueFollowUp(panel, 'Private to this thread');
+  panel.update({ ...connection, binding: { ...connection.binding, threadId: 'thread-2' },
+    recentThreads: [{ id: connection.binding.threadId, title: 'Original thread' }] });
+  const view = await settle(panel);
+  assert.equal(panel.requests.includes('send'), false);
+  assert.equal(byClass(view, 'dshcb-queue'), undefined);
+  assert.ok(containsText(byClass(view, 'dshcb-paused-count'), '1'));
+  assert.equal(containsText(view, 'Private to this thread'), false);
+  for (const other of [{ alias: 'other' }, { workspace: '/different' }, { native: true }]) {
+    panel.update({ ...connection, binding: { ...connection.binding, ...other } });
+    assert.equal(byClass(panel.render(), 'dshcb-queue'), undefined);
+  }
+  panel.unmount();
+  panel.update(connection);
+  const original = await settle(panel);
+  assert.equal(panel.requests.includes('send'), false);
+  assert.ok(containsText(byClass(original, 'dshcb-queue'), 'Private to this thread'));
+  byText(original, 'resumeQueue').props.onClick();
+  await settle(panel);
+  assert.equal(panel.calls.find(call => call.action === 'send').body.expected.threadId, connection.binding.threadId);
+});
+
+test('a failed background turn notifies once without quoting the preceding response', () => {
+  const panel = createPanel(undefined, { settings: { notifications: true }, notification: { permission: 'granted' } });
+  panel.update({ ...connection, busy: true });
+  queueFollowUp(panel, 'Wait for success');
+  panel.unmount();
+  const failed = { ...connection, error: { code: 'turn_failed' },
+    items: [{ id: 'previous', kind: 'assistant', text: 'Earlier result' }, { id: 'u', kind: 'user', text: 'Next' }] };
+  panel.update(failed);
+  panel.update(failed);
+  assert.deepEqual(panel.notifications, [{ title: 'notificationFailed', body: 'attentionBody' }]);
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('uncertain delivery pauses the queue without replaying the message on the next idle event', async () => {
+  const panel = createPanel(action => {
+    if (action === 'send') throw new Error('response lost');
+    return success;
+  });
+  panel.update({ ...connection, busy: true });
+  queueFollowUp(panel, 'Sent once');
+  panel.update(connection);
+  await settle(panel);
+  panel.flushTimers();
+  panel.update(connection);
+  const view = await settle(panel);
+  assert.equal(panel.requests.filter(action => action === 'send').length, 1);
+  assert.ok(byText(view, 'resumeQueue'));
+  assert.ok(containsText(byClass(view, 'dshcb-queue'), 'Sent once'));
+});
+
+test('background approvals, input requests and completion each notify once after navigation', () => {
+  const panel = createPanel(undefined, { settings: { notifications: true }, notification: { permission: 'granted' } });
+  const running = { ...connection, busy: true };
+  panel.update(running);
+  panel.render();
+  panel.unmount();
+  for (const state of [
+    { ...running, items: [{ id: 'approve', kind: 'tool', status: 'approval', command: 'npm test' }] },
+    { ...running, inputRequest: { id: 'question' } },
+    { ...connection, items: [{ id: 'reply', kind: 'assistant', text: 'Done' }] },
+  ]) {
+    panel.update(state);
+    panel.update(state);
+  }
+  assert.deepEqual(panel.notifications.map(n => n.title), ['waiting', 'inputRequestTitle', 'notificationTitle']);
+  assert.equal(panel.notifications.at(-1).body, 'Done');
+});
+
+test('completed tools collapse together and leave the pending approval expanded', () => {
+  const panel = createPanel();
+  const tool = { kind: 'tool', name: 'native_command', status: 'completed', command: 'npm test' };
+  panel.update({ ...connection, busy: true, items: [
+    ...[1, 2, 3].map(i => ({ ...tool, id: 'action-' + i })),
+    { ...tool, id: 'approve', status: 'approval' },
+  ] });
+  const view = panel.render();
+  const group = byClass(view, 'dshcb-action-stack');
+  assert.equal(findAll(group, node => node.props?.className === 'dshcb-feed-item').length, 3);
+  const row = find(view, node => node.props?.item?.id === 'approve');
+  assert.equal(byClass(row.type(row.props), 'dshcb-tool-details').props.open, true);
+  assert.ok(byText(view, 'progressReview'));
+});
+
+test('the latest Codex patch shows per-file totals separately from working tree changes', () => {
+  const panel = createPanel();
+  const patch = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+new\n'
+    + 'diff --git a/b.js b/b.js\n--- /dev/null\n+++ b/b.js\n@@ -0,0 +1 @@\n+created\n';
+  panel.update({ ...connection, items: [{ id: 'reply', kind: 'assistant', text: 'Done' }],
+    diff: { turnId: 'turn-1', patch } });
+  const card = () => byClass(panel.render(), 'dshcb-turn-patch');
+  assert.ok(containsText(card(), '+2'));
+  assert.ok(containsText(card(), '−1'));
+  byClass(card(), 'dshcb-patch-row').props.onClick();
+  assert.ok(containsText(card(), 'a.js'));
+  find(card(), node => node.props?.title === 'b.js').props.onClick();
+  assert.ok(containsText(card(), 'created'));
+  assert.equal(containsText(card(), 'old'), false);
+  assert.equal(panel.requests.includes('changes'), false);
+});
+
+test('shortcut search filters by key or action without executing a command', () => {
+  const panel = createPanel();
+  panel.update(connection);
+  byAria(panel.render(), 'quickOpen').props.onClick();
+  byText(panel.render(), 'keyboardShortcuts').props.onClick();
+  const search = value => {
+    const input = find(panel.render(), node => node.type === 'input' && node.props.placeholder === 'shortcutSearch');
+    input.props.onChange({ target: { value } });
+    input.props.onKeyDown({ key: 'Enter', preventDefault() {} });
+    return byClass(panel.render(), 'dshcb-keys');
+  };
+  const shortcuts = search('ctrl+alt+a');
+  assert.ok(containsText(shortcuts, 'progressReview'));
+  assert.equal(containsText(shortcuts, 'pinToggle'), false);
+  assert.ok(containsText(search('pinToggle'), 'Ctrl+Alt+P'));
+  assert.equal(search('unmatched'), undefined);
+  assert.equal(panel.requests.includes('approve'), false);
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('approval shortcuts only decide the explicitly focused request and ignore composition or repetition', () => {
+  for (const key of ['Enter', 'Escape']) {
+    const panel = createPanel();
+    panel.update({ ...connection, busy: true, items: [
+      { id: 'pending', kind: 'tool', status: 'approval', name: 'native_command', command: 'npm test' },
+    ] });
+    const view = panel.render();
+    const row = find(view, node => node.props?.item?.id === 'pending');
+    const group = byClass(row.type(row.props), 'dshcb-decision');
+    const press = patch => group.props.onKeyDown({
+      key, currentTarget: group, target: group, preventDefault() {}, stopPropagation() {}, ...patch,
+    });
+    press({ nativeEvent: { isComposing: true } });
+    press({ repeat: true });
+    press({ ctrlKey: true });
+    press({ target: byClass(group, 'dshcb-reject') });
+    pressComposerKey(view, { key });
+    assert.equal(panel.requests.includes('approve'), false);
+    press({});
+    assert.deepEqual(panel.calls.at(-1), { action: 'approve', body: { id: 'pending', allow: key === 'Enter' } });
+  }
+});
+
+test('a changed SSH connection or failed turn requires explicit queue resumption', async () => {
+  for (const idle of [{ ...connection, connectionId: 'replacement' }, { ...connection, error: { code: 'turn_failed' } }]) {
+    const panel = createPanel();
+    panel.update({ ...connection, busy: true });
+    queueFollowUp(panel, 'First');
+    panel.update(idle);
+    panel.update(idle);
+    const view = await settle(panel);
+    assert.equal(panel.requests.includes('send'), false);
+    byText(view, 'resumeQueue').props.onClick();
+    await settle(panel);
+    assert.equal(panel.calls.find(call => call.action === 'send').body.expected.connectionId, idle.connectionId);
+  }
+});
+
+test('steering with a lost response and disconnected event stream never resends automatically', async () => {
+  const panel = createPanel(action => {
+    if (action === 'steer') throw new Error('response lost');
+    return success;
+  });
+  panel.update({ ...connection, busy: true, turnId: 'turn-1' });
+  byAria(panel.render(), 'followUpMode').props.onClick();
+  queueFollowUp(panel, 'Add this only once');
+  panel.streams[0].fail(false);
+  await settle(panel);
+  panel.update(connection);
+  const view = await settle(panel);
+  assert.deepEqual(panel.calls.find(call => call.action === 'steer').body.expected, {
+    connectionId: connection.connectionId, threadId: connection.binding.threadId, turnId: 'turn-1',
+  });
+  assert.equal(panel.requests.includes('send'), false);
+  assert.ok(byText(view, 'resumeQueue'));
+  assert.ok(containsText(byClass(view, 'dshcb-queue'), 'Add this only once'));
+});
 
 function find(tree, predicate) {
   if (Array.isArray(tree)) return tree.map(item => find(item, predicate)).find(Boolean);
@@ -258,6 +523,565 @@ function textFile(name, content, type = 'text/plain') {
 function binaryFile(name, bytes = '\u0000\u0001\u0002', type = 'application/octet-stream') {
   return { name, type, size: bytes.length, text: async () => bytes };
 }
+
+test('sidebar pinning, filtering and resuming a recent chat respect a running turn', () => {
+  const panel = createPanel();
+  const recent = { ...connection, recentThreads: [
+    { id: 'thread-1', title: 'Build preview' }, { id: 'thread-2', title: 'Fix the sidebar' },
+  ] };
+  panel.update(recent);
+  let view = panel.render();
+  byAria(view, 'pinChat').props.onClick();
+  panel.unmount();
+  view = panel.render();
+  assert.ok(containsText(byClass(view, 'dshcb-nav'), 'pinnedChats'));
+  assert.ok(byAria(view, 'unpinChat'));
+  panel.update({ ...recent, busy: true });
+  view = panel.render();
+  assert.equal(find(view, element => element.props?.title === 'Fix the sidebar').props.disabled, true);
+  panel.update(recent);
+  byAria(panel.render(), 'quickOpen').props.onClick();
+  view = panel.render();
+  const input = find(byClass(view, 'dshcb-quick'), node => node.type === 'input');
+  input.props.onChange({ target: { value: 'sidebar' } });
+  view = panel.render();
+  assert.equal(containsText(byClass(view, 'dshcb-quick'), 'Build preview'), false);
+  byText(byClass(view, 'dshcb-quick'), 'Fix the sidebar').props.onClick();
+  assert.deepEqual(panel.calls.at(-1), { action: 'resume', body: { threadId: 'thread-2' } });
+});
+
+test('prompt recall respects composition, draft contents and the current thread', () => {
+  const panel = createPanel();
+  panel.update({ ...connection, items: [
+    { id: 'old', kind: 'user', text: 'old prompt' },
+    { id: 'latest', kind: 'user', text: 'last prompt' },
+    { id: 'reply', kind: 'assistant', text: 'response' },
+  ] });
+  let view = panel.render();
+  pressComposerKey(view, { key: 'ArrowUp', nativeEvent: { isComposing: true } });
+  assert.equal(composerTextarea(panel.render()).props.value, '');
+  pressComposerKey(view, { key: 'ArrowUp' });
+  view = panel.render();
+  assert.equal(composerTextarea(view).props.value, 'last prompt');
+  typeIntoComposer(view, 'my draft');
+  pressComposerKey(panel.render(), { key: 'ArrowUp' });
+  assert.equal(composerTextarea(panel.render()).props.value, 'my draft');
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('plan mode requires support and the selected mode accompanies the next send', () => {
+  const panel = createPanel();
+  panel.update(connection);
+  assert.equal(byAria(panel.render(), 'planMode'), undefined);
+  panel.update({ ...connection, capabilities: { planMode: true, slash: ['plan'] } });
+  byAria(panel.render(), 'planMode').props.onClick();
+  typeIntoComposer(panel.render(), 'Design migration');
+  submitMessage(panel.render());
+  assert.deepEqual(panel.calls.at(-1), { action: 'send', body: { text: 'Design migration', mode: 'plan' } });
+});
+
+function patchSnapshot(patch = '@@ -3 +8 @@\n-old\n+new\n') {
+  return { ...connection, items: [{ id: 'reply', kind: 'assistant', text: 'Done' }],
+    diff: { turnId: 'turn-1', patch: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n' + patch } };
+}
+
+function editLineNote(panel, kind, value) {
+  const row = find(panel.render(), e => e.props?.['data-kind'] === kind);
+  byClass(row, 'dshcb-add-note').props.onClick();
+  const editor = () => find(panel.render(), e => e.type === 'textarea' && e.props.placeholder === 'notePlaceholder');
+  editor().props.onChange({ target: { value } });
+  return options => editor().props.onKeyDown({ preventDefault() {}, stopPropagation() {}, ...options });
+}
+
+test('review notes preserve both sides and the existing draft until explicitly added together', () => {
+  const panel = createPanel();
+  panel.update(patchSnapshot());
+  typeIntoComposer(panel.render(), 'Look at this');
+  byClass(panel.render(), 'dshcb-patch-row').props.onClick();
+  const key = editLineNote(panel, 'removed', 'Keep the fallback');
+  key({ key: 'Enter', metaKey: true, nativeEvent: { isComposing: true } });
+  assert.ok(byText(panel.render(), 'saveReviewNote'));
+  key({ key: 'Enter', metaKey: true });
+  editLineNote(panel, 'added', 'Check nulls');
+  byText(panel.render(), 'saveReviewNote').props.onClick();
+  assert.equal(composerTextarea(panel.render()).props.value, 'Look at this');
+  assert.ok(!JSON.stringify([...panel.storage]).includes('Check nulls'));
+  byAria(panel.render(), 'reviewNotes').props.onClick();
+  const modal = byClass(panel.render(), 'dshcb-notes-overlay');
+  assert.ok(containsText(modal, 'Keep the fallback'));
+  assert.ok(containsText(modal, 'Check nulls'));
+  byText(modal, 'notesToDraft').props.onClick();
+  const prompt = composerTextarea(panel.render()).props.value;
+  assert.match(prompt, /^Look at this\n\nnotesPrompt\n\n1\. a\.js:3 · recentPatch · lineBefore\n> old\nKeep the fallback/);
+  assert.match(prompt, /2\. a\.js:8 · recentPatch · lineAfter\n> new\nCheck nulls$/);
+  assert.equal(byAria(panel.render(), 'reviewNotes'), undefined);
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('unfinished reviews survive remount, remain private to the thread and keep earlier excerpts', async () => {
+  const panel = createPanel();
+  panel.update(patchSnapshot());
+  byClass(panel.render(), 'dshcb-patch-row').props.onClick();
+  editLineNote(panel, 'added', 'My local note');
+  panel.unmount();
+  panel.render();
+  panel.update({ ...connection, binding: { ...connection.binding, threadId: 'other' } });
+  assert.equal(byAria(await settle(panel), 'reviewNotes'), undefined);
+  panel.update({ ...connection, binding: { ...connection.binding, workspace: '/other' } });
+  assert.equal(byAria(await settle(panel), 'reviewNotes'), undefined);
+  panel.update(patchSnapshot('@@ -3 +8 @@\n-old\n+revised\n'));
+  byAria(await settle(panel), 'reviewNotes').props.onClick();
+  const modal = () => byClass(panel.render(), 'dshcb-notes-overlay');
+  assert.equal(composerTextarea(modal()).props.value, 'My local note');
+  assert.equal(byText(modal(), 'notesToDraft').props.disabled, true);
+  assert.ok(containsText(modal(), 'earlierRevision'));
+  byText(modal(), 'saveReviewNote').props.onClick();
+  byText(modal(), 'noteToDraft').props.onClick();
+  assert.match(composerTextarea(panel.render()).props.value, /earlierRevision\n> new\nMy local note$/);
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('review editing can be cancelled and a full composer never drops a comment', () => {
+  const panel = createPanel();
+  panel.update(patchSnapshot());
+  typeIntoComposer(panel.render(), 'x'.repeat(11998));
+  byClass(panel.render(), 'dshcb-patch-row').props.onClick();
+  editLineNote(panel, 'added', 'A keeper')({ key: 'Enter', ctrlKey: true });
+  editLineNote(panel, 'added', 'Discard')({ key: 'Escape' });
+  editLineNote(panel, 'removed', 'Temporary')({ key: 'Escape' });
+  byAria(panel.render(), 'reviewNotes').props.onClick();
+  const modal = byClass(panel.render(), 'dshcb-notes-overlay');
+  assert.ok(containsText(modal, 'A keeper'));
+  assert.ok(containsText(modal, 'noteLong'));
+  assert.equal(byText(modal, 'notesToDraft').props.disabled, true);
+  assert.equal(byText(modal, 'noteToDraft').props.disabled, true);
+  byAria(modal, 'removeReviewNote').props.onClick();
+  assert.equal(byAria(panel.render(), 'reviewNotes'), undefined);
+  assert.equal(composerTextarea(panel.render()).props.value.length, 11998);
+});
+
+test('review layout pairs replacements, folds hunks, and marks only the viewed revision', () => {
+  const panel = createPanel();
+  panel.update(patchSnapshot('@@ -3,2 +8,3 @@\n-old\n+new\n+extra\n same\n@@ -9 +15 @@\n-last\n+next\n'));
+  byClass(panel.render(), 'dshcb-patch-row').props.onClick();
+  const aria = key => byAria(panel.render(), key);
+  aria('markViewed').props.onClick();
+  const wrapped = aria('wrapDiff').props['aria-pressed'];
+  aria('wrapDiff').props.onClick();
+  aria('splitDiff').props.onClick();
+  assert.equal(aria('wrapDiff').props['aria-pressed'], !wrapped);
+  assert.ok(aria('unmarkViewed'));
+  const pair = byClass(panel.render(), 'dshcb-diff-pair');
+  assert.ok(containsText(pair, '-old') && containsText(pair, '+new'));
+  assert.ok(byClass(panel.render(), 'dshcb-diff-blank'));
+  byClass(panel.render(), 'dshcb-hunk').props.onClick();
+  const patch = byClass(panel.render(), 'dshcb-patch');
+  assert.equal(containsText(patch, '+new'), false);
+  assert.ok(containsText(patch, '+next'));
+  panel.update(patchSnapshot());
+  assert.ok(aria('markViewed'));
+  assert.ok(containsText(byClass(panel.render(), 'dshcb-patch'), '+new'));
+  panel.unmount();
+  panel.render();
+  byClass(panel.render(), 'dshcb-patch-row').props.onClick();
+  assert.ok(aria('unifiedDiff'));
+  assert.equal(aria('wrapDiff').props['aria-pressed'], !wrapped);
+});
+
+test('untracked previews refresh in place and keep comments when the file leaves its group', async () => {
+  let text = 'first';
+  const panel = createPanel((action, body) => action !== 'changes' ? success : body.op === 'status'
+    ? jsonResponse({ status: { branch: 'main', untracked: text ? [{ path: 'src/new.ts' }] : [] } })
+    : jsonResponse({ diff: { patch: '@@ -0,0 +1 @@\n+' + text + '\n' } }));
+  const state = { ...connection, capabilities: { changes: true } };
+  panel.update(state);
+  byClass(await settle(panel), 'dshcb-changes-btn').props.onClick();
+  byClass(await settle(panel), 'dshcb-change-row').props.onClick();
+  let view = await settle(panel);
+  assert.deepEqual(panel.calls.filter(c => c.action === 'changes').at(-1).body, {
+    op: 'diff', path: 'src/new.ts', staged: false, untracked: true,
+    expected: { connectionId: connection.connectionId, threadId: connection.binding.threadId },
+  });
+  assert.equal(byText(view, 'revert'), undefined);
+  byAria(view, 'markViewed').props.onClick();
+  editLineNote(panel, 'added', 'Check the default')({ key: 'Enter', ctrlKey: true });
+  text = 'updated';
+  byAria(panel.render(), 'changesRefresh').props.onClick();
+  view = await settle(panel, 2);
+  assert.ok(containsText(byClass(view, 'dshcb-patch'), '+updated'));
+  assert.ok(byAria(view, 'markViewed'));
+  assert.equal(byClass(view, 'dshcb-note-card'), undefined);
+  assert.ok(byClass(view, 'dshcb-file-note-count'));
+  text = '';
+  panel.update({ ...state, busy: true });
+  panel.render();
+  panel.update(state);
+  view = await settle(panel, 2);
+  assert.equal(byClass(view, 'dshcb-patch'), undefined);
+  byAria(view, 'reviewNotes').props.onClick();
+  const modal = byClass(panel.render(), 'dshcb-notes-overlay');
+  assert.ok(containsText(modal, 'earlierRevision'));
+  assert.ok(containsText(modal, 'first'));
+  assert.equal(panel.calls.some(c => c.action === 'send' || c.body.op === 'stage'), false);
+});
+
+test('a delayed refresh cannot reopen a previous selection or leak a diff into another thread', async () => {
+  let waitStatus = false;
+  let resolveStatus;
+  let resolveDiff;
+  const status = { unstaged: [{ path: 'a.js' }, { path: 'b.js' }] };
+  const panel = createPanel((action, body) => {
+    if (action !== 'changes') return success;
+    if (body.op === 'status') return waitStatus ? new Promise(resolve => { resolveStatus = resolve; }) : jsonResponse({ status });
+    if (body.path === 'b.js') return new Promise(resolve => { resolveDiff = resolve; });
+    return jsonResponse({ diff: { patch: '@@ -1 +1 @@\n-a\n+b\n' } });
+  });
+  const state = { ...connection, capabilities: { changes: true } };
+  panel.update(state);
+  byClass(await settle(panel), 'dshcb-changes-btn').props.onClick();
+  byClass(await settle(panel), 'dshcb-change-row').props.onClick();
+  const view = await settle(panel);
+  waitStatus = true;
+  byAria(view, 'changesRefresh').props.onClick();
+  find(panel.render(), n => n.props?.className === 'dshcb-change-row' && containsText(n, 'b.js')).props.onClick();
+  waitStatus = false;
+  resolveStatus(jsonResponse({ status }));
+  await settle(panel);
+  assert.deepEqual(panel.calls.filter(c => c.body.op === 'diff').map(c => c.body.path), ['a.js', 'b.js']);
+  panel.update({ ...state, binding: { ...state.binding, threadId: 'next' } });
+  await settle(panel);
+  resolveDiff(jsonResponse({ diff: { patch: '@@ -1 +1 @@\n+previous-thread' } }));
+  byClass(await settle(panel), 'dshcb-changes-btn').props.onClick();
+  assert.equal(byClass(await settle(panel), 'dshcb-patch'), undefined);
+});
+
+test('long patches reveal later lines on demand with their original line numbers', () => {
+  const panel = createPanel();
+  panel.update(patchSnapshot('@@ -0,0 +1,510 @@\n' + '+line\n'.repeat(509) + '+last\n'));
+  byClass(panel.render(), 'dshcb-patch-row').props.onClick();
+  assert.equal(containsText(byClass(panel.render(), 'dshcb-patch'), '+last'), false);
+  byText(byClass(panel.render(), 'dshcb-patch'), 'loadMore').props.onClick();
+  const last = byAria(panel.render(), 'addReviewNote a.js:510 lineAfter');
+  assert.ok(last);
+  last.props.onClick();
+  assert.ok(byClass(panel.render(), 'dshcb-note-card'));
+});
+
+test('the drawer offers a scoped Codex review without consuming a slash-prefixed draft', async () => {
+  const panel = createPanel(action => action === 'changes' ? jsonResponse({ status: { branch: 'feature' } })
+    : action === 'branches' ? jsonResponse({ branches: [{ name: 'main' }, { name: 'feature', current: true }] }) : success);
+  panel.update({ ...connection, capabilities: { changes: true, slash: ['review'] } });
+  typeIntoComposer(await settle(panel), '/keep this unfinished');
+  byClass(panel.render(), 'dshcb-changes-btn').props.onClick();
+  byText(await settle(panel), 'commandReview').props.onClick();
+  assert.ok(containsText(panel.render(), 'reviewDesktop'));
+  byAria(panel.render(), 'reviewTarget').props.onChange({ target: { value: 'sha' } });
+  byAria(panel.render(), 'reviewSha').props.onChange({ target: { value: 'HEAD' } });
+  assert.equal(byText(panel.render(), 'reviewStart').props.disabled, true);
+  assert.ok(containsText(panel.render(), 'reviewInvalid'));
+  panel.escape();
+  assert.ok(byText(panel.render(), 'commandReview'));
+  byText(panel.render(), 'commandReview').props.onClick();
+  byAria(panel.render(), 'reviewTarget').props.onChange({ target: { value: 'branch' } });
+  const list = find(await settle(panel), e => e.type === 'datalist' && e.props.id === 'dshcb-review-branches');
+  assert.deepEqual(findAll(list, e => e.type === 'option').map(e => e.props.value), ['main']);
+  assert.equal(byText(panel.render(), 'reviewStart').props.disabled, true);
+  byAria(panel.render(), 'reviewRef').props.onChange({ target: { value: 'main' } });
+  assert.equal(panel.requests.includes('review'), false);
+  byText(panel.render(), 'reviewStart').props.onClick();
+  const view = await settle(panel);
+  assert.equal(byClass(view, 'dshcb-review-pane'), undefined);
+  assert.equal(composerTextarea(view).props.value, '/keep this unfinished');
+  assert.deepEqual(panel.calls.filter(c => c.action === 'review').map(c => c.body), [
+    { branch: 'main', expected: { connectionId: connection.connectionId, threadId: connection.binding.threadId } },
+  ]);
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('a failed review keeps the selected revision open and blocks submission during a running turn', async () => {
+  const state = { ...connection, capabilities: { changes: true, slash: ['review'] } };
+  const panel = createPanel(action => action === 'changes' ? jsonResponse({ status: { branch: 'main' } })
+    : action === 'review' ? jsonResponse({ code: 'review_failed' }, false) : success);
+  panel.update(state);
+  byClass(await settle(panel), 'dshcb-changes-btn').props.onClick();
+  byText(await settle(panel), 'commandReview').props.onClick();
+  byAria(panel.render(), 'reviewTarget').props.onChange({ target: { value: 'sha' } });
+  byAria(panel.render(), 'reviewSha').props.onChange({ target: { value: 'deadbee' } });
+  byText(panel.render(), 'reviewStart').props.onClick();
+  const view = await settle(panel);
+  assert.equal(panel.calls.find(c => c.action === 'review').body.sha, 'deadbee');
+  assert.equal(byAria(view, 'reviewSha').props.value, 'deadbee');
+  assert.ok(byClass(byClass(view, 'dshcb-drawer'), 'dshcb-error'));
+  panel.update({ ...state, busy: true });
+  assert.equal(byText(panel.render(), 'reviewStart').props.disabled, true);
+});
+
+test('quoted UTF-8 paths stay selected as a live turn adds files ahead of them', () => {
+  const panel = createPanel();
+  const state = patchSnapshot();
+  const file = '\\344\\270\\255\\346\\226\\207 file.ts';
+  const patch = 'diff --git "a/' + file + '" "b/' + file + '"\n--- "a/' + file + '"\n+++ "b/' + file
+    + '"\n@@ -1 +1 @@\n-old\n+second\n';
+  panel.update({ ...state, diff: { ...state.diff, patch } });
+  byClass(panel.render(), 'dshcb-patch-row').props.onClick();
+  assert.ok(byAria(panel.render(), 'addReviewNote 中文 file.ts:1 lineAfter'));
+  panel.update({ ...state, diff: { ...state.diff, patch: state.diff.patch + patch } });
+  assert.ok(containsText(byClass(panel.render(), 'dshcb-patch'), '+second'));
+  editLineNote(panel, 'added', '保留中文')({ key: 'Enter', ctrlKey: true });
+  byAria(panel.render(), 'reviewNotes').props.onClick();
+  byText(panel.render(), 'notesToDraft').props.onClick();
+  assert.match(composerTextarea(panel.render()).props.value, /中文 file\.ts:1.*\n> second\n保留中文/);
+});
+
+test('filtering and stepping through changes separates the index and worktree for the same path', async () => {
+  const status = { staged: [{ path: 'src/a.ts' }], unstaged: [{ path: 'src/a.ts' }], untracked: [{ path: 'docs/file.md' }] };
+  const panel = createPanel((action, body) => action !== 'changes' ? success : body.op === 'status'
+    ? jsonResponse({ status }) : jsonResponse({ diff: { patch: '@@ -0,0 +1 @@\n+' + (body.staged ? 'index' : 'working') } }));
+  panel.update({ ...connection, capabilities: { changes: true } });
+  byClass(await settle(panel), 'dshcb-changes-btn').props.onClick();
+  await settle(panel);
+  const filter = () => byAria(panel.render(), 'filterChanges');
+  filter().props.onChange({ target: { value: 'missing' } });
+  assert.ok(containsText(panel.render(), 'noChangesMatch'));
+  filter().props.onChange({ target: { value: 'SRC/' } });
+  filter().props.onKeyDown({ key: 'Enter', preventDefault() {} });
+  assert.ok(containsText(byClass(await settle(panel), 'dshcb-patch'), '+index'));
+  byAria(panel.render(), 'markViewed').props.onClick();
+  byAria(panel.render(), 'nextChange').props.onClick();
+  const view = await settle(panel);
+  assert.ok(containsText(byClass(view, 'dshcb-patch'), '+working'));
+  assert.ok(byAria(view, 'markViewed'));
+  assert.equal(byAria(view, 'nextChange').props.disabled, true);
+  byAria(view, 'previousChange').props.onClick();
+  assert.ok(byAria(await settle(panel), 'unmarkViewed'));
+  filter().props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.equal(filter().props.value, '');
+  assert.ok(containsText(byClass(panel.render(), 'dshcb-change-list'), 'docs/file.md'));
+});
+
+test('selecting a diff line appends context without sending or discarding the draft', async () => {
+  const panel = createPanel((action, body) => action !== 'changes' ? success : body.op === 'status'
+    ? jsonResponse({ status: { branch: 'main', unstaged: [{ path: 'a.js', status: 'M' }] } })
+    : jsonResponse({ diff: { patch: '@@ -3,2 +8,2 @@\n-old\n+new\n same' } }));
+  panel.update({ ...connection, capabilities: { changes: true } });
+  let view = await settle(panel);
+  typeIntoComposer(view, 'Review this');
+  byClass(view, 'dshcb-changes-btn').props.onClick();
+  view = await settle(panel);
+  byClass(view, 'dshcb-change-row').props.onClick();
+  view = await settle(panel);
+  const added = find(view, e => e.props?.['data-kind'] === 'added');
+  byClass(added, 'dshcb-gutter').props.onClick();
+  assert.match(composerTextarea(panel.render()).props.value, /Review this[\s\S]*a\.js:8[\s\S]*new/);
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('project file search inserts a quoted path in the draft without sending', async () => {
+  const panel = createPanel(action => action === 'mentions'
+    ? jsonResponse({ entries: [{ kind: 'file', path: 'src/my file.js' }] }) : success);
+  panel.update(connection);
+  let view = panel.render();
+  typeIntoComposer(view, 'Inspect');
+  byAria(view, 'quickOpen').props.onClick();
+  view = panel.render();
+  byText(byClass(view, 'dshcb-quick'), 'projectFiles').props.onClick();
+  panel.render();
+  panel.flushTimers();
+  view = await settle(panel);
+  assert.equal(panel.calls.find(call => call.action === 'mentions').body.localOnly, true);
+  byText(byClass(view, 'dshcb-quick'), 'src/my file.js').props.onClick();
+  assert.ok(composerTextarea(panel.render()).props.value.includes('@"src/my file.js"'));
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+const projectChat = { ...connection, capabilities: { projectFiles: true }, items: [
+  { id: 'answer', kind: 'assistant', text: '[Review](/project/src/my%20file.js#L2-L4) '
+    + '[Outside](/project-copy/other.txt) [Parent](../notes) [Web](https://example.com/docs) '
+    + '[Unrecognized](data:raw) [Encoded](%2E%2E/private) `src/main.js:77:2`' },
+] };
+
+function projectLinks(view) {
+  const row = find(view, node => node.props?.item?.id === 'answer');
+  const rendered = row.type(row.props);
+  return findAll(rendered, node => node.props.className === 'dshcb-source-link');
+}
+
+test('workspace links open on demand, honor root boundaries, and keep tabs scoped to the chat', () => {
+  const panel = createPanel();
+  panel.update({ ...projectChat, capabilities: {} });
+  assert.equal(byClass(panel.render(), 'dshcb-tree-btn'), undefined);
+  assert.equal(projectLinks(panel.render()).length, 0);
+  panel.update(projectChat);
+  typeIntoComposer(panel.render(), 'Keep this');
+  const links = projectLinks(panel.render());
+  assert.equal(links.length, 2);
+  assert.equal(links[0].props.title, 'src/my file.js:2');
+  assert.equal(links[1].props.title, 'src/main.js:77');
+  assert.equal(panel.requests.includes('project'), false);
+  links[0].props.onClick();
+  let view = panel.render();
+  const file = find(view, node => node.type?.name === 'ProjectFile');
+  assert.equal(file.props.target.line, 2);
+  assert.equal(file.props.target.end, 4);
+  byText(view, 'addFileRef').props.onClick();
+  assert.equal(composerTextarea(panel.render()).props.value, 'Keep this\n\n@"src/my file.js" ');
+  links[1].props.onClick();
+  view = panel.render();
+  assert.ok(containsText(byClass(view, 'dshcb-file-tabs'), 'main.js'));
+  byAria(view, 'closeFile src/main.js').props.onClick();
+  assert.equal(find(panel.render(), node => node.type?.name === 'ProjectFile').props.target.path, 'src/my file.js');
+  panel.update({ ...projectChat, binding: { ...connection.binding, threadId: 'other' } });
+  assert.equal(byClass(panel.render(), 'dshcb-files-pane'), undefined);
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('file tree loads a folder only on expansion and scopes reads to the intended workspace', async () => {
+  const panel = createPanel((action, body) => action === 'project'
+    ? jsonResponse({ entries: body.path === '.' ? [{ name: 'app', type: 'file' }, { name: 'src', type: 'directory' }]
+      : [{ name: 'main.js', type: 'file' }] }) : success);
+  panel.update(projectChat);
+  byClass(panel.render(), 'dshcb-tree-btn').props.onClick();
+  const tree = find(panel.render(), node => node.type?.name === 'ProjectDirectory');
+  panel.mountChild(tree);
+  const view = await settle(panel);
+  const first = byClass(view, 'dshcb-tree-row');
+  assert.equal(first.props.title, 'src');
+  assert.equal(panel.requests.filter(action => action === 'project').length, 1);
+  first.props.onClick();
+  const nested = find(panel.render(), node => node.type?.name === 'ProjectDirectory');
+  panel.mountChild(nested);
+  assert.equal(byClass(await settle(panel), 'dshcb-tree-row').props.title, 'src/main.js');
+  assert.deepEqual(panel.calls.at(-1).body, {
+    op: 'list', path: 'src', offset: 0, expected: { connectionId: connection.connectionId, threadId: connection.binding.threadId },
+  });
+});
+
+test('line previews render a small window, allow reverse range selection and only quote explicit selections', async () => {
+  const content = Array.from({ length: 5000 }, (_, i) => 'value ' + (i + 1)).join('\r\n');
+  const panel = createPanel(action => action === 'project' ? jsonResponse({ text: content, truncated: true }) : success);
+  panel.update(projectChat);
+  projectLinks(panel.render())[0].props.onClick();
+  const file = find(panel.render(), node => node.type?.name === 'ProjectFile');
+  panel.mountChild(file);
+  const source = await settle(panel);
+  const quotes = [];
+  const view = panel.mountChild({ ...source, props: { ...source.props, insert: text => quotes.push(text) } });
+  const rows = view => findAll(view, node => node.props.className === 'dshcb-source-row');
+  assert.ok(rows(view).length < 300);
+  assert.ok(containsText(view, 'previewClipped'));
+  assert.equal(rows(view).filter(row => row.props['data-selected']).length, 3);
+  byText(view, 'insertLines').props.onClick();
+  assert.deepEqual(quotes, ['@"src/my file.js":2-4\nvalue 2\nvalue 3\nvalue 4']);
+  byClass(view, 'dshcb-source-lines').props.onScroll({ currentTarget: { scrollTop: 22 * 4500 } });
+  const line = n => find(panel.render(), node => node.type === 'button' && node.children.includes(String(n)));
+  line(4503).props.onClick({});
+  line(4501).props.onClick({ shiftKey: true });
+  byText(panel.render(), 'insertLines').props.onClick();
+  assert.equal(quotes.at(-1), '@"src/my file.js":4501-4503\nvalue 4501\nvalue 4502\nvalue 4503');
+  const go = value => {
+    byAria(panel.render(), 'goToLine').props.onChange({ target: { value } });
+    byAria(panel.render(), 'goToLine').props.onKeyDown({ key: 'Enter', preventDefault() {} });
+  };
+  go('5001');
+  assert.ok(containsText(panel.render(), 'noLine'));
+  go('4508');
+  assert.ok(line(4508).props['aria-pressed']);
+  byClass(panel.render(), 'dshcb-source-lines').props.onKeyDown({
+    key: 'ArrowDown', shiftKey: true, currentTarget: { scrollTop: 22 * 4500, clientHeight: 600 }, preventDefault() {},
+  });
+  assert.equal(rows(panel.render()).filter(row => row.props['data-selected']).length, 2);
+  assert.ok(line(4509).props['aria-pressed']);
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('manual refresh and turn completion recheck the open document without switching tabs', () => {
+  const panel = createPanel();
+  panel.update(projectChat);
+  projectLinks(panel.render())[0].props.onClick();
+  const current = () => find(panel.render(), node => node.type?.name === 'ProjectFile').props;
+  assert.equal(current().revision, 0);
+  panel.update({ ...projectChat, busy: true });
+  assert.equal(current().revision, 0);
+  panel.update(projectChat);
+  panel.render();
+  assert.equal(current().revision, 1);
+  assert.equal(current().target.path, 'src/my file.js');
+  byAria(byClass(panel.render(), 'dshcb-project-head'), 'refresh').props.onClick();
+  assert.equal(current().revision, 2);
+  panel.escape();
+  assert.equal(byClass(panel.render(), 'dshcb-files-pane'), undefined);
+});
+
+test('quick file search accepts workspace locations and preserves the requested line range', async () => {
+  for (const query of ['/project/src/main.js:42-45', 'src/main.js#L42-L45', 'src/main.js:42:8']) {
+    const panel = createPanel(action => action === 'mentions'
+      ? jsonResponse({ entries: [{ kind: 'file', path: 'src/main.js' }] }) : success);
+    panel.update(projectChat);
+    byAria(panel.render(), 'quickOpen').props.onClick();
+    byText(panel.render(), 'projectFiles').props.onClick();
+    const search = () => find(byClass(panel.render(), 'dshcb-quick'), node => node.type === 'input');
+    search().props.onChange({ target: { value: query } });
+    panel.render();
+    panel.flushTimers();
+    await settle(panel);
+    assert.equal(panel.calls.find(call => call.action === 'mentions').body.query, 'src/main.js');
+    search().props.onKeyDown({ key: 'Enter', altKey: true, preventDefault() {} });
+    const file = find(panel.render(), node => node.type?.name === 'ProjectFile');
+    assert.equal(file.props.target.line, 42);
+    assert.equal(file.props.target.end, query.endsWith(':8') ? 42 : 45);
+    assert.equal(panel.requests.includes('send'), false);
+  }
+});
+
+test('Alt+Enter previews the search result without changing a draft and handles binary files', async () => {
+  const panel = createPanel(action => action === 'mentions'
+    ? jsonResponse({ entries: [{ kind: 'file', path: 'icon.png' }] })
+    : action === 'project' ? jsonResponse({ code: 'invalid_text' }, false) : success);
+  panel.update(projectChat);
+  typeIntoComposer(panel.render(), 'My draft');
+  byAria(panel.render(), 'quickOpen').props.onClick();
+  byText(panel.render(), 'projectFiles').props.onClick();
+  panel.render();
+  panel.flushTimers();
+  const view = await settle(panel);
+  const search = find(byClass(view, 'dshcb-quick'), node => node.type === 'input');
+  search.props.onKeyDown({ key: 'Enter', altKey: true, preventDefault() {} });
+  assert.equal(composerTextarea(panel.render()).props.value, 'My draft');
+  assert.equal(byClass(panel.render(), 'dshcb-quick'), undefined);
+  panel.mountChild(find(panel.render(), node => node.type?.name === 'ProjectFile'));
+  assert.ok(containsText(await settle(panel), 'previewBinary'));
+  assert.equal(panel.calls.at(-1).body.path, 'icon.png');
+  assert.equal(panel.requests.includes('send'), false);
+});
+
+test('assistant tables preserve inline code, escaped pipes and alignment', () => {
+  const panel = createPanel();
+  panel.update({ ...connection, items: [{ id: 'table', kind: 'assistant',
+    text: 'Status\n| Label | Value |\n| --- | ---: |\n| A\\|B | `a|b` |' }] });
+  const row = find(panel.render(), entry => entry.props?.item?.id === 'table');
+  const table = byClass(row.type(row.props), 'dshcb-table');
+  const cells = findAll(table, entry => entry.type === 'td');
+  assert.equal(cells.length, 2);
+  assert.ok(containsText(cells[0], 'A|B'));
+  assert.ok(containsText(cells[1], 'a|b'));
+  assert.equal(cells[1].props.style.textAlign, 'right');
+});
+
+test('a previous project cannot overwrite the current changes badge', async () => {
+  let resolveOld;
+  const panel = createPanel(action => {
+    if (action !== 'changes') return success;
+    if (!resolveOld) return new Promise(resolve => { resolveOld = resolve; });
+    return jsonResponse({ status: { branch: 'current-project' } });
+  });
+  panel.update({ ...connection, capabilities: { changes: true } });
+  panel.render();
+  panel.update({ ...connection, connectionId: 'other', capabilities: { changes: true } });
+  await settle(panel);
+  resolveOld(jsonResponse({ status: { branch: 'old-project' } }));
+  const view = await settle(panel);
+  assert.ok(containsText(byClass(view, 'dshcb-changes-btn'), 'current-project'));
+});
 
 test('remount immediately shows updates received while the panel was away', () => {
   const panel = createPanel();

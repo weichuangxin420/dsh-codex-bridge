@@ -130,7 +130,7 @@ test('maps extended App Server item types for history replay', () => {
       { type: 'subAgentActivity', id: 'activity', kind: 'completed', agentPath: 'root/child',
         agentThreadId: 'thread-2' },
       { type: 'webSearch', id: 'search', query: 'app-server protocol' },
-      { type: 'plan', id: 'plan', text: 'ignored' },
+      { type: 'plan', id: 'plan', text: 'Review the migration' },
       { type: 'hookPrompt', id: 'hook', fragments: [] },
       { type: 'functionCallOutput', id: 'call', name: 'local_read_file', output: 'ignored' },
       { type: 'sleep', id: 'sleep', durationMs: 100 },
@@ -140,8 +140,9 @@ test('maps extended App Server item types for history replay', () => {
   }]);
   assert.equal(truncated, false);
   assert.deepEqual(items.map(item => item.kind), [
-    'user', 'user', 'tool', 'tool', 'tool', 'image', 'image', 'notice', 'tool', 'tool', 'tool',
+    'user', 'user', 'tool', 'tool', 'tool', 'image', 'image', 'notice', 'tool', 'tool', 'tool', 'assistant',
   ]);
+  assert.deepEqual(items.at(-1), { id: 'plan', kind: 'assistant', text: 'Review the migration', proposedPlan: true });
   const [imagePrompt, mixedPrompt, patch, mcpOk, mcpFail, view, generated, compact, collab, activity, search] = items;
   assert.equal(imagePrompt.text, '[image]');
   assert.equal(mixedPrompt.text, 'Look: ');

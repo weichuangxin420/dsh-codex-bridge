@@ -3,6 +3,7 @@ import { CodexBridge } from './bridge.js';
 import { BridgeError, describe, isRecord } from './errors.js';
 import { createLocalTools } from './local-tools.js';
 import { openNativeExecutor } from './native-server.js';
+import { createSessionService } from './sessions.js';
 import { connectSsh, connectNativeSsh } from './rpc.js';
 import { BridgeStore } from './store.js';
 
@@ -76,9 +77,10 @@ async function action(bridge, actionName, request) {
       case 'delete': result = await bridge.threadAction({ ...body, action: 'delete' }); break;
       case 'mcp': result = { servers: await bridge.mcpServers() }; break;
       case 'mentions': result = await bridge.mentionEntries(body); break;
+      case 'project': result = await bridge.projectEntry(body, request.signal); break;
       case 'directories': result = await bridge.listDirectories(body); break;
-      case 'send': result = await bridge.send(body.text, body.images, body.files); break;
-      case 'steer': result = await bridge.steer(body.text); break;
+      case 'send': result = await bridge.send(body.text, body.images, body.files, body.mode, body.expected); break;
+      case 'steer': result = await bridge.steer(body.text, body.expected); break;
       case 'review': result = await bridge.review(body); break;
       case 'goal': result = await bridge.goal(body); break;
       case 'answer': result = bridge.answer(body); break;
@@ -173,9 +175,8 @@ export async function runLocalShell(shell, { command, workdir, root, write, sign
 export async function apply(ctx) {
   const store = new BridgeStore(path.join(ctx.profileContext.dir, 'dsh-codex-bridge'));
   const prepare = createLocalTools({ run: options => runLocalShell(ctx.shell, options) });
-  const bridge = new CodexBridge({
-    store,
-    saved: await store.load(),
+  const createBridge = options => new CodexBridge({
+    ...options,
     subprocess: ctx.subprocess,
     runShell: options => runLocalShell(ctx.shell, options),
     connect: (alias, root, signal, callbacks) => connectSsh(ctx.subprocess, alias, root, signal, callbacks),
@@ -196,10 +197,18 @@ export async function apply(ctx) {
     },
     prepare,
   });
+  const bridge = createBridge({ store, saved: await store.load() });
+  const sessions = createSessionService({
+    directory: path.join(store.directory, 'orac'),
+    snapshot: () => bridge.snapshot(),
+    subscribe: fn => bridge.subscribe(fn),
+    createBridge,
+  });
+  ctx.provide('codexBridgeSessions', sessions);
   const lifetime = new AbortController();
   ctx.effect(() => () => {
     lifetime.abort();
-    return bridge.dispose();
+    return Promise.all([bridge.dispose(), sessions.dispose()]);
   });
   ctx.effect(() => ctx.connection.fetch.register({
     path: BASE + '/events', methods: ['GET'], requestBody: 'buffered',
@@ -207,7 +216,7 @@ export async function apply(ctx) {
   }));
   for (const key of ['connect', 'disconnect', 'send', 'steer', 'review', 'goal', 'answer', 'changes', 'worktrees', 'branches',
     'stop', 'approve', 'refresh', 'threads', 'resume', 'new', 'model', 'forget',
-    'probe', 'prefs', 'compact', 'fork', 'thread', 'archive', 'unarchive', 'rename', 'delete', 'mcp', 'mentions', 'directories']) {
+    'probe', 'prefs', 'compact', 'fork', 'thread', 'archive', 'unarchive', 'rename', 'delete', 'mcp', 'mentions', 'project', 'directories']) {
     ctx.effect(() => ctx.connection.fetch.register({
       path: BASE + '/' + key, methods: ['POST'], requestBody: 'buffered',
       fetch: request => action(bridge, key, request),

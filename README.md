@@ -1,8 +1,12 @@
-# DSH Codex Bridge
+# DSH VPS Codex (Codex Bridge)
 
 [简体中文](README.zh-CN.md)
 
-Use Codex on an SSH host from the **Codex** panel in DeepSeek Harness Desktop. The SSH host runs the model session; DSH handles commands and file changes in a project directory on your computer. The panel also supports image and text attachments, approval and sandbox policies, slash commands, true in-turn steering, native code review, thread goals, a Git changes drawer, Git worktrees, conversation history replay, automatic reconnection, and MCP server status.
+Use Codex on an SSH host from the **VPS Codex** panel in DeepSeek Harness Desktop. The SSH host runs the model session; DSH handles commands and file changes in a project directory on your computer. The panel also supports image and text attachments, approval and sandbox policies, slash commands, true in-turn steering, native code review, thread goals, a Git changes drawer, Git worktrees, conversation history replay, automatic reconnection, and MCP server status.
+
+## Using VPS Codex in a DSH workspace
+
+With a compatible version of `dsh-orac` enabled, connect to your host once in the panel. Click **+** in a DSH workspace, check the saved connection and choose **VPS Codex**. The first message starts a dedicated Codex thread for that session. DSH handles the composer, streaming, cancellation and approval prompts. Tools use the selected workspace. The panel keeps its own history, auto-approval and full-access preferences separate.
 
 ## Requirements
 
@@ -71,10 +75,10 @@ Auto-approving lives in the **Approval** dropdown as the **Auto-approve everythi
 
 The composer is one rounded box. Type a prompt and press **Enter** to send; **Shift+Enter** starts a new line, and an Enter pressed while an input method is composing is ignored. The send shortcut can be changed in **Settings**. While a turn is running and the composer is empty, the round send button becomes **Stop**. A typed follow-up is queued or steered by the hand button:
 
-- **Queue** (the default) sends the text after the current turn. The queued message appears as a chip above the composer with a cancel button.
+- **Queue** (the default) sends follow-ups in order after the current turn. Above the composer, you can edit a message, move it up, remove it, pause the queue or steer the active turn with a text-only message.
 - **Steer** adds the text to the running turn through `turn/steer`; it appears immediately as a steer-flagged user message and Codex can act on it without waiting for the turn to finish.
 
-Steering requires an active turn that has already started. If the connected Codex cannot steer, the panel falls back to the queue and explains why; attachments are always sent with a queued follow-up. This is a real in-turn steering protocol, not the older stop-then-queue simulation. The model chip in the composer bar shows the current model and reasoning effort and opens the model menu. Drafts are kept per conversation in the browser.
+Steering requires an active turn. If the host reports that the turn has ended, the panel queues the message. Attachments always use the queue. If delivery is uncertain, the queue pauses so you can check the conversation before resuming. The model chip shows the current model and reasoning effort and opens the model menu. Drafts are kept per conversation in the browser.
 
 ### Mentions
 
@@ -100,13 +104,15 @@ A goal is scoped to the active thread; switching conversations shows that thread
 
 ### Reviews
 
-Type `/review` to start a native Codex review of the current workspace. The panel calls the host's `review` action, which sends `review/start` with one of three targets:
+Use **Changes → Review code changes** to choose uncommitted changes, compare with a base branch, or enter a commit SHA. Check the scope and click **Start review**. The composer keeps your draft. The `/review` command starts a review of uncommitted changes immediately.
+
+In native mode the host sends the selected target to Codex via `review/start`.
 
 - `{type:'uncommittedChanges'}` — the default, reviewing staged, unstaged, and untracked changes.
 - `{type:'baseBranch',branch}` — pass `branch` to review changes against a base branch.
 - `{type:'commit',sha,title?}` — pass `sha` (and an optional title) to review a commit.
 
-In plain (non-native) mode Codex runs on the SSH host, where the desktop workspace does not exist, so the host captures the local `git status` and `git diff HEAD` and sends that material as a `custom` review target instead; native mode reviews the workspace with its own tools.
+In compatibility mode with a local shell, the bridge collects the selected Git diff locally and sends a `custom` review to Codex. A branch comparison covers committed changes from the merge base to HEAD. A commit review sends that commit's patch. An uncommitted review includes Git status and tracked changes. Untracked files appear by path only. The bridge limits this review text to 120,000 characters and flags truncation.
 
 While the review runs, a **Codex is reviewing…** banner appears above the conversation. When Codex exits review mode, `snapshot.review.state` becomes `complete` and the panel renders the review report: this App Server version sends the report as Markdown text (kept as the summary, capped at 4,000 characters), so findings cards appear only when the server supplies structured findings (severity badge, title, body, and `path:line`, capped at 40). If the turn ends or fails without a review result, the review still settles to `complete` with an explanatory summary, and a grey notice is appended to the conversation. The latest live turn diff reported by Codex is also exposed as `snapshot.diff` (the tail is capped at 400,000 characters).
 
@@ -115,9 +121,18 @@ While the review runs, a **Codex is reviewing…** banner appears above the conv
 The **Changes** button in the header shows the current branch and the number of changed files. Open it to inspect the working tree:
 
 - Staged, unstaged, and untracked paths, with the ahead/behind counts for the current branch.
-- A unified diff preview for a file, for the staged or unstaged side; previews are capped at 200,000 bytes and marked truncated.
+- Filter by path and press Enter to open the first match. The arrows step through the results, including separate staged and unstaged entries for the same file. Filtering only changes the list. Bulk Git actions still apply to all files.
+- Preview untracked text files as additions without staging them. Git previews are capped at 200,000 bytes and flag truncation.
 - **Stage**, **Unstage**, **Stage all**, **Unstage all**, and **Revert** actions. Reverting an untracked file is rejected, because reverting only restores tracked files.
-- A refresh action that re-reads `git status`.
+- Refresh reloads the file list and the selected diff. The panel also refreshes after a turn ends.
+
+#### Comment on a diff
+
+Open **Latest Codex changes** or select a file in **Changes**. Switch between unified and side-by-side views, wrap long lines, fold sections by clicking their headers, or mark the current revision as viewed. The panel remembers your layout and wrapping preferences.
+
+Click a line number to quote it in the composer, or click **+** to write a comment. Press **⌘Enter** or **Ctrl+Enter** to save and **Esc** to cancel the edit. **Review comments** lets you edit, remove, or add comments to the draft individually or together. Each comment includes its source, path, line, and original excerpt. When a refreshed diff changes, earlier comments keep the original excerpt and show **Earlier version**.
+
+Pending comments stay in memory for the current project and conversation while you switch panels. Add them to the draft before reloading the plugin. Codex receives them only when you send the message.
 
 The drawer needs `capabilities.changes`, which requires a host shell; when the local shell is unavailable the panel explains that changes are disabled. The underlying host action is `changes`:
 
@@ -125,6 +140,7 @@ The drawer needs `capabilities.changes`, which requires a host shell; when the l
 | --- | --- |
 | `{op:'status'}` | `{status:{branch,ahead,behind,clean,staged,unstaged,untracked}}` |
 | `{op:'diff',path,staged?}` | `{diff:{patch,truncated}}` |
+| `{op:'diff',path,untracked:true,expected:{connectionId,threadId}}` | Local text preview as `{diff:{patch,truncated}}` |
 | `{op:'stage'\|'unstage'\|'revert',path}` | `{ok:true}` |
 | `{op:'stageAll'\|'unstageAll',paths?}` | `{ok:true}` |
 
@@ -181,15 +197,47 @@ Codex can ask for input in the middle of a turn. A pending request is exposed as
 
 Unanswered requests are closed after 15 minutes: tool-input questions resolve with no answers, and an elicitation is declined. Ending the turn also cancels a pending request. Answers are validated and truncated on the host.
 
+### Following a running turn
+
+The progress bar shows elapsed time and the current operation. Pending approvals open automatically. Use **Review request** to jump back to the command. Groups of three or more consecutive successful tool calls collapse in the transcript. When Codex supplies a turn diff, expand **Latest Codex changes** to review the line counts and patch for each file. The Git drawer shows the working tree separately.
+
+Switching to another DSH page keeps the queue running. Stopping the turn, a failed turn or a changed SSH connection pauses queued work. If you change chats, the sidebar shows a count beside chats with pending messages. Return to the original chat and resume when ready. Queued messages and attachments live in memory until the plugin reloads or DSH quits.
+
 ### Desktop notifications and settings
 
 The gear button in the header opens **Settings**, which holds these display preferences:
 
 - **Send shortcut** — **Enter to send** (Shift+Enter for a new line) or **Cmd/Ctrl+Enter to send**.
 - **Follow-up default** — **Queue** or **Steer**. Steering is only used when the connected host advertises `capabilities.steer`; otherwise follow-ups stay queued.
-- **Desktop notifications** — when on, the panel sends a system notification when a running turn finishes while the panel is in the background. Enabling asks the browser for notification permission; if permission is unavailable or denied, the option is disabled and explains why. A missing `Notification.permission` value is treated as not granted.
+- **Desktop notifications** alert you when Codex needs approval or input, or when work finishes while the window is hidden or another DSH page is open. Enabling this setting requests browser permission. If notifications are unavailable or denied, the option is disabled and explains why. A missing `Notification.permission` value is treated as not granted.
 
 These preferences are kept in the panel's local settings (`dshcb:settings:v1`) and survive reconnects and restarts; they are display preferences only and do not change the host connection list.
+
+### Desktop navigation
+
+Native and compatibility modes no longer cap local tool calls at 32 per turn. Approval, sandbox and per-operation timeouts still apply. Restart the DSH host after the current task finishes to load the change.
+
+The sidebar shows recent chats for the active host, workspace and execution mode. Pin a chat for quick access or open History to manage it. In narrow windows, use the sidebar button at the top left. Approval and sandbox controls sit below the composer.
+
+Use Cmd on macOS or Ctrl on Windows with **/** to search keyboard shortcuts, **K** for commands and chats, **P** to insert a project file reference, **B** to toggle the sidebar, **N** for a new chat and **F** to find loaded messages. In search, Enter and Shift+Enter step through matches. Press ↑ in an empty composer to recall the previous prompt. Some shortcuts may be intercepted by the desktop host.
+
+Press **Cmd+Option+A** or **Ctrl+Alt+A** to focus the pending approval. With the approval controls focused, Enter allows the request and Esc declines it. Enter in the composer keeps its usual behavior. Use **Cmd+Option+1–6** or **Ctrl+Alt+1–6** to open a recent chat when idle.
+
+**Ctrl+Shift+G** opens changes alongside chat in wide windows. Click a diff line number to add the path, line number and code to your draft. Hover a message to copy its text or reuse a prompt. Code blocks have their own copy button.
+
+### Browse and quote project files
+
+Press **Cmd+Shift+E** on macOS or **Ctrl+Shift+E** on Windows to open the file tree. Select a file to preview it in a tab beside the chat. In file search, Enter inserts a path and Option+Enter or Alt+Enter previews the selected file. Local file links in replies and review findings also open the preview. **Open working file** in a Git diff shows the current file on disk, which can differ from the staged version.
+
+File search accepts abbreviations and locations such as `host/bridge.js:42` and `src/app.ts#L12-L18`. Use **Cmd+L** or **Ctrl+L** to enter a line number in the preview. Click a line number and Shift-click a second one to select a range, or use **Shift+↑/↓** while the code has focus.
+
+**Quote selection** appends the path, line numbers and source to the draft. **Mention file** inserts only a path. On narrow screens both actions return you to the composer. Send the draft when ready.
+
+The read-only preview loads up to 1 MiB of UTF-8 text per file using the existing local workspace access rules. Opening a preview does not send file contents to Codex. After a turn the panel reloads the open file, keeping your reading position and clearing the selection if the text changed.
+
+### Plan mode
+
+When the server advertises both `plan` and `default` via `collaborationMode/list` and a model is selected, toggle Plan mode in the composer or with `/plan`. This local per-chat choice applies to the next turn. **Use this plan** returns to default mode and prepares an editable prompt. You decide when to send it. Approval and sandbox settings are unchanged.
 
 ### Connection recovery
 
@@ -211,6 +259,7 @@ The host exposes `snapshot.capabilities` so the panel can enable the right contr
 
 | Field | Meaning |
 | --- | --- |
+| `projectFiles` | The connected host supports the local file tree and read-only previews. |
 | `native` | Whether the current conversation uses native Codex tools (`exec_command` and `apply_patch`) instead of DSH dynamic tools. |
 | `approvalPolicies` | Approval policies accepted for this connection: `untrusted`, `on-request`, and `never` in compatibility mode; only `never` in native mode. |
 | `sandboxes` | Sandbox modes accepted for this connection: `read-only`, `workspace-write`, and `danger-full-access` in compatibility mode; `workspace-write` and `danger-full-access` (the cross-sandbox option) in native mode. |

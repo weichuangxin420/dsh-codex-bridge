@@ -139,7 +139,7 @@ function parseStatus(stdout) {
 /** Read the porcelain status of the workspace. */
 export async function gitStatus(exec, { workspace } = {}) {
   const root = workspaceOf(workspace);
-  const { stdout } = await git(exec, root, ['status', '--porcelain=v1', '-z', '-b']);
+  const { stdout } = await git(exec, root, ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=all']);
   return parseStatus(stdout);
 }
 
@@ -152,6 +152,23 @@ function truncateBytes(text, maxBytes) {
     while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1;
   }
   return { patch: bytes.subarray(0, end).toString('utf8'), truncated: true };
+}
+
+// Git's ordinary worktree diff omits untracked files. Render a local preview
+// against an empty file without writing anything to the index.
+export function addedFileDiff(path, { text, truncated }) {
+  const file = relativePathOf(path);
+  const complete = !truncated && text.length <= DEFAULT_DIFF_BYTES;
+  const content = text.slice(0, DEFAULT_DIFF_BYTES).replace(/\r\n/g, '\n');
+  const body = content.replace(/\n$/, '');
+  const count = content ? 1 + (body.match(/\n/g)?.length ?? 0) : 0;
+  let patch = '--- /dev/null\n+++ b/' + file + '\n';
+  if (count) {
+    patch += '@@ -0,0 +1,' + count + ' @@\n+' + body.replace(/\n/g, '\n+') + '\n';
+    if (complete && !content.endsWith('\n')) patch += '\\ No newline at end of file\n';
+  }
+  const result = truncateBytes(patch, DEFAULT_DIFF_BYTES);
+  return { patch: result.patch, truncated: result.truncated || !complete };
 }
 
 /** Read a unified diff, truncated to at most maxBytes of UTF-8 output. */

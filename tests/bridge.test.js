@@ -137,6 +137,160 @@ async function setup(t, run, { legacy = false, native = false, history = false, 
   return { bridge, server, store, root, registrations };
 }
 
+test('project previews read local UTF-8 files without starting a turn or contacting the remote host', async t => {
+  for (const native of [false, true]) {
+    const { bridge, server, root } = await setup(t, assert.fail, { native });
+    const { binding, connectionId, capabilities } = bridge.snapshot();
+    const expected = { connectionId, threadId: binding.threadId };
+    const rpc = server.transports[0];
+    const count = rpc.calls.length;
+    const source = 'console.log("测试");\n'.repeat(2500);
+    await mkdir(path.join(root, 'src'));
+    await writeFile(path.join(root, 'src', 'app file.js'), source);
+    assert.equal(capabilities.projectFiles, true);
+    const tree = await bridge.projectEntry({ op: 'list', expected, path: 'src' });
+    assert.deepEqual(tree.entries, [{ name: 'app file.js', type: 'file' }]);
+    const preview = await bridge.projectEntry({ op: 'read', expected, path: 'src/app file.js' });
+    assert.deepEqual(preview, { text: source, truncated: false });
+    assert.equal(bridge.snapshot().busy, false);
+    assert.deepEqual(bridge.snapshot().items, []);
+    assert.equal(rpc.calls.length, count);
+    await assert.rejects(bridge.projectEntry({ op: 'read', path: 'fixture.txt', expected: { ...expected, connectionId: 'old' } }),
+      { code: 'invalid_thread' });
+    await assert.rejects(bridge.projectEntry({ op: 'read', path: 'fixture.txt' }), { code: 'invalid_request' });
+    await bridge.disconnect();
+    await assert.rejects(bridge.projectEntry({ op: 'read', expected, path: 'fixture.txt' }), { code: 'not_connected' });
+  }
+});
+
+test('project previews follow workspace visibility rules and report binary or truncated data', async t => {
+  const { bridge, root } = await setup(t);
+  const { binding, connectionId } = bridge.snapshot();
+  const expected = { connectionId, threadId: binding.threadId };
+  const project = (op, file, offset) => bridge.projectEntry({ op, path: file, offset, expected });
+  await writeFile(path.join(root, '.env'), 'fixture');
+  await writeFile(path.join(root, 'binary'), Buffer.from([65, 0, 66]));
+  await writeFile(path.join(root, 'long'), '字'.repeat(350000));
+  await mkdir(path.join(root, 'node_modules'));
+  const page = await project('list', '.');
+  assert.equal(page.entries.some(entry => ['node_modules', '.env'].includes(entry.name)), false);
+  assert.equal((await bridge.mentionEntries({ localOnly: true, query: '.env' })).entries.length, 0);
+  for (const file of ['.env', '../fixture.txt', path.join(root, 'fixture.txt')]) {
+    await assert.rejects(project('read', file), { code: 'invalid_path' });
+  }
+  await assert.rejects(project('read', 'binary'), { code: 'invalid_text' });
+  await assert.rejects(project('write', 'fixture.txt'), { code: 'invalid_request' });
+  await assert.rejects(project('list', '.', -1), { code: 'invalid_request' });
+  const large = await project('read', 'long');
+  assert.equal(large.truncated, true);
+  assert.equal(large.text, '字'.repeat(Math.floor(1024 * 1024 / 3)));
+});
+
+test('local file search ranks exact matches first, recognizes abbreviations and refreshes after a turn', async t => {
+  const { bridge, server, root } = await setup(t);
+  await writeFile(path.join(root, 'scanProject.ts'), 'one');
+  await writeFile(path.join(root, 'spt.ts'), 'two');
+  const search = async query => (await bridge.mentionEntries({ query, localOnly: true })).entries.map(entry => entry.path);
+  assert.deepEqual(await search('SPT.ts'), ['spt.ts', 'scanProject.ts']);
+  assert.deepEqual(await search('package.json'), ['package.json']);
+  await bridge.send('Create an entry point');
+  await writeFile(path.join(root, 'index.js'), 'three');
+  server.transports[0].reply('Created');
+  assert.equal((await search('index.js'))[0], 'index.js');
+});
+
+test('directory pages can be continued without losing entries', async t => {
+  const { bridge, root } = await setup(t);
+  const { binding, connectionId } = bridge.snapshot();
+  const expected = { connectionId, threadId: binding.threadId };
+  await mkdir(path.join(root, 'many'));
+  await Promise.all(Array.from({ length: 158 }, (_, i) => writeFile(path.join(root, 'many', String(i)), 'file')));
+  const first = await bridge.projectEntry({ expected, op: 'list', path: 'many' });
+  const second = await bridge.projectEntry({ expected, op: 'list', path: 'many', offset: first.entries.length });
+  assert.equal(first.truncated, true);
+  assert.equal(second.truncated, false);
+  assert.equal(new Set([...first.entries, ...second.entries].map(entry => entry.name)).size, 158);
+});
+
+test('recent conversations are limited to this workspace and mode and follow local edits', async t => {
+  const { bridge } = await setup(t, undefined, { history: true });
+  const list = () => bridge.snapshot().recentThreads;
+  assert.deepEqual(list().map(row => row.id), ['thread-1', 'thread-older']);
+  await bridge.threadAction({ action: 'rename', threadId: 'thread-older', name: 'Local title' });
+  assert.equal(list()[1].title, 'Local title');
+  await bridge.threadAction({ action: 'archive', threadId: 'thread-older' });
+  assert.deepEqual(list().map(row => row.id), ['thread-1']);
+});
+
+test('plan mode is negotiated before sending and plan text streams into a single message', async t => {
+  const { bridge, server } = await setup(t);
+  const rpc = server.transports[0];
+  await assert.rejects(bridge.send('plan', [], [], 'plan'), { code: 'invalid_request' });
+  assert.equal(bridge.snapshot().items.length, 0);
+  rpc.overrides.set('collaborationMode/list', () => ({ data: [{ mode: 'plan' }, { mode: 'default' }] }));
+  await bridge.refreshMeta();
+  assert.equal(bridge.snapshot().capabilities.planMode, true);
+  await bridge.send('design', [], [], 'plan');
+  const started = rpc.calls.find(call => call.method === 'turn/start');
+  assert.deepEqual(started.params.collaborationMode, {
+    mode: 'plan', settings: { model: 'gpt-6.2-astra', reasoning_effort: 'high', developer_instructions: null },
+  });
+  const turn = { threadId: 'thread-1', turnId: 'turn-1' };
+  rpc.event('item/plan/delta', { ...turn, itemId: 'p', delta: 'first' });
+  assert.equal(bridge.snapshot().items.at(-1).text, 'first');
+  rpc.event('item/completed', { ...turn, item: { id: 'p', type: 'plan', text: 'first step' } });
+  const plans = bridge.snapshot().items.filter(item => item.proposedPlan);
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].text, 'first step');
+});
+
+test('a long turn accepts more than 32 local calls and still requires approval', async t => {
+  const { bridge, server } = await setup(t, assert.fail);
+  const [rpc] = server.transports;
+  await bridge.send('Inspect local files');
+  for (let i = 0; i < 40; i++) {
+    const result = await rpc.invoke('read-' + i, 'local_read_file', { path: 'fixture.txt' });
+    assert.equal(result.success, true, 'read ' + i);
+  }
+  const pending = rpc.invoke('command', 'local_run_command', { command: 'node --version' });
+  const card = await until(bridge, state => state.items.find(item => item.status === 'approval'));
+  bridge.decide(card.id, false);
+  assert.equal((await pending).success, false);
+  rpc.reply('Done');
+});
+
+test('native actions continue past 32 calls and stop at the end of the turn', async t => {
+  const { bridge, server } = await setup(t, assert.fail, { native: true });
+  const [rpc] = server.transports;
+  const signal = new AbortController().signal;
+  const op = { name: 'native_file_change', path: 'fixture.txt',
+    change: { action: 'write', before: 'a', after: 'b' }, execute: async () => ({ exitCode: 0 }) };
+  bridge.prefs({ autoApprove: true });
+  await bridge.send('Long native turn');
+  for (let i = 0; i < 40; i++) assert.equal((await rpc.approveNative(op, signal)).exitCode, 0);
+  rpc.reply('Done');
+  await assert.rejects(rpc.approveNative(op, signal), { code: 'inactive_turn' });
+});
+
+test('a delayed follow-up can only reach the intended connection, thread and turn', async t => {
+  const { bridge, server } = await setup(t);
+  const [rpc] = server.transports;
+  const { connectionId, binding } = bridge.snapshot();
+  const destination = { connectionId, threadId: binding.threadId };
+  for (const stale of [{ ...destination, threadId: 'old-thread' }, { ...destination, connectionId: 'old-connection' }]) {
+    await assert.rejects(bridge.send('queued', [], [], undefined, stale), { code: 'invalid_thread' });
+  }
+  assert.equal(bridge.snapshot().items.length, 0);
+  assert.equal(rpc.calls.some(call => call.method === 'turn/start'), false);
+  await bridge.send('queued', [], [], undefined, destination);
+  assert.ok(bridge.snapshot().turnStartedAt > 0);
+  assert.equal(bridge.snapshot().turnId, 'turn-1');
+  await assert.rejects(bridge.steer('late', { ...destination, turnId: 'past' }), { code: 'not_running' });
+  assert.equal(rpc.calls.some(call => call.method === 'turn/steer'), false);
+  rpc.reply('Done');
+  assert.equal(bridge.snapshot().turnStartedAt, null);
+});
+
 async function until(bridge, predicate) {
   const prior = predicate(bridge.snapshot());
   if (prior) return prior;
@@ -1447,6 +1601,89 @@ test('attaches text files to a user message and enforces limits', async t => {
     [{ name: 'huge.txt', text: 'x'.repeat(300 * 1024) }]), { code: 'file_too_large' });
   await assert.rejects(() => bridge.send('No name', undefined,
     [{ name: '', text: 'x' }]), { code: 'file_invalid' });
+});
+
+test('untracked previews respect file visibility and do not stage or send local files', async t => {
+  const calls = [];
+  const { bridge, root } = await setup(t, ok, { shell: async args => { calls.push(args); return ok; } });
+  const { connectionId, binding } = bridge.snapshot();
+  const expected = { connectionId, threadId: binding.threadId };
+  const read = path => bridge.changes({ op: 'diff', path, untracked: true, expected });
+  const { diff } = await read('fixture.txt');
+  assert.match(diff.patch, /@@ -0,0 \+1,1 @@\n\+only in the desktop workspace/);
+  await writeFile(path.join(root, '.env'), 'fixture');
+  await assert.rejects(read('.env'), { code: 'invalid_path' });
+  await assert.rejects(bridge.changes({ op: 'diff', path: 'fixture.txt', untracked: true,
+    expected: { ...expected, threadId: 'earlier' } }), { code: 'invalid_thread' });
+  assert.equal(calls.length, 0);
+  assert.equal(bridge.snapshot().items.length, 0);
+});
+
+test('native review targets go to the active thread without collecting a desktop patch', async t => {
+  for (const [input, target] of [
+    [{ branch: 'main' }, { type: 'baseBranch', branch: 'main' }],
+    [{ sha: 'abc0123' }, { type: 'commit', sha: 'abc0123', title: null }],
+  ]) {
+    const { bridge, server } = await setup(t, ok, { native: true, shell: assert.fail });
+    const [rpc] = server.transports;
+    rpc.overrides.set('review/start', () => ({ turn: { id: 'review' } }));
+    const expected = { connectionId: bridge.snapshot().connectionId, threadId: 'thread-1' };
+    await assert.rejects(bridge.review({ ...input, expected: { ...expected, threadId: 'other' } }), { code: 'invalid_thread' });
+    await bridge.review({ ...input, expected });
+    const calls = rpc.calls.filter(c => c.method === 'review/start');
+    assert.deepEqual(calls.map(c => c.params), [{ threadId: 'thread-1', target }]);
+  }
+});
+
+test('desktop branch and commit reviews forward only the chosen diff without a working tree summary', async t => {
+  for (const [input, pattern] of [
+    [{ branch: 'origin/main' }, /diff.*origin\/main\.\.\.HEAD/],
+    [{ sha: 'abc0123' }, /show.*--format=.*abc0123/],
+  ]) {
+    const commands = [];
+    const shell = async request => {
+      commands.push(request);
+      return { exitCode: 0, stdout: 'diff --git a/foo b/foo\n+selected revision', stderr: '' };
+    };
+    const { bridge, server } = await setup(t, ok, { shell });
+    const [rpc] = server.transports;
+    rpc.overrides.set('review/start', () => ({ turn: { id: 'review' } }));
+    await bridge.review(input);
+    assert.equal(commands.length, 1);
+    assert.equal(commands[0].write, false);
+    assert.match(commands[0].command, pattern);
+    const target = rpc.calls.find(c => c.method === 'review/start').params.target;
+    assert.equal(target.type, 'custom');
+    assert.match(target.instructions, /\+selected revision/);
+    assert.doesNotMatch(target.instructions, /git status/);
+  }
+});
+
+test('an invalid or missing revision never falls back to reviewing unrelated files', async t => {
+  let count = 0;
+  const shell = async () => { count++; return { exitCode: 1, stdout: '', stderr: 'unknown revision' }; };
+  const { bridge, server } = await setup(t, ok, { shell });
+  for (const request of [{ sha: '' }, { sha: 'HEAD' }, { branch: '--all' }, { branch: 'a..b' },
+    { branch: 'main', sha: 'aaabbbb' }, { branch: 'a'.repeat(201) }]) {
+    await assert.rejects(bridge.review(request), { code: 'invalid_request' });
+  }
+  assert.equal(count, 0);
+  await assert.rejects(bridge.review({ sha: 'abcde' }), { code: 'review_failed' });
+  assert.equal(count, 1);
+  assert.equal(server.transports[0].calls.some(c => c.method === 'review/start'), false);
+  assert.equal(bridge.snapshot().busy, false);
+});
+
+test('a review prepared during a thread switch never sends the old desktop patch', async t => {
+  let finish;
+  const shell = () => new Promise(resolve => { finish = resolve; });
+  const { bridge, server } = await setup(t, ok, { shell });
+  const review = bridge.review({ branch: 'main' });
+  server.transports[0].overrides.set('thread/start', () => ({ thread: { id: 'new-thread' } }));
+  await bridge.newThread();
+  finish({ exitCode: 0, stdout: '+old thread', stderr: '' });
+  await assert.rejects(review, { code: 'invalid_thread' });
+  assert.equal(server.transports[0].calls.some(c => c.method === 'review/start'), false);
 });
 
 test('serves local git status, diffs, staging, branches and worktrees', async t => {

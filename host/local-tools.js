@@ -4,6 +4,7 @@ import path from 'node:path';
 import { BridgeError, isRecord } from './errors.js';
 
 const FILE_BYTES = 24 * 1024;
+const PREVIEW_BYTES = 1024 * 1024;
 const LIST_LIMIT = 150;
 const OUTPUT_CHARS = 12 * 1024;
 const COMMAND_BYTES = 8 * 1024;
@@ -93,12 +94,13 @@ async function verifyEntry(root, relative, expected, signal) {
   signal.throwIfAborted();
 }
 
-async function listDirectory(directory, signal) {
+async function listDirectory(directory, signal, offset = 0) {
   const entries = [];
   let truncated = false;
   for await (const entry of await opendir(directory)) {
     signal.throwIfAborted();
     if (!exposedName(entry.name) || !(entry.isFile() || entry.isDirectory())) continue;
+    if (offset > 0) { offset--; continue; }
     if (entries.length === LIST_LIMIT) {
       truncated = true;
       break;
@@ -109,7 +111,7 @@ async function listDirectory(directory, signal) {
   return { entries, truncated };
 }
 
-async function readText(file, root, relative, signal) {
+async function readText(file, root, relative, signal, limit = FILE_BYTES) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const opened = await handle.stat({ bigint: true });
@@ -119,15 +121,16 @@ async function readText(file, root, relative, signal) {
     if (opened.dev !== current.dev || opened.ino !== current.ino) {
       throw new BridgeError('invalid_path', 'The opened file no longer matches the workspace entry.');
     }
-    const bytes = Buffer.alloc(FILE_BYTES + 1);
+    const bytes = Buffer.alloc(limit + 1);
     let length = 0;
     while (length < bytes.length) {
+      signal.throwIfAborted();
       const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length);
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    const truncated = length > FILE_BYTES;
-    const content = bytes.subarray(0, Math.min(length, FILE_BYTES));
+    const truncated = length > limit;
+    const content = bytes.subarray(0, Math.min(length, limit));
     if (content.includes(0)) throw new BridgeError('invalid_text', 'This tool reads UTF-8 text.');
     try {
       return { text: new TextDecoder('utf-8', { fatal: true }).decode(content, { stream: truncated }), truncated };
@@ -137,6 +140,20 @@ async function readText(file, root, relative, signal) {
   } finally {
     await handle.close();
   }
+}
+
+// The panel reads local files directly. Preview contents never enter the tool transcript.
+export async function previewWorkspaceEntry(root, { op, path: relative, offset = 0 }, signal) {
+  if (!['list', 'read'].includes(op) || !Number.isSafeInteger(offset) || offset < 0 || (op === 'read' && offset)) {
+    throw new BridgeError('invalid_request', 'Choose a directory or a text file to preview.');
+  }
+  if (await resolveWorkspace(root) !== root) throw new BridgeError('invalid_workspace', 'The workspace has moved.');
+  const entry = await resolveEntry(root, relative);
+  await verifyEntry(root, relative, entry, signal);
+  if (op === 'read') return readText(entry, root, relative, signal, PREVIEW_BYTES);
+  const page = await listDirectory(entry, signal, offset);
+  await verifyEntry(root, relative, entry, signal);
+  return page;
 }
 
 function outputOf(result) {

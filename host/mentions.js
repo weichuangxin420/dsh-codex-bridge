@@ -50,6 +50,37 @@ export async function collectWorkspaceEntries(root, {
   return entries;
 }
 
+// Quick Open ranks direct path and filename matches ahead of abbreviations. The
+// ordinary @ picker continues to use literal matching across all mention sources.
+export function searchProjectEntries(entries, query, limit) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return entries.slice(0, limit); // Collected breadth-first.
+  function rank(value) {
+    const name = value.slice(value.lastIndexOf('/') + 1);
+    if (value === needle || name === needle) return 0;
+    if (name.startsWith(needle)) return 1;
+    if (name.includes(needle)) return 2;
+    if (value.includes(needle)) return 3;
+    // Ordered subsequence matching, preferring fewer skipped characters.
+    let next = 0;
+    let gaps = 0;
+    for (const ch of needle) {
+      const index = value.indexOf(ch, next);
+      if (index < 0) return -1;
+      if (next) gaps += index - next;
+      next = index + ch.length;
+    }
+    return 4 + gaps;
+  }
+  const hits = [];
+  for (const entry of entries) {
+    const score = rank(entry.path.toLowerCase());
+    if (score >= 0) hits.push({ entry, score });
+  }
+  return hits.sort((a, b) => a.score - b.score || a.entry.path.length - b.entry.path.length
+    || a.entry.path.localeCompare(b.entry.path)).slice(0, limit).map(hit => hit.entry);
+}
+
 /** Return entries matching a case-insensitive path query, keeping files and directories together. */
 export function filterWorkspaceEntries(entries, query, limit) {
   const needle = String(query ?? '').trim().toLowerCase();

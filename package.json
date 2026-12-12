@@ -7,7 +7,7 @@
     "type": "git",
     "url": "git+https://github.com/weichuangxin420/dsh-codex-bridge.git"
   },
-  "description": "DeepSeek Harness panel for a remote Codex session with local workspace tools.",
+  "description": "DeepSeek Harness panel for a remote VPS Codex session with local workspace tools.",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",

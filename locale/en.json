@@ -1,4 +1,4 @@
 {
-  "description": "Chat with Codex on an SSH host and run approved workspace tools locally.",
-  "title": "Codex Bridge"
+  "description": "Chat with VPS Codex on an SSH host and run approved workspace tools locally.",
+  "title": "VPS Codex"
 }
