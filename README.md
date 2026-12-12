@@ -193,7 +193,9 @@ These preferences are kept in the panel's local settings (`dshcb:settings:v1`) a
 
 ### Connection recovery
 
-When the connection drops, the panel retries automatically. A yellow **Connection lost. Reconnecting…** banner shows the current attempt, the maximum number of attempts, and the delay before the next try, with **Retry now** to reconnect immediately and **Stop reconnecting** to disconnect. If every attempt fails, the banner turns red with **Reconnection failed** and offers a retry button. Reconnecting uses the same host and workspace and resumes the saved conversation, restoring the saved transcript immediately.
+If you see **The DSH connection was interrupted. Reconnecting…**, the panel keeps the last conversation visible and enables sending once it receives fresh state. The browser normally reconnects the event stream automatically. If the stream closes permanently, the plugin retries after 1.5 seconds and doubles the delay after each failure, up to 15 seconds. Switching pages and returning to the panel reuses the same stream.
+
+When the SSH connection drops, the DSH host retries automatically. A yellow **Connection lost. Reconnecting…** banner shows the current attempt, the maximum number of attempts, and the delay before the next try, with **Retry now** to reconnect immediately and **Stop reconnecting** to disconnect. If every attempt fails, the banner turns red with **Reconnection failed** and offers a retry button. Reconnecting uses the same host and workspace and resumes the saved conversation, restoring the saved transcript immediately.
 
 ### History actions
 

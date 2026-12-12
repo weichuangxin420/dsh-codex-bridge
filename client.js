@@ -1813,59 +1813,83 @@ window.__ModuleLoader__.load({
       })));
     }
 
-
-    // DSH unmounts a panel's React tree when the user opens another page. The SSH session
-    // lives in the Host, so keep one shared event stream at module scope: returning to the
-    // panel restores the live snapshot immediately instead of tearing the link down and
-    // rebuilding the setup card.
+    // DSH unmounts the panel on navigation. Keep the stream until the plugin unloads.
     const live = (() => {
       const listeners = new Set();
-      const state = { snapshot: null, streamError: false, started: false, stream: null, retry: null };
+      const initialDelay = 1_500;
+      let delay = initialDelay;
+      let snapshot = null;
+      let streamError = false;
+      let stream = null;
+      let retry = null;
+
       const publish = () => {
         for (const listener of [...listeners]) {
-          try { listener(state.snapshot); } catch { /* one broken panel must not stop the others */ }
+          try { listener(snapshot); } catch { /* one broken panel must not stop the others */ }
         }
       };
-      const open = () => {
+
+      function interrupted() {
+        // A CONNECTING EventSource already retries in the browser.
+        if (!stream || stream.readyState === EventSource.CLOSED) {
+          stream = null;
+          retry = setTimeout(() => {
+            retry = null;
+            start();
+          }, delay);
+          delay = Math.min(delay * 2, 15_000);
+        }
+        streamError = true;
+        publish();
+      }
+
+      function start() {
+        if (stream || retry !== null) return;
         try {
-          const stream = new EventSource(route + 'events');
-          state.stream = stream;
-          state.started = true;
-          stream.onmessage = event => {
-            try {
-              state.snapshot = JSON.parse(event.data);
-              state.streamError = false;
-            } catch {
-              state.streamError = true;
-            }
-            publish();
-          };
-          stream.onopen = () => {
-            state.streamError = false;
-            publish();
-          };
-          stream.onerror = () => {
-            state.streamError = true;
-            publish();
-          };
+          stream = new EventSource(route + 'events');
         } catch {
-          state.streamError = true;
-          if (!state.retry) {
-            state.retry = setTimeout(() => { state.retry = null; open(); }, 1500);
-          }
-          publish();
+          interrupted();
+          return;
         }
-      };
+        const source = stream;
+        source.onerror = () => {
+          if (stream === source) interrupted();
+        };
+        source.onmessage = event => {
+          if (stream !== source) return;
+          let next;
+          try { next = JSON.parse(event.data); } catch { /* request a fresh snapshot below */ }
+          if (typeof next?.status !== 'string') {
+            source.close();
+            interrupted();
+            return;
+          }
+          // Opening the transport alone doesn't tell us whether the turn is still running.
+          snapshot = next;
+          streamError = false;
+          delay = initialDelay;
+          publish();
+        };
+      }
+
       return {
-        get snapshot() { return state.snapshot; },
-        get streamError() { return state.streamError; },
-        addListener(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-        start() { if (!state.started) open(); },
-        reopen() {
-          try { state.stream?.close(); } catch { /* the browser may already have dropped it */ }
-          state.started = false;
-          if (state.retry) { clearTimeout(state.retry); state.retry = null; }
-          open();
+        get snapshot() { return snapshot; },
+        get streamError() { return streamError; },
+        subscribe(listener) {
+          listeners.add(listener);
+          listener(snapshot);
+          start();
+          return () => listeners.delete(listener);
+        },
+        dispose() {
+          listeners.clear();
+          if (retry !== null) clearTimeout(retry);
+          retry = null;
+          stream?.close();
+          stream = null;
+          snapshot = null;
+          streamError = false;
+          delay = initialDelay;
         },
       };
     })();
@@ -2120,13 +2144,7 @@ window.__ModuleLoader__.load({
           setSnapshot(state);
           setStreamError(live.streamError);
         };
-        // A remounted panel reuses the snapshot the shared stream already has, so the panel
-        // paints the live conversation on the first frame instead of a setup card.
-        if (live.snapshot) receive(live.snapshot);
-        else setStreamError(live.streamError);
-        const remove = live.addListener(receive);
-        live.start();
-        return remove;
+        return live.subscribe(receive);
       }, []);
 
       useEffect(() => {
@@ -5361,6 +5379,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        ctx.effect(() => live.dispose);
         ctx.effect(() => ctx.locale.register(panelId, { en, zh }));
         const t = ctx.locale.bind(panelId);
         ctx.slots.inject('main', () => ctx.slots.register({

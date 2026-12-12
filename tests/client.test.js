@@ -26,9 +26,11 @@ function createPanel(reply = () => success, options = {}) {
   let timerId = 0;
   const documentListeners = new Map();
   const effectCleanups = [];
+  const pluginCleanups = [];
+  const streams = [];
+  let streamFailures = options.streamFailures ?? 0;
   let cursor = 0;
   let effects = [];
-  let stream;
   let panel;
   if (options.settings) storage.set('dshcb:settings:v1', JSON.stringify(options.settings));
 
@@ -36,7 +38,7 @@ function createPanel(reply = () => success, options = {}) {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useState(initial) {
       const index = cursor++;
-      hooks[index] ??= { value: initial };
+      hooks[index] ??= { value: typeof initial === 'function' ? initial() : initial };
       const state = hooks[index];
       return [state.value, next => { state.value = typeof next === 'function' ? next(state.value) : next; }];
     },
@@ -62,7 +64,10 @@ function createPanel(reply = () => success, options = {}) {
     },
   };
   const context = {
-    effect: callback => callback(),
+    effect(callback) {
+      const cleanup = callback();
+      if (typeof cleanup === 'function') pluginCleanups.push(cleanup);
+    },
     locale: {
       register(id, dictionary) { locales[id] = dictionary; },
       bind: id => key => (options.translations ? (locales[id]?.[options.locale ?? 'en']?.[key] ?? key) : key),
@@ -100,14 +105,29 @@ function createPanel(reply = () => success, options = {}) {
   }
   runInNewContext(script, {
     window: { __ModuleLoader__: { load: module => module.factory(() => React).apply(context) } },
-    EventSource: class {
-      constructor() { stream = this; }
-      close() {}
+    EventSource: class FakeEventSource {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSED = 2;
+      readyState = FakeEventSource.CONNECTING;
+      constructor() {
+        if (streamFailures > 0) {
+          streamFailures--;
+          throw new Error('EventSource unavailable');
+        }
+        streams.push(this);
+      }
+      open() { this.readyState = FakeEventSource.OPEN; this.onopen?.(); }
+      fail(terminal = true) {
+        this.readyState = terminal ? FakeEventSource.CLOSED : FakeEventSource.CONNECTING;
+        this.onerror?.();
+      }
+      close() { this.readyState = FakeEventSource.CLOSED; }
     },
     document: documentObject,
-    setTimeout(callback) {
+    setTimeout(callback, delay) {
       timerId += 1;
-      timers.set(timerId, callback);
+      timers.set(timerId, { callback, delay });
       return timerId;
     },
     clearTimeout(id) { timers.delete(id); },
@@ -143,15 +163,22 @@ function createPanel(reply = () => success, options = {}) {
     for (const callback of [...(documentListeners.get(type) ?? [])]) callback(event);
   };
   return {
-    requests, calls, locales, render, storage, notifications,
+    requests, calls, locales, render, storage, notifications, streams,
+    unmount() {
+      for (const cleanup of effectCleanups) cleanup?.();
+      effectCleanups.length = 0;
+      hooks.length = 0;
+    },
+    dispose() { for (const cleanup of pluginCleanups) cleanup(); },
+    delays: () => [...timers.values()].map(timer => timer.delay),
     flushTimers: () => {
       const pending = [...timers.values()];
       timers.clear();
-      pending.forEach(callback => callback());
+      pending.forEach(timer => timer.callback());
     },
     escape: () => dispatchDocument('keydown', { key: 'Escape', preventDefault() {} }),
     mouseDown: target => dispatchDocument('mousedown', { target }),
-    update: state => stream.onmessage({ data: JSON.stringify(state) }),
+    update: state => streams.at(-1).onmessage({ data: JSON.stringify(state) }),
   };
 }
 
@@ -231,6 +258,107 @@ function textFile(name, content, type = 'text/plain') {
 function binaryFile(name, bytes = '\u0000\u0001\u0002', type = 'application/octet-stream') {
   return { name, type, size: bytes.length, text: async () => bytes };
 }
+
+test('remount immediately shows updates received while the panel was away', () => {
+  const panel = createPanel();
+  panel.update(connection);
+  panel.render();
+  panel.unmount();
+  panel.update({ ...connection, usage: { total: { totalTokens: 123 } } });
+  assert.ok(containsText(panel.render(), 'tokens: 123'));
+  assert.equal(panel.streams.length, 1);
+  assert.equal(panel.requests.includes('connect'), false);
+});
+
+test('browser reconnect keeps one stream and waits for fresh state before enabling Send', () => {
+  const panel = createPanel();
+  panel.update(connection);
+  typeIntoComposer(panel.render(), 'keep my draft');
+  const [stream] = panel.streams;
+  stream.fail(false);
+  assert.ok(containsText(panel.render(), 'streamError'));
+  assert.deepEqual(panel.delays(), []);
+  stream.open();
+  assert.equal(byAria(panel.render(), 'send').props.disabled, true);
+  panel.update(connection);
+  const view = panel.render();
+  assert.equal(composerTextarea(view).props.value, 'keep my draft');
+  assert.equal(byAria(view, 'send').props.disabled, false);
+  assert.equal(panel.streams.length, 1);
+});
+
+test('a closed stream retries once across remounts and ignores late events', () => {
+  const panel = createPanel();
+  panel.update(connection);
+  panel.render();
+  const [old] = panel.streams;
+  old.fail();
+  old.fail();
+  panel.unmount();
+  const cached = panel.render();
+  assert.ok(composerTextarea(cached));
+  assert.ok(containsText(cached, 'streamError'));
+  assert.equal(panel.streams.length, 1);
+  assert.deepEqual(panel.delays(), [1500]);
+  panel.flushTimers();
+  assert.equal(panel.streams.length, 2);
+  panel.update(connection);
+  old.onmessage?.({ data: JSON.stringify({ status: 'disconnected', binding: connection.binding }) });
+  old.fail();
+  const view = panel.render();
+  assert.ok(composerTextarea(view));
+  assert.equal(containsText(view, 'streamError'), false);
+  assert.equal(panel.requests.includes('connect'), false);
+  assert.deepEqual(panel.delays(), []);
+});
+
+test('malformed events keep the last snapshot visible until a replacement arrives', () => {
+  const panel = createPanel();
+  panel.update(connection);
+  panel.render();
+  for (const data of ['{', 'null']) {
+    panel.streams.at(-1).onmessage({ data });
+    const view = panel.render();
+    assert.ok(composerTextarea(view));
+    assert.ok(containsText(view, 'streamError'));
+    panel.flushTimers();
+  }
+  assert.equal(panel.streams.length, 3);
+  panel.update(connection);
+  assert.equal(containsText(panel.render(), 'streamError'), false);
+});
+
+test('stream retries back off on repeated failures and reset after a snapshot', () => {
+  const panel = createPanel(undefined, { streamFailures: 1 });
+  panel.unmount();
+  panel.render();
+  assert.equal(panel.streams.length, 0);
+  for (const delay of [1500, 3000, 6000, 12000, 15000, 15000]) {
+    assert.deepEqual(panel.delays(), [delay]);
+    panel.flushTimers();
+    const stream = panel.streams.at(-1);
+    stream.open();
+    stream.fail();
+  }
+  panel.flushTimers();
+  panel.update(connection);
+  panel.streams.at(-1).fail();
+  assert.deepEqual(panel.delays(), [1500]);
+});
+
+test('plugin disposal closes the stream or cancels a pending retry', () => {
+  const panel = createPanel();
+  panel.streams[0].open();
+  panel.unmount();
+  panel.dispose();
+  assert.equal(panel.streams[0].readyState, 2);
+  const retrying = createPanel();
+  retrying.streams[0].fail();
+  retrying.unmount();
+  retrying.dispose();
+  retrying.flushTimers();
+  assert.equal(retrying.streams.length, 1);
+});
 
 test('a connected panel supports missing usage, limits alone, and current-context usage', () => {
   const panel = createPanel();
