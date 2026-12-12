@@ -1813,15 +1813,72 @@ window.__ModuleLoader__.load({
       })));
     }
 
+
+    // DSH unmounts a panel's React tree when the user opens another page. The SSH session
+    // lives in the Host, so keep one shared event stream at module scope: returning to the
+    // panel restores the live snapshot immediately instead of tearing the link down and
+    // rebuilding the setup card.
+    const live = (() => {
+      const listeners = new Set();
+      const state = { snapshot: null, streamError: false, started: false, stream: null, retry: null };
+      const publish = () => {
+        for (const listener of [...listeners]) {
+          try { listener(state.snapshot); } catch { /* one broken panel must not stop the others */ }
+        }
+      };
+      const open = () => {
+        try {
+          const stream = new EventSource(route + 'events');
+          state.stream = stream;
+          state.started = true;
+          stream.onmessage = event => {
+            try {
+              state.snapshot = JSON.parse(event.data);
+              state.streamError = false;
+            } catch {
+              state.streamError = true;
+            }
+            publish();
+          };
+          stream.onopen = () => {
+            state.streamError = false;
+            publish();
+          };
+          stream.onerror = () => {
+            state.streamError = true;
+            publish();
+          };
+        } catch {
+          state.streamError = true;
+          if (!state.retry) {
+            state.retry = setTimeout(() => { state.retry = null; open(); }, 1500);
+          }
+          publish();
+        }
+      };
+      return {
+        get snapshot() { return state.snapshot; },
+        get streamError() { return state.streamError; },
+        addListener(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+        start() { if (!state.started) open(); },
+        reopen() {
+          try { state.stream?.close(); } catch { /* the browser may already have dropped it */ }
+          state.started = false;
+          if (state.retry) { clearTimeout(state.retry); state.retry = null; }
+          open();
+        },
+      };
+    })();
+
     function Panel({ t }) {
-      const [snapshot, setSnapshot] = useState(null);
+      const [snapshot, setSnapshot] = useState(() => live.snapshot);
       const [alias, setAlias] = useState('');
       const [workspace, setWorkspace] = useState('');
       const [native, setNative] = useState(true);
       const [draft, setDraft] = useState('');
       const [busyActions, setBusyActions] = useState([]);
       const [error, setError] = useState(null);
-      const [streamError, setStreamError] = useState(false);
+      const [streamError, setStreamError] = useState(() => live.streamError);
       const [drawer, setDrawer] = useState(null);
       const [historySearch, setHistorySearch] = useState('');
       const [attachments, setAttachments] = useState([]);
@@ -2044,31 +2101,32 @@ window.__ModuleLoader__.load({
       }
 
       useEffect(() => {
-        const stream = new EventSource(route + 'events');
-        stream.onmessage = event => {
-          try {
-            const state = JSON.parse(event.data);
-            if (!seeded.current) {
-              seeded.current = true;
-              const savedConnections = state?.settings?.connections;
-              const lastConnection = Array.isArray(savedConnections) && savedConnections.length
-                ? savedConnections[0] : null;
-              const seed = state.binding || lastConnection;
-              const mode = !seed || seed.native === true;
-              setAlias(seed?.alias || '');
-              setWorkspace(seed?.workspace || '');
-              setNative(mode);
-              setApproval(seed?.approvalPolicy || (mode ? 'never' : 'untrusted'));
-              setSandbox(seed?.sandbox || 'workspace-write');
-            }
-            setSnapshot(state);
-            setStreamError(false);
-          } catch {
-            setStreamError(true);
-          }
+        const seedFromSnapshot = state => {
+          if (!state || seeded.current) return;
+          seeded.current = true;
+          const savedConnections = state?.settings?.connections;
+          const lastConnection = Array.isArray(savedConnections) && savedConnections.length
+            ? savedConnections[0] : null;
+          const seed = state.binding || lastConnection;
+          const mode = !seed || seed.native === true;
+          setAlias(seed?.alias || '');
+          setWorkspace(seed?.workspace || '');
+          setNative(mode);
+          setApproval(seed?.approvalPolicy || (mode ? 'never' : 'untrusted'));
+          setSandbox(seed?.sandbox || 'workspace-write');
         };
-        stream.onerror = () => setStreamError(true);
-        return () => stream.close();
+        const receive = state => {
+          seedFromSnapshot(state);
+          setSnapshot(state);
+          setStreamError(live.streamError);
+        };
+        // A remounted panel reuses the snapshot the shared stream already has, so the panel
+        // paints the live conversation on the first frame instead of a setup card.
+        if (live.snapshot) receive(live.snapshot);
+        else setStreamError(live.streamError);
+        const remove = live.addListener(receive);
+        live.start();
+        return remove;
       }, []);
 
       useEffect(() => {
