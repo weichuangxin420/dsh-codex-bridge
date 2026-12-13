@@ -35,6 +35,36 @@ function sanitizeModels(raw) {
   return out;
 }
 
+function sanitizeRateWindow(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const usedPercent = Number.isFinite(entry.usedPercent) ? Math.min(100, Math.max(0, entry.usedPercent)) : null;
+  const windowDurationMins = Number.isFinite(entry.windowDurationMins) ? entry.windowDurationMins : null;
+  const resetsAt = Number.isFinite(entry.resetsAt) ? entry.resetsAt : null;
+  if (usedPercent === null && resetsAt === null) return null;
+  return { usedPercent, windowDurationMins, resetsAt };
+}
+
+function sanitizeRateLimits(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const primary = sanitizeRateWindow(raw.primary);
+  const secondary = sanitizeRateWindow(raw.secondary);
+  const credits = raw.credits && typeof raw.credits === 'object'
+    ? {
+      hasCredits: raw.credits.hasCredits === true,
+      unlimited: raw.credits.unlimited === true,
+      balance: typeof raw.credits.balance === 'string' ? raw.credits.balance.slice(0, 40) : null,
+    }
+    : null;
+  if (!primary && !secondary && !credits) return null;
+  return {
+    limitId: typeof raw.limitId === 'string' ? raw.limitId.slice(0, 60) : null,
+    planType: typeof raw.planType === 'string' ? raw.planType.slice(0, 40) : null,
+    primary,
+    secondary,
+    credits,
+  };
+}
+
 async function saveJsonAtomic(file, value) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = file + '.' + randomUUID() + '.tmp';
@@ -71,7 +101,9 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
   const lifetime = new AbortController();
   const catalogFile = path.join(directory, 'models.json');
   const catalogByAlias = new Map();
+  const rateLimitsByAlias = new Map();
   const catalogListeners = new Set();
+  const metaListeners = new Set();
   let lastSavedCatalog = '';
 
   try {
@@ -81,7 +113,18 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
         const clean = sanitizeModels(list);
         if (alias && clean.length) catalogByAlias.set(alias, clean);
       }
-      lastSavedCatalog = JSON.stringify(Object.fromEntries(catalogByAlias));
+    }
+    if (saved?.rateLimitsByAlias && typeof saved.rateLimitsByAlias === 'object') {
+      for (const [alias, limits] of Object.entries(saved.rateLimitsByAlias)) {
+        const clean = sanitizeRateLimits(limits);
+        if (alias && clean) rateLimitsByAlias.set(alias, clean);
+      }
+    }
+    if (catalogByAlias.size > 0 || rateLimitsByAlias.size > 0) {
+      lastSavedCatalog = JSON.stringify({
+        byAlias: Object.fromEntries(catalogByAlias),
+        rateLimitsByAlias: Object.fromEntries(rateLimitsByAlias),
+      });
     }
   } catch {
     // No cached Codex model catalog yet.
@@ -89,18 +132,25 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
 
   let catalogSaving = Promise.resolve();
   function persistCatalog() {
-    if (lifetime.signal.aborted || catalogByAlias.size === 0) return;
-    const obj = Object.fromEntries(catalogByAlias);
-    const fp = JSON.stringify(obj);
+    if (lifetime.signal.aborted || (catalogByAlias.size === 0 && rateLimitsByAlias.size === 0)) return;
+    const byAlias = Object.fromEntries(catalogByAlias);
+    const limitsObj = Object.fromEntries(rateLimitsByAlias);
+    const fp = JSON.stringify({ byAlias, rateLimitsByAlias: limitsObj });
     if (fp === lastSavedCatalog) return;
     lastSavedCatalog = fp;
-    const payload = { byAlias: obj, updatedAt: Date.now() };
+    const payload = { byAlias, rateLimitsByAlias: limitsObj, updatedAt: Date.now() };
     catalogSaving = catalogSaving.then(() => saveJsonAtomic(catalogFile, payload)).catch(() => {});
   }
 
   function notifyCatalog() {
     for (const fn of catalogListeners) {
       try { fn(); } catch { /* isolate listener */ }
+    }
+  }
+
+  function notifyMeta(detail) {
+    for (const fn of metaListeners) {
+      try { fn(detail); } catch { /* isolate listener */ }
     }
   }
 
@@ -116,17 +166,46 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
     return true;
   }
 
-  const syncPanelModels = () => {
+  function recordRateLimits(alias, rawLimits, sessionId) {
+    if (typeof alias !== 'string' || !alias) return false;
+    const clean = sanitizeRateLimits(rawLimits);
+    if (!clean) return false;
+    const prev = rateLimitsByAlias.get(alias);
+    if (prev && JSON.stringify(prev) === JSON.stringify(clean)) return false;
+    rateLimitsByAlias.set(alias, clean);
+    persistCatalog();
+    notifyMeta({ alias, ...(sessionId ? { sessionId } : {}) });
+    return true;
+  }
+
+  function rateLimitsFor(alias, liveLimits) {
+    const cleanLive = sanitizeRateLimits(liveLimits);
+    if (cleanLive) return cleanLive;
+    if (typeof alias !== 'string' || !alias) return null;
+    try {
+      const panelSnap = snapshot();
+      if (panelSnap?.binding?.alias === alias) {
+        const cleanPanel = sanitizeRateLimits(panelSnap.rateLimits);
+        if (cleanPanel) return cleanPanel;
+      }
+    } catch { /* ignore snapshot errors */ }
+    return rateLimitsByAlias.get(alias) ?? null;
+  }
+
+  const syncPanelMeta = () => {
     try {
       const snap = snapshot();
       const alias = snap?.binding?.alias;
       if (alias && Array.isArray(snap.models) && snap.models.length) {
         recordModels(alias, snap.models);
       }
+      if (alias && snap?.rateLimits) {
+        recordRateLimits(alias, snap.rateLimits);
+      }
     } catch { /* ignore snapshot errors */ }
   };
-  syncPanelModels();
-  const unsubscribePanel = typeof subscribe === 'function' ? subscribe(syncPanelModels) : () => {};
+  syncPanelMeta();
+  const unsubscribePanel = typeof subscribe === 'function' ? subscribe(syncPanelMeta) : () => {};
 
   function profiles() {
     return Array.from(connections(snapshot()), ([id, { alias, native, model, effort }]) =>
@@ -194,6 +273,12 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
     return () => { catalogListeners.delete(listener); };
   }
 
+  function onMetaChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    metaListeners.add(listener);
+    return () => { metaListeners.delete(listener); };
+  }
+
   async function info(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) return null;
     const entry = live.get(sessionId);
@@ -202,6 +287,7 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
       const b = state.binding ?? entry.profile;
       const alias = b?.alias ?? entry.profile?.alias;
       const availableModels = models(alias).map(m => m.id);
+      const rateLimits = rateLimitsFor(alias, state.rateLimits);
       return {
         alias,
         model: b?.model ?? entry.profile?.model,
@@ -209,6 +295,7 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
         native: entry.profile?.native === true,
         connected: Boolean(state.connectionId),
         ...(availableModels.length ? { availableModels } : {}),
+        ...(rateLimits ? { rateLimits } : {}),
       };
     }
     try {
@@ -216,6 +303,7 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
       const profile = saved.binding ?? saved.settings.connections[0];
       if (!profile) return null;
       const availableModels = models(profile.alias).map(m => m.id);
+      const rateLimits = rateLimitsFor(profile.alias, null);
       return {
         alias: profile.alias,
         model: profile.model,
@@ -223,6 +311,7 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
         native: profile.native === true,
         connected: false,
         ...(availableModels.length ? { availableModels } : {}),
+        ...(rateLimits ? { rateLimits } : {}),
       };
     } catch {
       return null;
@@ -248,15 +337,16 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
             store, saved, strictResume: true, reconnectMax: 0,
             onAssistant: (...args) => entry.message?.(...args),
           });
-          const syncSessionModels = () => {
+          const syncSessionMeta = () => {
             const st = sessionBridge.snapshot();
             const alias = st.binding?.alias ?? profile.alias;
             if (alias && Array.isArray(st.models) && st.models.length) recordModels(alias, st.models);
+            if (alias && st.rateLimits) recordRateLimits(alias, st.rateLimits, sessionId);
           };
           entry = {
             profile,
             bridge: sessionBridge,
-            unsubModels: typeof sessionBridge.subscribe === 'function' ? sessionBridge.subscribe(syncSessionModels) : undefined,
+            unsubModels: typeof sessionBridge.subscribe === 'function' ? sessionBridge.subscribe(syncSessionMeta) : undefined,
           };
           live.set(sessionId, entry);
         }
@@ -272,6 +362,9 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
             await bridge.connect(profile);
           } finally {
             stop.removeEventListener('abort', cancel);
+          }
+          if (typeof bridge.refreshMeta === 'function') {
+            void bridge.refreshMeta().catch(() => {});
           }
         }
         stop.throwIfAborted();
@@ -308,10 +401,11 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
     lifetime.abort();
     unsubscribePanel?.();
     catalogListeners.clear();
+    metaListeners.clear();
     await Promise.allSettled(Array.from(live, ([id, entry]) => release(id, entry)));
   }
 
-  return { profiles, models, onCatalogChange, info, bind, run, dispose };
+  return { profiles, models, onCatalogChange, onMetaChange, info, bind, run, dispose };
 }
 
 // send() acknowledges turn/start. Keep listening until completion or disconnect.

@@ -298,7 +298,13 @@ function normalizeRateWindow(entry) {
 }
 
 function normalizeRateLimits(response) {
-  const limits = response?.rateLimits;
+  const limits = isRecord(response?.rateLimits)
+    ? response.rateLimits
+    : (isRecord(response?.rateLimitsByLimitId)
+      ? (isRecord(response.rateLimitsByLimitId.codex)
+        ? response.rateLimitsByLimitId.codex
+        : Object.values(response.rateLimitsByLimitId).find(isRecord))
+      : null);
   if (!isRecord(limits)) return null;
   return {
     limitId: typeof limits.limitId === 'string' ? limits.limitId.slice(0, 60) : null,

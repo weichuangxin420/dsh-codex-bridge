@@ -273,3 +273,45 @@ test('sessions service persists Codex models per host alias, hydrates cold on re
   const coldInfo = await serviceB.info('cold-codex');
   assert.deepEqual(coldInfo.availableModels, ['gpt-5.4']);
 });
+
+test('sessions service persists Codex rate limits per host alias, exposes them in info(), and fires onMetaChange', async t => {
+  const f = await fixture(t);
+  let notifyPanel = null;
+  const serviceA = createSessionService({
+    directory: path.join(f.workspace, 'quota-state'),
+    snapshot: () => f.panel,
+    subscribe: fn => { notifyPanel = fn; return () => { notifyPanel = null; }; },
+    createBridge: options => new CodexBridge({ ...options }),
+  });
+  const metaEvents = [];
+  const off = serviceA.onMetaChange(detail => metaEvents.push(detail));
+
+  f.panel.rateLimits = {
+    limitId: 'codex',
+    planType: 'pro',
+    primary: { usedPercent: 18, windowDurationMins: 300, resetsAt: 1797150000 },
+    secondary: { usedPercent: 36, windowDurationMins: 10080, resetsAt: 1797600000 },
+    credits: null,
+  };
+  notifyPanel();
+  assert.equal(metaEvents.length, 1);
+  assert.equal(metaEvents[0].alias, 'dev');
+
+  await new Promise(resolve => setTimeout(resolve, 40));
+  off();
+  await serviceA.dispose();
+
+  const emptyPanel = { ...f.panel, rateLimits: null };
+  const serviceB = createSessionService({
+    directory: path.join(f.workspace, 'quota-state'),
+    snapshot: () => emptyPanel,
+    createBridge: options => new CodexBridge({ ...options }),
+  });
+  t.after(() => serviceB.dispose());
+
+  const [profile] = serviceB.profiles();
+  await serviceB.bind({ sessionId: 'quota-sess', workspace: f.workspace, profileId: profile.id });
+  const coldInfo = await serviceB.info('quota-sess');
+  assert.equal(coldInfo.rateLimits.primary.usedPercent, 18);
+  assert.equal(coldInfo.rateLimits.secondary.resetsAt, 1797600000);
+});
