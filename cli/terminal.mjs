@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline/promises'
 import { stdin, stdout, stderr } from 'node:process'
 import { target } from './transport.mjs'
-import { openSession } from './session.mjs'
+import { listSessionsForTarget, openSession } from './session.mjs'
 import { parseReviewCommand } from './review.mjs'
 import { infoLines, promptStatus } from './status.mjs'
 
@@ -13,6 +13,7 @@ const commands = [
   '/model [ID]            选择模型，不带 ID 恢复默认',
   '/new                   为当前目标新开会话',
   '/resume ID             在当前目标恢复指定会话',
+  '/sessions [数量]       列出当前目标可恢复的会话',
   '/review [分支|commit SHA] 代码审查，默认审查未提交改动',
   '/status                显示目标、会话、模型、额度与上下文',
   '/help   /exit          显示帮助、退出',
@@ -30,6 +31,27 @@ function oneLine(s) {
 export function describe(t) {
   const location = t.local ? t.host + ' → 本地 ' + t.local : (t.host || 'local') + ' ' + t.cwd
   return clean(t.agent + (t.model ? ' · ' + t.model : '') + ' @ ' + location)
+}
+
+function formatWhen(value) {
+  if (!Number.isFinite(value)) return ''
+  const date = new Date(value > 1e12 ? value : value * 1000)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = number => String(number).padStart(2, '0')
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+    + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
+}
+
+export function formatSessionEntry(entry) {
+  const bits = [oneLine(entry.id, 100)]
+  if (entry.title) bits.push(oneLine(entry.title, 120))
+  else if (entry.cwd) bits.push(oneLine(entry.cwd, 200))
+  if (entry.model) bits.push(oneLine(entry.model, 80))
+  if (entry.updatedAt) {
+    const when = formatWhen(entry.updatedAt)
+    if (when) bits.push(when)
+  }
+  return bits.join(' · ')
 }
 
 export function switchTarget(t, line) {
@@ -187,6 +209,26 @@ export async function terminal(initial, prompt, json) {
     })
   }
 
+  async function showSessions(argument) {
+    const text = argument.trim()
+    if (text && !/^\d+$/u.test(text)) throw new Error('用法：/sessions [数量]')
+    const limit = text ? Number(text) : 20
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new Error('数量需要在 1 到 50 之间')
+    running = new AbortController()
+    try {
+      const list = await listSessionsForTarget({ ...t, resume: undefined }, running.signal)
+      const shown = list.slice(0, limit)
+      if (!shown.length) {
+        log('没有找到可恢复的会话')
+        return
+      }
+      for (const entry of shown) log(formatSessionEntry(entry))
+      if (list.length > shown.length) log('… 共 ' + list.length + ' 个会话')
+    } finally {
+      running = undefined
+    }
+  }
+
   process.on('SIGINT', interrupt)
   process.on('SIGTERM', shutdown)
   if (rl) {
@@ -217,6 +259,9 @@ export async function terminal(initial, prompt, json) {
         else if (line === '/exit') break
         else if (line === '/help') log(commands)
         else if (line === '/status') status()
+        else if (line === '/sessions' || line.startsWith('/sessions ')) {
+          await showSessions(line.slice('/sessions'.length))
+        }
         else if (line === '/review' || line.startsWith('/review ')) {
           await review(line.slice('/review'.length))
         }

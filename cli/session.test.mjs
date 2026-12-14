@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { openSession } from './session.mjs'
+import { listSessionsForTarget, openSession } from './session.mjs'
 
 // Hold ACP prompts open until the test completes the turn. Codex finishes by event.
 async function conversation(t, options, replies = {}, openTunnel) {
@@ -413,4 +413,61 @@ test('Codex reasoning summaries and ACP thoughts reach the UI without becoming a
   assert.deepEqual(acp.stream, [])
   acp.prompt.resolve({ stopReason: 'end_turn' })
   await acpPending
+})
+
+function listingPeer(calls, replies) {
+  return {
+    closed: false,
+    async request(method, params) {
+      calls.push([method, params])
+      if (!Object.hasOwn(replies, method)) throw new Error('Unexpected request ' + method)
+      return replies[method]
+    },
+    notify() {},
+    close() { this.closed = true },
+  }
+}
+
+test('session listing reads Codex threads and ACP sessions without creating a session', async () => {
+  const codexCalls = []
+  const codexPeer = listingPeer(codexCalls, {
+    initialize: {},
+    'thread/list': {
+      data: [
+        { id: 'thread-1', name: 'Fix build', model: 'gpt-5', cwd: '/remote', updatedAt: 100 },
+        { id: 'thread-2', preview: 'Preview text' },
+        { id: 'thread-3', title: 'ignored' },
+        { name: 'missing id' },
+      ],
+    },
+  })
+  const codex = await listSessionsForTarget({ agent: 'codex' }, undefined, () => codexPeer)
+  assert.equal(codexPeer.closed, true)
+  assert.deepEqual(codexCalls.map(([method]) => method), ['initialize', 'thread/list'])
+  assert.deepEqual(codexCalls[1][1], { limit: 50, sortKey: 'updated_at', sortDirection: 'desc' })
+  assert.deepEqual(codex, [
+    { id: 'thread-1', title: 'Fix build', model: 'gpt-5', cwd: '/remote', updatedAt: 100 },
+    { id: 'thread-2', title: 'Preview text', model: null, cwd: null, updatedAt: null },
+    { id: 'thread-3', title: '', model: null, cwd: null, updatedAt: null },
+  ])
+
+  const acpCalls = []
+  const acpPeer = listingPeer(acpCalls, {
+    initialize: { protocolVersion: 1 },
+    'session/list': {
+      sessions: [
+        { sessionId: 's1', cwd: '/projects/app' },
+        { sessionId: 's2', cwd: '/projects/app', title: 'Named' },
+        { cwd: '/projects/app' },
+      ],
+    },
+  })
+  const acp = await listSessionsForTarget(
+    { agent: 'dsh', host: 'dev', local: '/projects/app' }, undefined, () => acpPeer,
+  )
+  assert.deepEqual(acpCalls[1], ['session/list', { cwd: '/projects/app' }])
+  assert.deepEqual(acp, [
+    { id: 's1', title: '', model: null, cwd: '/projects/app', updatedAt: null },
+    { id: 's2', title: 'Named', model: null, cwd: '/projects/app', updatedAt: null },
+  ])
 })

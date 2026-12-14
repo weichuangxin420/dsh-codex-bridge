@@ -35,6 +35,12 @@ function modelFromConfig(state) {
   return typeof value === 'string' ? value : null
 }
 
+function remoteCwdFor(target) {
+  return target.cwd ?? (target.agent === 'dsh'
+    ? target.local?.startsWith('/') ? target.local : '/vps-codex-local'
+    : '/tmp')
+}
+
 export async function probe(target, dial = connect) {
   const peer = dial(target, { close() {}, notify() {}, request() {} })
   try {
@@ -55,10 +61,7 @@ async function openAcp(peer, target, info, mcpServers = []) {
   // for the ACP session. Use the local path when the remote POSIX host accepts
   // the same spelling; otherwise use a neutral directory. Built-in remote tools
   // are not the project workspace; MCP instructions direct project work locally.
-  const remoteCwd = target.cwd ?? (target.agent === 'dsh'
-    ? target.local?.startsWith('/') ? target.local : '/vps-codex-local'
-    : '/tmp')
-  const params = { cwd: remoteCwd, mcpServers }
+  const params = { cwd: remoteCwdFor(target), mcpServers }
   let method = 'session/new'
   if (target.resume) {
     if (caps.sessionCapabilities?.resume) method = 'session/resume'
@@ -100,6 +103,71 @@ async function openCodex(peer, t, localWorkspace) {
   if (!state.thread?.id) throw new Error('Codex 未返回线程 ID')
   const model = typeof state.model === 'string' && state.model ? state.model : t.model ?? null
   return { id: state.thread.id, model }
+}
+
+async function requestWithTimeout(peer, method, params, timeoutMs = 10_000) {
+  let timer
+  try {
+    return await Promise.race([
+      peer.request(method, params, 0),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(method + ' 超时')), timeoutMs)
+        timer.unref?.()
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** List resumable sessions for one target without creating a new session. */
+export async function listSessionsForTarget(target, signal, dial = connect) {
+  signal?.throwIfAborted()
+  const codex = target.agent === 'codex'
+  const peer = dial(target, { notify() {}, request() {}, close() {} })
+  const abort = () => peer.close(signal.reason ?? new Error('已取消'))
+  signal?.addEventListener('abort', abort, { once: true })
+  try {
+    const info = await initialize(peer, codex)
+    if (!codex && info.protocolVersion !== 1) throw new Error('需要 ACP v1')
+    if (codex) {
+      const response = await requestWithTimeout(peer, 'thread/list', {
+        limit: 50, sortKey: 'updated_at', sortDirection: 'desc',
+      })
+      const sessions = []
+      for (const thread of Array.isArray(response?.data) ? response.data : []) {
+        if (!thread || typeof thread.id !== 'string' || !thread.id) continue
+        sessions.push({
+          id: thread.id,
+          title: typeof thread.name === 'string' && thread.name
+            ? thread.name
+            : typeof thread.preview === 'string' ? thread.preview : '',
+          model: typeof thread.model === 'string' ? thread.model : null,
+          cwd: typeof thread.cwd === 'string' ? thread.cwd : null,
+          updatedAt: Number.isFinite(thread.updatedAt) ? thread.updatedAt : null,
+        })
+        if (sessions.length >= 50) break
+      }
+      return sessions
+    }
+    const response = await requestWithTimeout(peer, 'session/list', { cwd: remoteCwdFor(target) })
+    const sessions = []
+    for (const session of Array.isArray(response?.sessions) ? response.sessions : []) {
+      if (!session || typeof session.sessionId !== 'string' || !session.sessionId) continue
+      sessions.push({
+        id: session.sessionId,
+        title: typeof session.title === 'string' ? session.title : '',
+        model: null,
+        cwd: typeof session.cwd === 'string' ? session.cwd : null,
+        updatedAt: null,
+      })
+      if (sessions.length >= 50) break
+    }
+    return sessions
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    peer.close()
+  }
 }
 
 function acpDecision(options, allow) {

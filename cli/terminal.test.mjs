@@ -4,7 +4,13 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { target } from './transport.mjs'
-import { clean, describe, switchTarget } from './terminal.mjs'
+import { clean, describe, formatSessionEntry, switchTarget } from './terminal.mjs'
+
+test('session listings keep identity, title, model and time on one line', () => {
+  const line = formatSessionEntry({ id: 'id-1', title: 'Fix\nbuild', model: 'gpt-5', updatedAt: 1700000000 })
+  assert.match(line, /^id-1 · Fix build · gpt-5 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u)
+  assert.equal(formatSessionEntry({ id: 'id-2', cwd: '/projects/app' }), 'id-2 · /projects/app')
+})
 
 test('switches preserve the selected filesystem without sharing sessions or models', () => {
   let t = target({ model: 'm', resume: 'id' })
