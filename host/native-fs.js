@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isRecord } from './errors.js';
 import { exposedName } from './local-tools.js';
 
-const FILE_BYTES = 64 * 1024;
+const FILE_BYTES = 512 * 1024;
 const DIRECTORY_ENTRIES = 256;
 const TEMP_PREFIX = '.dsh-codex-bridge-';
 const TEXT_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -114,7 +114,7 @@ function assertSamePath(previous, current) {
 async function readFile(state, signal) {
   if (!state.entry) throw missing();
   if (!state.entry.isFile() || state.entry.size > FILE_BYTES) {
-    throw rpcError(-32600, 'Choose a UTF-8 file no larger than 64 KiB.');
+    throw rpcError(-32600, 'Choose a UTF-8 file no larger than 512 KiB.');
   }
   const handle = await open(state.target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
@@ -128,7 +128,7 @@ async function readFile(state, signal) {
       if (!bytesRead) break;
       length += bytesRead;
     }
-    if (length > FILE_BYTES) throw rpcError(-32600, 'Choose a UTF-8 file no larger than 64 KiB.');
+    if (length > FILE_BYTES) throw rpcError(-32600, 'Choose a UTF-8 file no larger than 512 KiB.');
     const after = await handle.stat({ bigint: true });
     if (after.mtimeNs !== entry.mtimeNs || after.ctimeNs !== entry.ctimeNs || after.size !== entry.size || after.nlink !== 1n) {
       throw rpcError(-32600, 'The file changed while being read.');
@@ -152,11 +152,11 @@ function decodeText(bytes) {
 
 function decodeData(value) {
   if (typeof value !== 'string' || value.length > Math.ceil(FILE_BYTES / 3) * 4) {
-    throw rpcError(-32602, 'Provide base64 text no larger than 64 KiB.');
+    throw rpcError(-32602, 'Provide base64 text no larger than 512 KiB.');
   }
   const bytes = Buffer.from(value, 'base64');
   if (bytes.length > FILE_BYTES || bytes.toString('base64') !== value) {
-    throw rpcError(-32602, 'Provide base64 text no larger than 64 KiB.');
+    throw rpcError(-32602, 'Provide base64 text no larger than 512 KiB.');
   }
   return bytes;
 }

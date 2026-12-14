@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -18,7 +18,7 @@ async function fixture(t) {
   const calls = [];
   const opened = [];
   const ready = Promise.withResolvers();
-  const server = { removed: false, executions: 0 };
+  const server = { removed: false, executions: 0, bridges: [] };
   let threads = 0;
   let turns = 0;
   const connect = async (alias, root, signal, hooks) => {
@@ -27,6 +27,7 @@ async function fixture(t) {
       notify() {}, close() {}, async waitForExit() {},
       async request(method, params) {
         calls.push({ method, params });
+        if (method === 'account/rateLimits/read' && server.readLimits) return server.readLimits();
         if (method === 'thread/start') return { thread: { id: 'thread-' + ++threads } };
         if (method === 'thread/resume') {
           if (server.removed) throw new BridgeError('codex_error', 'no rollout found for thread id ' + params.threadId);
@@ -41,6 +42,7 @@ async function fixture(t) {
         const base = { threadId, turnId: turn.id };
         const text = input[0].text;
         hooks.notification('turn/started', { threadId, turn });
+        if (server.usage) hooks.notification('thread/tokenUsage/updated', { ...base, tokenUsage: server.usage });
         if (text === 'wait') {
           ready.resolve();
           return { turn };
@@ -62,6 +64,9 @@ async function fixture(t) {
             ...base, itemId: turn.id, questions: [{ id: 'q', question: 'Which folder?' }],
           });
         }
+        if (text === 'patch') {
+          hooks.notification('turn/diff/updated', { ...base, diff: '--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b' });
+        }
         if (text === 'reason') {
           const rid = 'r-' + turn.id;
           hooks.notification('item/reasoning/summaryTextDelta', { ...base, itemId: rid, summaryIndex: 0, delta: 'Step 1. ' });
@@ -77,27 +82,34 @@ async function fixture(t) {
   };
 
   const services = [];
-  const create = () => {
+  const create = (overrides = {}) => {
     const service = createSessionService({
       directory: path.join(workspace, 'state'), snapshot: () => panel,
-      createBridge: options => new CodexBridge({
-        ...options, connect,
-        connectNative: async (...args) => ({
-          rpc: await connect(...args),
-          register: async id => { server.environment = id; },
-          close: async () => {},
-        }),
-        prepare: async () => ({
-          approval: true, command: 'echo hello', workdir: workspace,
-          execute: async () => { server.executions++; return { exitCode: 0 }; },
-        }),
-      }),
+      subscribe(fn) { server.panelChange = fn; return () => {}; },
+      createBridge: options => {
+        const bridge = new CodexBridge({
+          ...options, connect,
+          connectNative: async (...args) => ({
+            rpc: await connect(...args),
+            register: async id => { server.environment = id; },
+            close: async () => {},
+          }),
+          prepare: async () => ({
+            approval: true, command: 'echo hello', workdir: workspace,
+            execute: async () => { server.executions++; return { exitCode: 0 }; },
+          }),
+        });
+        server.bridges.push(bridge);
+        return bridge;
+      },
+      ...overrides,
     });
     services.push(service);
     return service;
   };
   const service = create();
   t.after(async () => {
+    // Drain all pending catalog writes before removing the shared workspace.
     await Promise.all(services.map(instance => instance.dispose()));
     await rm(workspace, { recursive: true, force: true });
   });
@@ -148,6 +160,21 @@ test('a cold session resumes its exact thread and a deleted remote thread cannot
   await assert.rejects(f.run('persist', 'third', {}, t.signal, f.create()), /no rollout/);
   assert.equal(f.calls.filter(c => c.method === 'thread/start').length, 1);
   assert.equal(f.calls.filter(c => c.method === 'turn/start').length, 2);
+});
+
+test('ORAC forwards large text attachments as separate turn inputs, including file-only turns', async t => {
+  const f = await fixture(t);
+  assert.equal(f.service.supportsFiles, true);
+  await f.bind('files');
+  const files = [{ name: 'report.md', text: 'x'.repeat(16_000) }];
+  for (const text of ['review', '']) {
+    await f.service.run({ sessionId: 'files', workspace: f.workspace, text, files, signal: t.signal }, { emit() {} });
+    const input = f.calls.findLast(call => call.method === 'turn/start').params.input;
+    assert.equal(input.length, text ? 2 : 1);
+    if (text) assert.equal(input[0].text, text);
+    assert.ok(input.at(-1).text.includes(files[0].name));
+    assert.ok(input.at(-1).text.includes(files[0].text));
+  }
 });
 
 test('only an explicit one-time grant can run a command even when the panel auto-approves', async t => {
@@ -286,18 +313,18 @@ test('sessions service persists Codex rate limits per host alias, exposes them i
   const metaEvents = [];
   const off = serviceA.onMetaChange(detail => metaEvents.push(detail));
 
+  const now = Math.floor(Date.now() / 1000);
   f.panel.rateLimits = {
     limitId: 'codex',
     planType: 'pro',
-    primary: { usedPercent: 18, windowDurationMins: 300, resetsAt: 1797150000 },
-    secondary: { usedPercent: 36, windowDurationMins: 10080, resetsAt: 1797600000 },
+    primary: { usedPercent: 18, windowDurationMins: 300, resetsAt: now + 3600 },
+    secondary: { usedPercent: 36, windowDurationMins: 10080, resetsAt: now + 86400 },
     credits: null,
   };
   notifyPanel();
   assert.equal(metaEvents.length, 1);
   assert.equal(metaEvents[0].alias, 'dev');
 
-  await new Promise(resolve => setTimeout(resolve, 40));
   off();
   await serviceA.dispose();
 
@@ -313,5 +340,207 @@ test('sessions service persists Codex rate limits per host alias, exposes them i
   await serviceB.bind({ sessionId: 'quota-sess', workspace: f.workspace, profileId: profile.id });
   const coldInfo = await serviceB.info('quota-sess');
   assert.equal(coldInfo.rateLimits.primary.usedPercent, 18);
-  assert.equal(coldInfo.rateLimits.secondary.resetsAt, 1797600000);
+  assert.equal(coldInfo.rateLimits.secondary.resetsAt, now + 86400);
+});
+
+const limits = usedPercent => ({ limitId: 'codex', primary: { usedPercent, windowDurationMins: 300 } });
+
+test('context usage follows the last request in one session across idle disconnect and resume', async t => {
+  const f = await fixture(t);
+  await f.bind('first');
+  await f.bind('second');
+  const events = [];
+  f.service.onMetaChange(event => { if (event.contextOnly) events.push(event.sessionId); });
+  const context = async (id, source = f.service) => (await source.info(id, { skipModels: true })).contextUsage;
+  assert.equal(await context('first'), null);
+  f.server.usage = { last: { totalTokens: 46_080 }, total: { totalTokens: 590_000 }, modelContextWindow: 128_000 };
+  await f.run('first', 'hello');
+  const expected = { usedTokens: 46_080, contextWindow: 128_000 };
+  assert.deepEqual(await context('first'), expected);
+  assert.equal(await context('second'), null);
+  await f.run('first', 'unchanged');
+  assert.deepEqual(events, ['first']);
+  f.server.usage = { last: { totalTokens: 40 }, modelContextWindow: 0 };
+  await f.run('second', 'missing window');
+  assert.equal(await context('second'), null);
+  await f.service.dispose();
+  const reopened = f.create();
+  assert.deepEqual(await context('first', reopened), expected);
+  f.server.usage = undefined;
+  await f.run('first', 'resume', {}, t.signal, reopened);
+  assert.deepEqual(await context('first', reopened), expected);
+  f.server.usage = { last: { totalTokens: 512 }, modelContextWindow: 128_000 };
+  await f.run('first', 'after compaction', {}, t.signal, reopened);
+  assert.equal((await context('first', reopened)).usedTokens, 512);
+  f.server.usage = { total: { totalTokens: 1_000_000 }, modelContextWindow: 128_000 };
+  await f.run('first', 'no current usage', {}, t.signal, reopened);
+  assert.equal(await context('first', reopened), null);
+});
+
+test('same-host sessions share the latest read despite panel events and late RPC responses', async t => {
+  const f = await fixture(t);
+  const used = async id => (await f.service.info(id)).rateLimits?.primary?.usedPercent;
+  f.panel.rateLimits = limits(15);
+  f.panel.rateLimitsReadAt = Date.now() - 100;
+  f.server.panelChange();
+  await f.bind('one');
+  await f.bind('two');
+  await f.bind('idle');
+  f.server.readLimits = () => ({ rateLimits: limits(35) });
+  await f.run('one', 'first');
+  const pending = Promise.withResolvers();
+  f.server.readLimits = () => pending.promise;
+  const stale = f.server.bridges[0].refreshRateLimits();
+  const events = [];
+  f.service.onMetaChange(detail => events.push(detail));
+  f.server.readLimits = () => ({ rateLimits: limits(62) });
+  await f.run('two', 'second');
+  pending.resolve({ rateLimits: limits(41) });
+  await stale;
+  f.server.panelChange();
+  await f.run('one', 'ordinary tool update');
+  assert.deepEqual(events.filter(event => event.alias), [{ alias: 'dev' }]);
+  assert.ok(events.some(event => event.sessionId === 'two'));
+  assert.equal((await f.service.info('two')).connectionStatus, 'connected');
+  for (const id of ['one', 'two', 'idle']) assert.equal(await used(id), 62);
+  await f.service.dispose();
+  const cold = f.create();
+  assert.equal((await cold.info('idle')).rateLimits.primary.usedPercent, 62);
+});
+
+test('quota reads prefer the codex bucket, never show other buckets, and respect newer clears', async t => {
+  const f = await fixture(t);
+  await f.bind('quota');
+  await f.run('quota', 'hello');
+  const bridge = f.server.bridges[0];
+  const other = { ...limits(98), limitId: 'other' };
+  const read = async response => {
+    f.server.readLimits = () => response;
+    await bridge.refreshRateLimits();
+    return (await f.service.info('quota')).rateLimits;
+  };
+  assert.equal((await read({ rateLimits: other, rateLimitsByLimitId: { other, codex: limits(20) } })).primary.usedPercent, 20);
+  assert.equal(await read({ rateLimitsByLimitId: { other } }), undefined);
+  assert.equal((await read({ rateLimits: { primary: { usedPercent: 0 } } })).primary.usedPercent, 0);
+  assert.equal(await read({ rateLimits: other }), undefined);
+  const unknown = limits(null);
+  unknown.primary.resetsAt = Math.floor(Date.now() / 1000) + 900;
+  assert.equal(await read({ rateLimits: unknown }), undefined);
+  const pending = Promise.withResolvers();
+  f.server.readLimits = () => pending.promise;
+  const older = bridge.refreshRateLimits();
+  await read({ rateLimits: limits(75) });
+  pending.resolve({ rateLimits: limits(12) });
+  await older;
+  assert.equal(bridge.snapshot().rateLimits.primary.usedPercent, 75);
+});
+
+test('expiry removes just the elapsed window, refreshes once on an existing connection and stops offline', async t => {
+  const f = await fixture(t);
+  const now = Math.floor(Date.now() / 1000);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: now * 1000 });
+  let refreshes = 0;
+  f.panel.rateLimits = {
+    primary: { usedPercent: 100, resetsAt: now + 1 },
+    secondary: { usedPercent: 42, resetsAt: now + 3 },
+  };
+  const service = f.create({
+    directory: path.join(f.workspace, 'reset'),
+    refreshPanelLimits: async () => { refreshes++; throw new Error('offline'); },
+    createBridge: () => assert.fail('passive refresh must not connect'),
+  });
+  await service.bind({ sessionId: 'q', workspace: f.workspace, profileId: service.profiles()[0].id });
+  t.mock.timers.tick(1000);
+  const partial = (await service.info('q')).rateLimits;
+  assert.equal(partial.primary, null);
+  assert.equal(partial.secondary.usedPercent, 42);
+  assert.equal(refreshes, 1);
+  f.panel.connectionId = null;
+  t.mock.timers.tick(2000);
+  assert.equal((await service.info('q')).rateLimits, undefined);
+  assert.equal(refreshes, 1);
+});
+
+test('manual quota refresh is scoped to a bound host and opens no offline connections', async t => {
+  const f = await fixture(t);
+  await f.bind('quota-manual');
+  f.panel.connectionId = null;
+  assert.equal(await f.service.refreshQuota('quota-manual'), false);
+  assert.equal(f.opened.length, 0);
+  await assert.rejects(f.service.refreshQuota('other'));
+  const events = [];
+  await f.run('quota-manual', 'patch', { emit: e => events.push(e) });
+  assert.equal(events.filter(e => e.type === 'turn-diff').length, 1);
+  f.server.readLimits = () => ({ rateLimits: limits(21) });
+  assert.equal(await f.service.refreshQuota('quota-manual'), true);
+  const info = await f.service.info('quota-manual');
+  assert.equal(info.rateLimits.primary.usedPercent, 21);
+  assert.ok(info.rateLimitsReadAt > 0);
+  assert.equal(f.service.diagnostics().online, 1);
+  f.panel.connectionId = 'active-panel';
+  assert.equal(f.service.profiles()[0].rateLimits.primary.usedPercent, 21);
+  assert.equal(f.opened.length, 1);
+});
+
+test('ORAC sessions forward liveOutput updates, keep state.json free of duplicate items, and prune orphans', async t => {
+  const f = await fixture(t);
+  await f.bind('keep-me');
+  await f.bind('drop-me');
+  // Create a custom service whose command streams liveOutput before finishing.
+  const events = [];
+  const stateDir = path.join(f.workspace, 'orac-prune-state');
+  const service = f.create({
+    directory: stateDir,
+    createBridge: options => new CodexBridge({
+      ...options,
+      connect: async (_alias, _root, _signal, hooks) => ({
+        notify() {}, close() {}, async waitForExit() {},
+        async request(method, params) {
+          if (method === 'thread/start') return { thread: { id: 'thread-live' } };
+          if (method !== 'turn/start') return {};
+          const turn = { id: 'turn-live' };
+          const base = { threadId: params.threadId, turnId: turn.id };
+          hooks.notification('turn/started', { threadId: params.threadId, turn });
+          await hooks.request('item/tool/call', {
+            ...base, callId: 'c1', tool: 'local_run_command', arguments: { command: 'npm test' },
+          });
+          hooks.notification('item/completed', { ...base, item: { type: 'agentMessage', id: 'a1', text: 'done' } });
+          hooks.notification('turn/completed', { threadId: params.threadId, turn: { ...turn, status: 'completed' } });
+          return { turn };
+        },
+      }),
+      prepare: async () => ({
+        approval: true, command: 'npm test', workdir: f.workspace,
+        execute: async (_signal, onOutput) => {
+          onOutput?.({ text: 'chunk-1\n', truncated: false });
+          onOutput?.({ text: 'chunk-1\nchunk-2\n', truncated: false });
+          return { exitCode: 0, stdout: 'chunk-1\nchunk-2\n', stderr: '' };
+        },
+      }),
+    }),
+  });
+  const [profile] = service.profiles();
+  await service.bind({ sessionId: 'live-sess', workspace: f.workspace, profileId: profile.id });
+  await service.bind({ sessionId: 'orphan-sess', workspace: f.workspace, profileId: profile.id });
+  await service.run(
+    { sessionId: 'live-sess', workspace: f.workspace, text: 'run', signal: t.signal },
+    { emit: e => events.push(e), approve: () => true },
+  );
+  const liveChunks = events.filter(e => e.type === 'tool' && e.statusChanged === false && e.output);
+  assert.ok(liveChunks.some(e => e.output.includes('chunk-1')));
+  assert.ok(liveChunks.some(e => e.output.includes('chunk-2')));
+
+  // Verify persisted state.json has no duplicate items array bloat.
+  const entries = (await readdir(stateDir, { withFileTypes: true })).filter(d => d.isDirectory());
+  assert.equal(entries.length, 2);
+  for (const dir of entries) {
+    const saved = JSON.parse(await readFile(path.join(stateDir, dir.name, 'state.json'), 'utf8'));
+    assert.deepEqual(saved.items, []);
+  }
+
+  // Prune removes the orphaned session folder while keeping live-sess and models.json.
+  const removed = await service.prune(['live-sess']);
+  assert.equal(removed, 1);
+  const remaining = (await readdir(stateDir, { withFileTypes: true })).filter(d => d.isDirectory());
+  assert.equal(remaining.length, 1);
 });

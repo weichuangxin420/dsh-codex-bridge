@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const { useEffect, useLayoutEffect, useRef, useState } = React;
+    const memo = (component, areEqual) => (typeof React.memo === 'function' ? React.memo(component, areEqual) : component);
     const panelId = 'dsh-codex-bridge';
     const route = 'api/dsh-codex-bridge/';
     const en = {
@@ -1519,7 +1520,7 @@ window.__ModuleLoader__.load({
     }
 
     function remainingQuota(entry) {
-      const used = Number(entry?.usedPercent);
+      const used = entry?.usedPercent;
       if (!Number.isFinite(used)) return null;
       return Math.max(0, Math.min(100, 100 - used));
     }
@@ -1983,7 +1984,7 @@ window.__ModuleLoader__.load({
       return key ? t(key) : String(status);
     }
 
-    function FeedImage({ item, t, preview, onOpen }) {
+    const FeedImage = memo(function FeedImage({ item, t, preview, onOpen }) {
       const generated = item.generated === true;
       const caption = item.name || (generated ? t('generatedImage') : t('image'));
       // The host persists image items without their data URL; live previews come from the
@@ -2014,9 +2015,9 @@ window.__ModuleLoader__.load({
           onClick: typeof onOpen === 'function' ? () => onOpen(url) : undefined,
         }, h('img', { className: 'dshcb-image-thumb', src: url, alt: caption })),
         path && h('code', { className: 'dshcb-image-path' }, path));
-    }
+    });
 
-    function FeedNotice({ item, t }) {
+    const FeedNotice = memo(function FeedNotice({ item, t }) {
       const kind = typeof item.notice === 'string' && item.notice
         ? item.notice : typeof item.code === 'string' ? item.code : '';
       const keyFor = {
@@ -2037,11 +2038,17 @@ window.__ModuleLoader__.load({
       if (!label) return null;
       return h('div', { className: 'dshcb-notice', role: 'status' },
         h(Icon, { name: 'info', size: 14 }), h('span', null, label));
-    }
+    });
 
+    const parsedOutputCache = new Map();
     function parseToolOutput(output) {
-      if (!output) return null;
-      try { return JSON.parse(output); } catch { return null; }
+      if (!output || typeof output !== 'string') return null;
+      if (parsedOutputCache.has(output)) return parsedOutputCache.get(output);
+      let parsed = null;
+      try { parsed = JSON.parse(output); } catch { parsed = null; }
+      if (parsedOutputCache.size >= 256) parsedOutputCache.delete(parsedOutputCache.keys().next().value);
+      parsedOutputCache.set(output, parsed);
+      return parsed;
     }
 
     function formatCount(value) {
@@ -2271,7 +2278,7 @@ window.__ModuleLoader__.load({
       return groups;
     }
 
-    function ToolRow({ item, t, disabled, act }) {
+    const ToolRow = memo(function ToolRow({ item, t, disabled, act }) {
       const titleKey = item.name === 'native_file_change' ? changeNames[item.changeAction] : toolNames[item.name];
       const title = titleKey ? t(titleKey) : item.name;
       const isCommand = item.name === 'local_run_command' || item.name === 'native_command';
@@ -2353,9 +2360,9 @@ window.__ModuleLoader__.load({
             children: h('kbd', null, 'Esc'),
             onClick: () => act('approve', { id: item.id, allow: false }),
           })));
-    }
+    });
 
-    function MessageRow({ item, t, streaming, reuse, implement, files }) {
+    const MessageRow = memo(function MessageRow({ item, t, streaming, reuse, implement, files }) {
       const user = item.kind === 'user';
       const text = String(item.text ?? '');
       const actions = text && !streaming && h('div', { className: 'dshcb-message-actions' },
@@ -2380,9 +2387,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dshcb-md', 'data-streaming': streaming ? 'true' : 'false' },
           markdownBlocks(item.text, t, files)),
         streaming && !text.trim() ? shimmerRows(2) : actions);
-    }
+    });
 
-    function ReasoningRow({ item, t, open, elapsed, onToggle }) {
+    const ReasoningRow = memo(function ReasoningRow({ item, t, open, elapsed, isLast, onToggle }) {
       const running = item.status === 'running';
       const text = item.text || item.summary || '';
       if (!text && !running) return null;
@@ -2395,7 +2402,7 @@ window.__ModuleLoader__.load({
       h('summary', {
         onClick: event => {
           event?.preventDefault?.();
-          if (!running && typeof onToggle === 'function') onToggle();
+          if (!running && typeof onToggle === 'function') onToggle(item.id, isLast);
         },
       },
       h('span', { className: 'dshcb-reasoning-title' },
@@ -2406,9 +2413,9 @@ window.__ModuleLoader__.load({
       h('div', { className: 'dshcb-reasoning-body' },
         text || null,
         running ? shimmerRows(2) : null));
-    }
+    });
 
-    function PlanCard({ plan, t }) {
+    const PlanCard = memo(function PlanCard({ plan, t }) {
       const steps = Array.isArray(plan?.steps) ? plan.steps.filter(step => step !== null && step !== undefined) : [];
       const statusOf = step => (step && typeof step === 'object' && typeof step.status === 'string' ? step.status : null);
       const textOf = step => (step && typeof step === 'object' ? step.step : String(step ?? ''));
@@ -2426,9 +2433,9 @@ window.__ModuleLoader__.load({
         },
         h('span', { className: 'dshcb-plan-mark', 'aria-hidden': true }, statusOf(step) === 'completed' ? '\u2713' : ''),
         textOf(step)))));
-    }
+    });
 
-    function ReviewBanner({ review, t, files }) {
+    const ReviewBanner = memo(function ReviewBanner({ review, t, files }) {
       const running = review.state === 'running';
       const findings = Array.isArray(review.findings)
         ? review.findings.filter(finding => finding && typeof finding === 'object') : [];
@@ -2473,7 +2480,7 @@ window.__ModuleLoader__.load({
             && h('p', { className: 'dshcb-finding-body' }, finding.body),
           location && (sourceLink(location, location, files) || h('code', { className: 'dshcb-finding-path' }, location)));
       })));
-    }
+    });
 
     async function post(action, data = {}) {
       try {
@@ -2719,6 +2726,64 @@ window.__ModuleLoader__.load({
         publish();
       }
 
+      function sameChange(left, right) {
+        if (left === right) return true;
+        if (!left || !right || typeof left !== typeof right) return false;
+        if (typeof left === 'string') return left === right;
+        return left.action === right.action && left.before === right.before && left.after === right.after;
+      }
+
+      function sameFeedItem(left, right) {
+        if (left === right) return true;
+        if (!left || !right || left.id !== right.id || left.kind !== right.kind || left.status !== right.status) return false;
+        if (left.text !== right.text || left.summary !== right.summary || left.output !== right.output
+          || left.command !== right.command || left.path !== right.path || left.workdir !== right.workdir
+          || left.name !== right.name || left.progress !== right.progress || left.diff !== right.diff
+          || left.autoApproved !== right.autoApproved || left.changeAction !== right.changeAction
+          || left.proposedPlan !== right.proposedPlan || left.steer !== right.steer
+          || left.error !== right.error || left.code !== right.code || left.notice !== right.notice
+          || left.timeoutSeconds !== right.timeoutSeconds || left.mime !== right.mime
+          || left.size !== right.size || left.generated !== right.generated
+          || left.liveOutput?.text !== right.liveOutput?.text
+          || left.liveOutput?.truncated !== right.liveOutput?.truncated
+          || !sameChange(left.change, right.change)) return false;
+        if (left.files || right.files || left.subagent || right.subagent || left.autoReview || right.autoReview) {
+          return JSON.stringify(left.files) === JSON.stringify(right.files)
+            && JSON.stringify(left.subagent) === JSON.stringify(right.subagent)
+            && JSON.stringify(left.autoReview) === JSON.stringify(right.autoReview);
+        }
+        return true;
+      }
+
+      function reconcileSnapshot(previous, next) {
+        if (!previous || !next) return next;
+        if (Array.isArray(previous.items) && Array.isArray(next.items) && previous.items.length) {
+          const byId = new Map();
+          for (const item of previous.items) {
+            if (item && typeof item.id === 'string') byId.set(item.id, item);
+          }
+          let reused = 0;
+          const merged = next.items.map(item => {
+            const old = item && typeof item.id === 'string' ? byId.get(item.id) : null;
+            if (old && sameFeedItem(old, item)) {
+              reused += 1;
+              return old;
+            }
+            return item;
+          });
+          next.items = reused === previous.items.length && merged.length === previous.items.length
+            && merged.every((item, idx) => item === previous.items[idx])
+            ? previous.items : merged;
+        }
+        if (previous.plan && next.plan && JSON.stringify(previous.plan) === JSON.stringify(next.plan)) {
+          next.plan = previous.plan;
+        }
+        if (previous.review && next.review && JSON.stringify(previous.review) === JSON.stringify(next.review)) {
+          next.review = previous.review;
+        }
+        return next;
+      }
+
       function start() {
         if (stream || retry !== null) return;
         try {
@@ -2742,11 +2807,11 @@ window.__ModuleLoader__.load({
           }
           // Opening the transport alone doesn't tell us whether the turn is still running.
           const previous = snapshot;
-          snapshot = next;
+          snapshot = reconcileSnapshot(previous, next);
           streamError = false;
           delay = initialDelay;
-          notifyBackground(previous, next, translate, listeners.size > 0, followUps.state);
-          followUps.observe(previous, next);
+          notifyBackground(previous, snapshot, translate, listeners.size > 0, followUps.state);
+          followUps.observe(previous, snapshot);
           publish();
         };
       }
@@ -3062,7 +3127,7 @@ window.__ModuleLoader__.load({
       const [inputOther, setInputOther] = useState({});
       const [inputSubmitting, setInputSubmitting] = useState(false);
       const [inputError, setInputError] = useState(null);
-      const [notificationPermission, setNotificationPermission] = useState(currentNotificationPermission());
+      const [notificationPermission, setNotificationPermission] = useState(currentNotificationPermission);
       const followUps = live.followUps;
       const [queue, setQueue] = useState(() => followUps.state);
       const queued = queue.items;
@@ -3228,7 +3293,28 @@ window.__ModuleLoader__.load({
       const projectScope = connected && capabilities.projectFiles && binding?.threadId
         ? JSON.stringify([snapshot.connectionId, binding.workspace, binding.threadId]) : null;
       const project = projectScope && projectState?.scope === projectScope && projectState.visible ? projectState : null;
-      const files = projectScope ? { open: openProject, workspace: binding.workspace } : null;
+      const handlersRef = useRef({});
+      handlersRef.current = { openProject, appendDraft, changeMode, request, implementDraft: t('implementDraft') };
+      const stableHandlers = useRef(null);
+      if (!stableHandlers.current) {
+        stableHandlers.current = {
+          openProject: target => handlersRef.current.openProject(target),
+          appendDraft: text => handlersRef.current.appendDraft(text),
+          implementPlan: () => {
+            handlersRef.current.changeMode(false);
+            handlersRef.current.appendDraft(handlersRef.current.implementDraft);
+          },
+          request: (action, data, options) => handlersRef.current.request(action, data, options),
+          toggleReasoning: (id, isLast) => setOpenReasoning(current => ({
+            ...current,
+            [id]: !(current[id] ?? isLast),
+          })),
+        };
+      }
+      const files = React.useMemo(
+        () => (projectScope ? { open: stableHandlers.current.openProject, workspace: binding.workspace } : null),
+        [projectScope, binding?.workspace],
+      );
       useEffect(() => { setProjectState(null); }, [projectScope]);
       useLayoutEffect(() => {
         if (!project?.target) return;
@@ -5910,17 +5996,17 @@ window.__ModuleLoader__.load({
             let child = null;
             if (item.kind === 'tool') {
               child = h(ToolRow, {
-                item, t, disabled: controlBusy || streamError || isBusy('approve') || Boolean(inputRequest || confirm), act: request,
+                item, t, disabled: controlBusy || streamError || isBusy('approve') || Boolean(inputRequest || confirm),
+                act: stableHandlers.current.request,
               });
             } else if (item.kind === 'reasoning') {
+              const isLast = item.id === lastReasoningId;
               child = h(ReasoningRow, {
                 item, t,
-                open: openReasoning[item.id] ?? item.id === lastReasoningId,
+                open: openReasoning[item.id] ?? isLast,
                 elapsed: reasoningElapsed[item.id],
-                onToggle: () => setOpenReasoning(current => ({
-                  ...current,
-                  [item.id]: !(current[item.id] ?? item.id === lastReasoningId),
-                })),
+                isLast,
+                onToggle: stableHandlers.current.toggleReasoning,
               });
             } else if (item.kind === 'user' && !String(item.text ?? '').trim() && !item.files?.length) {
               return null;
@@ -5931,9 +6017,9 @@ window.__ModuleLoader__.load({
             } else {
               child = h(MessageRow, {
                 item, t, files, streaming: item.id === streamingId,
-                reuse: connected ? appendDraft : null,
+                reuse: connected ? stableHandlers.current.appendDraft : null,
                 implement: item.proposedPlan && last === item && planSupported && !blocked
-                  ? () => { changeMode(false); appendDraft(t('implementDraft')); } : null,
+                  ? stableHandlers.current.implementPlan : null,
               });
             }
             if (!child) return null;

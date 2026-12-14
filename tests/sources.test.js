@@ -117,11 +117,12 @@ test('a failing fuzzy search still returns the remaining sources', async () => {
   assert.deepEqual(entries, [{ kind: 'app', name: 'GitHub', insert: '@GitHub' }]);
 });
 
-test('de-duplicates identical kind and name entries', async () => {
+test('de-duplicates identical paths and plugin names while preserving same-basename files in different directories', async () => {
   const rpc = fakeRpc({
     fuzzyFileSearch: {
       files: [
         { file_name: 'a.js', path: 'src/a.js', match_type: 'file', score: 5 },
+        { file_name: 'a.js', path: '/work/project/src/a.js', match_type: 'file', score: 4 },
         { file_name: 'a.js', path: 'lib/a.js', match_type: 'file', score: 5 },
       ],
     },
@@ -133,8 +134,29 @@ test('de-duplicates identical kind and name entries', async () => {
     },
   });
   const { entries } = await mentionSources(rpc, { workspace, query: 'a' });
-  assert.deepEqual(entries.map(entry => entry.kind + ':' + entry.name), ['file:a.js', 'plugin:reviewer']);
-  assert.equal(entries[0].path, 'src/a.js');
+  assert.deepEqual(entries.map(entry => entry.kind + ':' + (entry.path ?? entry.name)), [
+    'file:lib/a.js', 'file:src/a.js', 'plugin:reviewer',
+  ]);
+});
+
+test('reuses cached static mention sources across queries when staticCache is provided', async () => {
+  const rpc = fakeRpc({
+    fuzzyFileSearch: params => ({
+      files: [{ file_name: params.query + '.js', path: 'src/' + params.query + '.js', match_type: 'file', score: 10 }],
+    }),
+    'skills/list': { data: [{ cwd: workspace, skills: [{ name: 'deploy' }] }] },
+    'app/installed': { apps: [{ id: 'gh', name: 'GitHub' }] },
+    'plugin/installed': { marketplaces: [{ name: 'm', plugins: [{ id: 'rev', name: 'Reviewer' }] }] },
+  });
+  const staticCache = {};
+  const first = await mentionSources(rpc, { workspace, query: 'one', staticCache });
+  assert.equal(rpc.calls.length, 4);
+  assert.ok(first.entries.some(e => e.kind === 'skill' && e.name === 'deploy'));
+  const second = await mentionSources(rpc, { workspace, query: 'two', staticCache });
+  assert.equal(rpc.calls.length, 5);
+  assert.equal(rpc.calls.at(-1).method, 'fuzzyFileSearch');
+  assert.ok(second.entries.some(e => e.kind === 'file' && e.path === 'src/two.js'));
+  assert.ok(second.entries.some(e => e.kind === 'skill' && e.name === 'deploy'));
 });
 
 test('sorts entries by kind and scores then caps the result at limit', async () => {

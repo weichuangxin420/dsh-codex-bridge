@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-bridge",
-  "version": "0.9.9",
+  "version": "0.10.0",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -33,6 +33,7 @@
     "locale",
     "README.md",
     "README.zh-CN.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "bundleDependencies": [

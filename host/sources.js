@@ -130,12 +130,14 @@ function compareEntries(left, right) {
   return byName !== 0 ? byName : left.insert.localeCompare(right.insert);
 }
 
+const STATIC_CACHE_TTL_MS = 60_000;
+
 /**
  * Aggregate prompt mention sources for the composer palette.
  * Every lookup is optional: a failing source is skipped and recorded via `partial`
  * instead of failing the request, because the bridge can fall back to local traversal.
  */
-export async function mentionSources(rpc, { workspace, query, signal, limit = DEFAULT_LIMIT } = {}) {
+export async function mentionSources(rpc, { workspace, query, signal, limit = DEFAULT_LIMIT, staticCache } = {}) {
   const needle = typeof query === 'string' ? query.trim() : '';
   // An empty query must not hit the network or the App Server.
   if (!needle) return { entries: [], partial: false };
@@ -146,28 +148,51 @@ export async function mentionSources(rpc, { workspace, query, signal, limit = DE
   if (signal?.aborted) return { entries: [], partial: false };
   const size = Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_LIMIT) : DEFAULT_LIMIT;
   const request = (method, params, timeout) => rpc.request(method, params, timeout, OPTIONAL_REQUEST);
-  const [files, skills, apps, plugins] = await Promise.allSettled([
-    request('fuzzyFileSearch', { roots: [workspace], query: needle }, FUZZY_TIMEOUT),
-    request('skills/list', { cwds: [workspace] }, SOURCE_TIMEOUT),
-    request('app/installed', {}, SOURCE_TIMEOUT),
-    request('plugin/installed', { cwds: [workspace] }, SOURCE_TIMEOUT),
-  ]);
+  const now = Date.now();
+  const cachedStatic = staticCache && staticCache.workspace === workspace
+    && now - staticCache.at < STATIC_CACHE_TTL_MS ? staticCache : null;
+  let files;
+  let staticEntries;
+  let staticPartial = false;
+  if (cachedStatic) {
+    [files] = await Promise.allSettled([
+      request('fuzzyFileSearch', { roots: [workspace], query: needle }, FUZZY_TIMEOUT),
+    ]);
+    staticEntries = cachedStatic.entries;
+    staticPartial = cachedStatic.partial;
+  } else {
+    let skills, apps, plugins;
+    [files, skills, apps, plugins] = await Promise.allSettled([
+      request('fuzzyFileSearch', { roots: [workspace], query: needle }, FUZZY_TIMEOUT),
+      request('skills/list', { cwds: [workspace] }, SOURCE_TIMEOUT),
+      request('app/installed', {}, SOURCE_TIMEOUT),
+      request('plugin/installed', { cwds: [workspace] }, SOURCE_TIMEOUT),
+    ]);
+    staticEntries = [];
+    if (skills.status === 'fulfilled') staticEntries.push(...skillEntries(skills.value));
+    else staticPartial = true;
+    if (apps.status === 'fulfilled') staticEntries.push(...appEntries(apps.value));
+    else staticPartial = true;
+    if (plugins.status === 'fulfilled') staticEntries.push(...pluginEntries(plugins.value));
+    else staticPartial = true;
+    if (staticCache && !signal?.aborted) {
+      staticCache.workspace = workspace;
+      staticCache.at = Date.now();
+      staticCache.entries = staticEntries;
+      staticCache.partial = staticPartial;
+    }
+  }
   if (signal?.aborted) return { entries: [], partial: false };
-  let partial = false;
-  const entries = [];
+  let partial = staticPartial;
+  const entries = [...staticEntries];
   if (files.status === 'fulfilled') entries.push(...fuzzyEntries(files.value, workspace));
   else partial = true;
-  if (skills.status === 'fulfilled') entries.push(...skillEntries(skills.value));
-  else partial = true;
-  if (apps.status === 'fulfilled') entries.push(...appEntries(apps.value));
-  else partial = true;
-  if (plugins.status === 'fulfilled') entries.push(...pluginEntries(plugins.value));
-  else partial = true;
   // Duplicate sources (and duplicate fuzzy hits) are common; keep the first occurrence.
+  // Files and directories are keyed by relative path so distinct paths with the same basename stay visible.
   const seen = new Set();
   const unique = [];
   for (const entry of entries) {
-    const key = entry.kind + '\u0000' + entry.name;
+    const key = entry.kind + '\u0000' + (entry.path ?? entry.name);
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push(entry);

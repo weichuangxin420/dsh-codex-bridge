@@ -12,6 +12,8 @@ const SKIP_DIRECTORIES = new Set([
 const DEFAULT_MAX_ENTRIES = 60_000;
 const DEFAULT_MAX_DEPTH = 9;
 
+const READDIR_BATCH = 8;
+
 /**
  * Collect bounded, read-only workspace entries for the composer @ mention popup.
  * Symbolic links are skipped so a mention list can never leave the workspace root.
@@ -22,29 +24,35 @@ export async function collectWorkspaceEntries(root, {
 } = {}) {
   const entries = [];
   const queue = [{ directory: root, depth: 0 }];
-  while (queue.length > 0 && entries.length < maxEntries) {
-    const { directory, depth } = queue.shift();
-    let children;
-    try {
-      children = await readdir(directory, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    children.sort((left, right) => left.name.localeCompare(right.name));
-    for (const child of children) {
-      if (entries.length >= maxEntries) break;
-      const name = child.name;
-      const absolute = path.join(directory, name);
-      const relative = path.relative(root, absolute).split(path.sep).join('/');
-      if (child.isSymbolicLink()) continue;
-      if (child.isDirectory()) {
-        if (SKIP_DIRECTORIES.has(name)) continue;
-        entries.push({ path: relative, kind: 'dir' });
-        if (depth + 1 < maxDepth) queue.push({ directory: absolute, depth: depth + 1 });
-        continue;
+  let head = 0;
+  while (head < queue.length && entries.length < maxEntries) {
+    const batch = queue.slice(head, head + READDIR_BATCH);
+    head += batch.length;
+    const listings = await Promise.all(batch.map(async item => {
+      try {
+        return { ...item, children: await readdir(item.directory, { withFileTypes: true }) };
+      } catch {
+        return { ...item, children: null };
       }
-      if (!child.isFile()) continue;
-      entries.push({ path: relative, kind: 'file' });
+    }));
+    for (const { directory, depth, children } of listings) {
+      if (!children || entries.length >= maxEntries) continue;
+      children.sort((left, right) => left.name.localeCompare(right.name));
+      for (const child of children) {
+        if (entries.length >= maxEntries) break;
+        const name = child.name;
+        const absolute = path.join(directory, name);
+        const relative = path.relative(root, absolute).split(path.sep).join('/');
+        if (child.isSymbolicLink()) continue;
+        if (child.isDirectory()) {
+          if (SKIP_DIRECTORIES.has(name)) continue;
+          entries.push({ path: relative, kind: 'dir' });
+          if (depth + 1 < maxDepth) queue.push({ directory: absolute, depth: depth + 1 });
+          continue;
+        }
+        if (!child.isFile()) continue;
+        entries.push({ path: relative, kind: 'file' });
+      }
     }
   }
   return entries;

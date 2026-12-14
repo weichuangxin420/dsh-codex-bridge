@@ -99,7 +99,7 @@ function simulatedServer() {
   return { transports, make };
 }
 
-async function setup(t, run, { legacy = false, native = false, history = false, shell, connect: overrides = {} } = {}) {
+async function setup(t, run, { legacy = false, native = false, history = false, shell, connect: overrides = {}, bridge: bridgeOptions = {} } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'bridge-state-'));
   const root = path.join(directory, 'project');
   await mkdir(root);
@@ -128,7 +128,7 @@ async function setup(t, run, { legacy = false, native = false, history = false, 
     async close() {},
   });
   const bridge = new CodexBridge({ connect: server.make, connectNative, prepare: createLocalTools({ run }), store,
-    saved: await store.load(), ...(shell ? { runShell: shell } : {}) });
+    saved: await store.load(), ...(shell ? { runShell: shell } : {}), ...bridgeOptions });
   t.after(async () => {
     await bridge.dispose();
     await rm(directory, { recursive: true, force: true });
@@ -1786,4 +1786,87 @@ test('keeps the web-search query and ignores an empty result payload', async t =
   assert.match(second.output, /A result/u);
   rpc.reply('done');
   await until(bridge, state => !state.busy);
+});
+
+test('reconnectMax: 0 disables automatic reconnect on unexpected close', async t => {
+  const { bridge, server } = await setup(t, ok, { bridge: { reconnectMax: 0, reconnectDelays: [10] } });
+  server.transports[0].close(new BridgeError('ssh_disconnected', 'connection reset'));
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(bridge.snapshot().status, 'disconnected');
+  assert.equal(bridge.snapshot().reconnect, null);
+  assert.equal(server.transports.length, 1);
+});
+
+test('stopping a turn immediately cancels a pending permissions approval card', async t => {
+  const { bridge, server } = await setup(t, ok);
+  await bridge.send('Need permissions');
+  const [rpc] = server.transports;
+  const pending = rpc.ask('item/permissions/requestApproval', {
+    threadId: 'thread-1', turnId: 'turn-1', itemId: 'perm-stop', cwd: '/tmp/project',
+    permissions: { network: { enabled: true } }, reason: 'Fetch dependency',
+  });
+  const item = bridge.snapshot().items.find(entry => entry.name === 'request_permissions');
+  assert.equal(item.status, 'approval');
+  await bridge.stop();
+  assert.deepEqual(await pending, { permissions: {}, scope: 'turn' });
+  assert.equal(bridge.snapshot().items.find(entry => entry.id === item.id).status, 'stopped');
+});
+
+test('native mode forwards live sandboxMode getter into connectNative callbacks and openNativeExecutor', async t => {
+  const { openNativeExecutor } = await import('../host/native-server.js');
+  const { WebSocket } = await import('ws');
+  const { pathToFileURL } = await import('node:url');
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'dsh-native-sandbox-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const seenModes = [];
+  let currentMode;
+  const executor = await openNativeExecutor({
+    root,
+    sandboxMode: () => currentMode,
+    prepare: async (_tool, args, _root, options) => {
+      seenModes.push(options?.sandboxMode);
+      return { command: args.command, workdir: root, execute: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }) };
+    },
+    approve: async op => op.execute(new AbortController().signal),
+    signal: t.signal,
+  });
+  t.after(() => executor.close());
+  const ws = new WebSocket('ws://127.0.0.1:' + executor.port + '/', {
+    headers: { Authorization: 'Bearer ' + executor.token },
+  });
+  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+  t.after(() => ws.close());
+  const call = (id, method, params) => new Promise((resolve, reject) => {
+    const onMessage = raw => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.id !== id) return;
+      ws.off('message', onMessage);
+      if (msg.error) reject(new Error(msg.error.message));
+      else resolve(msg.result);
+    };
+    ws.on('message', onMessage);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  await call(1, 'initialize', {});
+  ws.send(JSON.stringify({ method: 'initialized', params: {} }));
+  currentMode = 'danger-full-access';
+  await call(2, 'process/start', {
+    processId: 'p1',
+    cwd: pathToFileURL(root).href,
+    argv: process.platform === 'win32'
+      ? ['powershell.exe', '-NoLogo', '-Command', 'echo hi']
+      : ['/bin/bash', '-c', 'echo hi'],
+  });
+  assert.deepEqual(seenModes, ['danger-full-access']);
+});
+
+test('persistItems: false avoids writing conversation items to disk while keeping binding and meta', async t => {
+  const { bridge, server, store } = await setup(t, ok, { bridge: { persistItems: false } });
+  await bridge.send('Do not duplicate items on disk');
+  server.transports[0].reply('All done.');
+  await until(bridge, state => !state.busy);
+  await store.settled();
+  const saved = await store.load();
+  assert.equal(saved.binding.threadId, 'thread-1');
+  assert.deepEqual(saved.items, []);
 });

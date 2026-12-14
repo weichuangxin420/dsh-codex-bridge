@@ -1,6 +1,7 @@
+import manifest from '../package.json' with { type: 'json' };
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { BridgeError } from './errors.js';
 import { resolveWorkspace } from './local-tools.js';
@@ -35,17 +36,31 @@ function sanitizeModels(raw) {
   return out;
 }
 
+function resetTime(msOrSeconds) {
+  return msOrSeconds > 1e12 ? msOrSeconds : msOrSeconds * 1000;
+}
+
+// Match the Codex panel. Only the latest request belongs to the current
+// context window. The cumulative counter can span many windows.
+function contextUsage(usage) {
+  const usedTokens = usage?.last?.totalTokens;
+  const contextWindow = usage?.contextWindow;
+  if (!Number.isSafeInteger(usedTokens) || usedTokens <= 0
+    || !Number.isSafeInteger(contextWindow) || contextWindow <= 0) return null;
+  return { usedTokens, contextWindow };
+}
+
 function sanitizeRateWindow(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const usedPercent = Number.isFinite(entry.usedPercent) ? Math.min(100, Math.max(0, entry.usedPercent)) : null;
+  if (!Number.isFinite(entry?.usedPercent)) return null;
+  const usedPercent = Math.min(100, Math.max(0, entry.usedPercent));
   const windowDurationMins = Number.isFinite(entry.windowDurationMins) ? entry.windowDurationMins : null;
-  const resetsAt = Number.isFinite(entry.resetsAt) ? entry.resetsAt : null;
-  if (usedPercent === null && resetsAt === null) return null;
+  const resetsAt = Number.isFinite(entry.resetsAt) && entry.resetsAt > 0 ? entry.resetsAt : null;
+  if (resetsAt && resetTime(resetsAt) <= Date.now()) return null;
   return { usedPercent, windowDurationMins, resetsAt };
 }
 
 function sanitizeRateLimits(raw) {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== 'object' || (raw.limitId && raw.limitId !== 'codex')) return null;
   const primary = sanitizeRateWindow(raw.primary);
   const secondary = sanitizeRateWindow(raw.secondary);
   const credits = raw.credits && typeof raw.credits === 'object'
@@ -95,13 +110,15 @@ function connections(snapshot) {
 }
 
 /** Optional host service. Opening the ORAC picker or binding a session never starts SSH. */
-export function createSessionService({ directory, snapshot, subscribe, createBridge, idleMs = 300_000 }) {
+export function createSessionService({ directory, snapshot, subscribe, refreshPanelLimits, createBridge, idleMs = 300_000 }) {
   const live = new Map();
   const busy = new Set();
   const lifetime = new AbortController();
   const catalogFile = path.join(directory, 'models.json');
   const catalogByAlias = new Map();
   const rateLimitsByAlias = new Map();
+  const lastReads = new Map();
+  const resetTimers = new Map();
   const catalogListeners = new Set();
   const metaListeners = new Set();
   let lastSavedCatalog = '';
@@ -117,28 +134,35 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
     if (saved?.rateLimitsByAlias && typeof saved.rateLimitsByAlias === 'object') {
       for (const [alias, limits] of Object.entries(saved.rateLimitsByAlias)) {
         const clean = sanitizeRateLimits(limits);
-        if (alias && clean) rateLimitsByAlias.set(alias, clean);
+        if (alias && clean) {
+          rateLimitsByAlias.set(alias, clean);
+          if (Number.isFinite(limits.readAt)) lastReads.set(alias, limits.readAt);
+        }
       }
     }
     if (catalogByAlias.size > 0 || rateLimitsByAlias.size > 0) {
-      lastSavedCatalog = JSON.stringify({
-        byAlias: Object.fromEntries(catalogByAlias),
-        rateLimitsByAlias: Object.fromEntries(rateLimitsByAlias),
-      });
+      lastSavedCatalog = JSON.stringify(catalogData());
     }
   } catch {
     // No cached Codex model catalog yet.
   }
 
   let catalogSaving = Promise.resolve();
+  function catalogData() {
+    return {
+      byAlias: Object.fromEntries(catalogByAlias),
+      rateLimitsByAlias: Object.fromEntries(Array.from(rateLimitsByAlias, ([alias, limits]) =>
+        [alias, { ...limits, readAt: lastReads.get(alias) }])),
+    };
+  }
+
   function persistCatalog() {
-    if (lifetime.signal.aborted || (catalogByAlias.size === 0 && rateLimitsByAlias.size === 0)) return;
-    const byAlias = Object.fromEntries(catalogByAlias);
-    const limitsObj = Object.fromEntries(rateLimitsByAlias);
-    const fp = JSON.stringify({ byAlias, rateLimitsByAlias: limitsObj });
+    if (lifetime.signal.aborted) return;
+    const data = catalogData();
+    const fp = JSON.stringify(data);
     if (fp === lastSavedCatalog) return;
     lastSavedCatalog = fp;
-    const payload = { byAlias, rateLimitsByAlias: limitsObj, updatedAt: Date.now() };
+    const payload = { ...data, updatedAt: Date.now() };
     catalogSaving = catalogSaving.then(() => saveJsonAtomic(catalogFile, payload)).catch(() => {});
   }
 
@@ -166,32 +190,72 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
     return true;
   }
 
-  function recordRateLimits(alias, rawLimits, sessionId) {
-    if (typeof alias !== 'string' || !alias) return false;
-    const clean = sanitizeRateLimits(rawLimits);
-    if (!clean) return false;
-    const prev = rateLimitsByAlias.get(alias);
-    if (prev && JSON.stringify(prev) === JSON.stringify(clean)) return false;
-    rateLimitsByAlias.set(alias, clean);
+  function publishLimits(alias, clean) {
+    if (!clean && !rateLimitsByAlias.has(alias)) return;
+    if (clean) rateLimitsByAlias.set(alias, clean);
+    else rateLimitsByAlias.delete(alias);
+    scheduleReset(alias);
     persistCatalog();
-    notifyMeta({ alias, ...(sessionId ? { sessionId } : {}) });
-    return true;
+    notifyMeta({ alias });
   }
 
-  function rateLimitsFor(alias, liveLimits) {
-    const cleanLive = sanitizeRateLimits(liveLimits);
-    if (cleanLive) return cleanLive;
-    if (typeof alias !== 'string' || !alias) return null;
-    try {
-      const panelSnap = snapshot();
-      if (panelSnap?.binding?.alias === alias) {
-        const cleanPanel = sanitizeRateLimits(panelSnap.rateLimits);
-        if (cleanPanel) return cleanPanel;
+  // A regular tool or model event contains the previous quota snapshot too.
+  // Track actual reads across connections and deduplicate unversioned sources.
+  function rateObserver() {
+    let previous;
+    return (alias, state) => {
+      if (!alias || !state || lifetime.signal.aborted) return;
+      let readAt = state.rateLimitsReadAt;
+      if (!Number.isFinite(readAt)) {
+        if (!state.rateLimits) return;
+        const key = JSON.stringify([alias, state.rateLimits]);
+        if (previous === key) return;
+        previous = key;
+        readAt = Math.max(Date.now(), (lastReads.get(alias) ?? 0) + 1);
       }
-    } catch { /* ignore snapshot errors */ }
-    return rateLimitsByAlias.get(alias) ?? null;
+      if (readAt <= (lastReads.get(alias) ?? 0)) return;
+      lastReads.set(alias, readAt);
+      publishLimits(alias, sanitizeRateLimits(state.rateLimits));
+    };
   }
 
+  async function refreshConnected(alias) {
+    for (const entry of live.values()) {
+      const state = entry.bridge.snapshot();
+      if (state.connectionId && (state.binding?.alias ?? entry.profile.alias) === alias
+        && typeof entry.bridge.refreshRateLimits === 'function') {
+        await entry.bridge.refreshRateLimits();
+        return true;
+      }
+    }
+    const panel = snapshot();
+    if (panel?.connectionId && panel.binding?.alias === alias && refreshPanelLimits) {
+      await refreshPanelLimits();
+      return true;
+    }
+    return false;
+  }
+
+  function scheduleReset(alias) {
+    clearTimeout(resetTimers.get(alias));
+    resetTimers.delete(alias);
+    const limits = rateLimitsByAlias.get(alias);
+    const times = [limits?.primary, limits?.secondary].filter(w => w?.resetsAt).map(w => resetTime(w.resetsAt));
+    if (!times.length) return;
+    const next = Math.min(...times);
+    const timer = setTimeout(() => {
+      if (lifetime.signal.aborted) return;
+      if (next > Date.now()) return scheduleReset(alias);
+      // Drop only expired windows, even if offline. Never open SSH for a reset.
+      publishLimits(alias, sanitizeRateLimits(limits));
+      void refreshConnected(alias).catch(() => {});
+    }, Math.min(2_147_483_647, Math.max(0, next - Date.now())));
+    timer.unref?.();
+    resetTimers.set(alias, timer);
+  }
+
+  for (const alias of rateLimitsByAlias.keys()) scheduleReset(alias);
+  const observePanel = rateObserver();
   const syncPanelMeta = () => {
     try {
       const snap = snapshot();
@@ -199,17 +263,20 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
       if (alias && Array.isArray(snap.models) && snap.models.length) {
         recordModels(alias, snap.models);
       }
-      if (alias && snap?.rateLimits) {
-        recordRateLimits(alias, snap.rateLimits);
-      }
+      observePanel(alias, snap);
     } catch { /* ignore snapshot errors */ }
   };
   syncPanelMeta();
   const unsubscribePanel = typeof subscribe === 'function' ? subscribe(syncPanelMeta) : () => {};
 
+  function quota(alias) {
+    const rateLimits = sanitizeRateLimits(rateLimitsByAlias.get(alias));
+    return rateLimits ? { rateLimits, rateLimitsReadAt: lastReads.get(alias) } : {};
+  }
+
   function profiles() {
     return Array.from(connections(snapshot()), ([id, { alias, native, model, effort }]) =>
-      ({ id, alias, native, model, effort }));
+      ({ id, alias, native, model, effort, ...quota(alias) }));
   }
 
   async function exclusive(sessionId, operation) {
@@ -240,7 +307,10 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
   async function release(id, entry) {
     clearTimeout(entry.timer);
     entry.unsubModels?.();
-    if (live.get(id) === entry) live.delete(id);
+    if (live.get(id) === entry) {
+      live.delete(id);
+      notifyMeta({ sessionId: id });
+    }
     await entry.bridge.dispose();
   }
 
@@ -279,46 +349,48 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
     return () => { metaListeners.delete(listener); };
   }
 
-  async function info(sessionId) {
+  async function info(sessionId, { skipModels = false } = {}) {
     if (typeof sessionId !== 'string' || !sessionId) return null;
     const entry = live.get(sessionId);
     if (entry) {
       const state = entry.bridge.snapshot();
       const b = state.binding ?? entry.profile;
       const alias = b?.alias ?? entry.profile?.alias;
-      const availableModels = models(alias).map(m => m.id);
-      const rateLimits = rateLimitsFor(alias, state.rateLimits);
+      const availableModels = skipModels ? [] : models(alias).map(m => m.id);
       return {
         alias,
         model: b?.model ?? entry.profile?.model,
         effort: b?.effort ?? entry.profile?.effort,
         native: entry.profile?.native === true,
         connected: Boolean(state.connectionId),
+        connectionStatus: state.status ?? (state.connectionId ? 'connected' : 'disconnected'),
+        contextUsage: contextUsage(state.usage),
         ...(availableModels.length ? { availableModels } : {}),
-        ...(rateLimits ? { rateLimits } : {}),
+        ...quota(alias),
       };
     }
     try {
       const saved = await new BridgeStore(path.join(directory, digest(sessionId))).load();
       const profile = saved.binding ?? saved.settings.connections[0];
       if (!profile) return null;
-      const availableModels = models(profile.alias).map(m => m.id);
-      const rateLimits = rateLimitsFor(profile.alias, null);
+      const availableModels = skipModels ? [] : models(profile.alias).map(m => m.id);
       return {
         alias: profile.alias,
         model: profile.model,
         effort: profile.effort,
         native: profile.native === true,
         connected: false,
+        connectionStatus: 'disconnected',
+        contextUsage: contextUsage(saved.meta?.usage),
         ...(availableModels.length ? { availableModels } : {}),
-        ...(rateLimits ? { rateLimits } : {}),
+        ...quota(profile.alias),
       };
     } catch {
       return null;
     }
   }
 
-  function run({ sessionId, workspace, text, images, model, effort, signal }, hooks) {
+  function run({ sessionId, workspace, text, images, files, model, effort, signal }, hooks) {
     return exclusive(sessionId, async store => {
       const stop = AbortSignal.any([lifetime.signal, signal]);
       stop.throwIfAborted();
@@ -334,14 +406,25 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
           stop.throwIfAborted();
           saved.settings.autoApprove = false;
           const sessionBridge = createBridge({
-            store, saved, strictResume: true, reconnectMax: 0,
+            store, saved, strictResume: true, reconnectMax: 0, persistItems: false,
             onAssistant: (...args) => entry.message?.(...args),
           });
+          const observeSession = rateObserver();
+          let connectionStatus;
+          let lastContext;
           const syncSessionMeta = () => {
             const st = sessionBridge.snapshot();
+            const current = contextUsage(st.usage);
+            const statusChanged = st.status !== connectionStatus;
+            if (statusChanged || current?.usedTokens !== lastContext?.usedTokens
+              || current?.contextWindow !== lastContext?.contextWindow) {
+              connectionStatus = st.status;
+              lastContext = current;
+              notifyMeta(statusChanged ? { sessionId } : { sessionId, contextOnly: true });
+            }
             const alias = st.binding?.alias ?? profile.alias;
             if (alias && Array.isArray(st.models) && st.models.length) recordModels(alias, st.models);
-            if (alias && st.rateLimits) recordRateLimits(alias, st.rateLimits, sessionId);
+            observeSession(alias, st);
           };
           entry = {
             profile,
@@ -349,6 +432,7 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
             unsubModels: typeof sessionBridge.subscribe === 'function' ? sessionBridge.subscribe(syncSessionMeta) : undefined,
           };
           live.set(sessionId, entry);
+          syncSessionMeta();
         }
         const { bridge, profile } = entry;
         if (profile.workspace !== root) {
@@ -383,7 +467,7 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
           }
         }
         stop.throwIfAborted();
-        await runTurn(entry, { text, images, signal: stop }, hooks);
+        await runTurn(entry, { text, images, files, signal: stop }, hooks);
         reuse = !stop.aborted && !!bridge.snapshot().connectionId;
       } finally {
         if (entry) {
@@ -399,21 +483,59 @@ export function createSessionService({ directory, snapshot, subscribe, createBri
 
   async function dispose() {
     lifetime.abort();
+    for (const timer of resetTimers.values()) clearTimeout(timer);
+    resetTimers.clear();
     unsubscribePanel?.();
     catalogListeners.clear();
     metaListeners.clear();
     await Promise.allSettled(Array.from(live, ([id, entry]) => release(id, entry)));
+    await catalogSaving;
   }
 
-  return { profiles, models, onCatalogChange, onMetaChange, info, bind, run, dispose };
+  async function refreshQuota(sessionId) {
+    const binding = await info(sessionId, { skipModels: true });
+    if (!binding) throw new Error('未绑定 VPS Codex 会话。');
+    return refreshConnected(binding.alias);
+  }
+
+  function diagnostics() {
+    const states = [snapshot(), ...Array.from(live.values(), entry => entry.bridge.snapshot())];
+    return {
+      online: states.filter(state => state?.connectionId).length,
+      catalogBytes: Buffer.byteLength(JSON.stringify(catalogData())),
+      error: states.find(state => state?.error?.code)?.error.code ?? null,
+    };
+  }
+
+  async function prune(validSessionIds) {
+    if (!directory || !validSessionIds) return 0;
+    const keep = new Set(Array.from(validSessionIds, id => digest(id)));
+    for (const id of live.keys()) keep.add(digest(id));
+    for (const id of busy) keep.add(digest(id));
+    let removed = 0;
+    try {
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !/^[0-9a-f]{64}$/u.test(entry.name) || keep.has(entry.name)) continue;
+        await rm(path.join(directory, entry.name), { recursive: true, force: true }).catch(() => {});
+        removed += 1;
+      }
+    } catch {
+      // Directory may not exist yet.
+    }
+    return removed;
+  }
+
+  return { version: manifest.version, apiVersion: 1, diagnostics, supportsFiles: true, refreshQuota, profiles, models, onCatalogChange, onMetaChange, info, bind, run, prune, dispose };
 }
 
 // send() acknowledges turn/start. Keep listening until completion or disconnect.
 // Only terminal text and tool progress go to DSH. No executable DSH tool calls.
-async function runTurn(entry, { text, images, signal }, { emit, approve, ask }) {
+async function runTurn(entry, { text, images, files, signal }, { emit, approve, ask }) {
   const { bridge } = entry;
   const initial = bridge.snapshot();
+  let lastDiff = initial.diff;
   const seen = new WeakMap(initial.items.map(item => [item, item.status]));
+  const seenOutput = new WeakMap(initial.items.map(item => [item, item.liveOutput?.text ?? '']));
   const seenReasoning = new WeakMap(initial.items.map(item => [
     item,
     (typeof item.text === 'string' && item.text ? item.text : (typeof item.summary === 'string' ? item.summary : '')).length,
@@ -439,22 +561,7 @@ async function runTurn(entry, { text, images, signal }, { emit, approve, ask }) 
     replies.add(replyTask);
     void replyTask.then(() => replies.delete(replyTask));
   };
-
-  entry.message = (id, text, complete) => emit({ type: 'text', id, text, complete });
-  const unsubscribe = bridge.subscribe(() => {
-    const state = bridge.snapshot();
-    for (const [item, controller] of pending) {
-      if (item === state.inputRequest || (item.status === 'approval' && state.busy)) continue;
-      pending.delete(item);
-      controller.abort();
-    }
-    if (!state.busy) {
-      if (started) done.resolve(state.error
-        ? new BridgeError(state.error.code, state.error.detail)
-        : !state.connectionId ? new BridgeError('disconnected', 'Codex 连接已断开。') : undefined);
-      return;
-    }
-    started = true;
+  const syncItems = state => {
     for (const item of state.items) {
       if (item.kind === 'reasoning') {
         const content = (typeof item.text === 'string' && item.text) ? item.text : (typeof item.summary === 'string' ? item.summary : '');
@@ -465,23 +572,52 @@ async function runTurn(entry, { text, images, signal }, { emit, approve, ask }) 
         }
         continue;
       }
-      if (item.kind !== 'tool' || seen.get(item) === item.status) continue;
+      if (item.kind !== 'tool') continue;
+      const statusChanged = seen.get(item) !== item.status;
+      const liveText = item.status === 'running' && typeof item.liveOutput?.text === 'string' ? item.liveOutput.text : '';
+      const outputChanged = !statusChanged && liveText.length > 0 && seenOutput.get(item) !== liveText;
+      if (!statusChanged && !outputChanged) continue;
       seen.set(item, item.status);
+      if (liveText) seenOutput.set(item, liveText);
       const { id, name, status, command, path: targetPath, output, change } = item;
+      const effectiveOutput = status === 'running' && liveText ? liveText : output;
       emit({
         type: 'tool',
         id,
         name,
         status,
+        ...(statusChanged ? {} : { statusChanged: false }),
         ...(command ? { command } : {}),
         ...(targetPath ? { path: targetPath } : {}),
-        ...(output ? { output } : {}),
+        ...(effectiveOutput ? { output: effectiveOutput } : {}),
         ...(change ? { diff: { path: targetPath || '', before: change.before, after: change.after } } : {}),
       });
-      if (status === 'approval') {
+      if (statusChanged && status === 'approval' && state.busy) {
         interact(item, approve, false, allow => bridge.decide(id, allow === true));
       }
     }
+  };
+
+  entry.message = (id, text, complete) => emit({ type: 'text', id, text, complete });
+  const unsubscribe = bridge.subscribe(() => {
+    const state = bridge.snapshot();
+    if (state.diff && state.diff !== lastDiff && !state.diff.truncated && typeof state.diff.patch === 'string') {
+      lastDiff = state.diff;
+      emit({ type: 'turn-diff', patch: state.diff.patch });
+    }
+    for (const [item, controller] of pending) {
+      if (item === state.inputRequest || (item.status === 'approval' && state.busy)) continue;
+      pending.delete(item);
+      controller.abort();
+    }
+    if (started || state.busy) syncItems(state);
+    if (!state.busy) {
+      if (started) done.resolve(state.error
+        ? new BridgeError(state.error.code, state.error.detail)
+        : !state.connectionId ? new BridgeError('disconnected', 'Codex 连接已断开。') : undefined);
+      return;
+    }
+    started = true;
     const input = state.inputRequest;
     if (input && !pending.has(input)) {
       interact(input, ask, {}, answers => bridge.answer({ id: input.id, answers, action: 'decline' }));
@@ -489,7 +625,7 @@ async function runTurn(entry, { text, images, signal }, { emit, approve, ask }) 
   });
   signal.addEventListener('abort', interrupt, { once: true });
   try {
-    await bridge.send(text, images, undefined, undefined, {
+    await bridge.send(text, images, files, undefined, {
       connectionId: initial.connectionId, threadId: initial.binding.threadId,
     });
     const failure = await done.promise;

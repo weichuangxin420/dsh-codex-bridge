@@ -166,7 +166,7 @@ async function serve(args) {
           break;
         case undefined: {
           assert.equal(id, 'smoke-call');
-          assert.equal(result.success, true);
+          assert.equal(result.success, true, result.contentItems?.[0]?.text?.slice(0, 400));
           const output = JSON.parse(result.contentItems[0].text);
           assert.equal(output.stdout.trim(), marker);
           assert.equal(output.exitCode, 0);

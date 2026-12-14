@@ -126,6 +126,15 @@ test('refuses escapes, nonlocal URIs, links, recursive removal and nonpreviewabl
   await assert.rejects(call('fs/remove', '.', { recursive: true }), { rpcCode: -32600 });
   await assert.rejects(call('fs/writeFile', 'new.txt', { dataBase64: 'a===' }), { rpcCode: -32602 });
   await assert.rejects(call('fs/writeFile', 'new.txt', { dataBase64: data('null\u0000byte') }), { rpcCode: -32600 });
-  await assert.rejects(call('fs/writeFile', 'new.txt', { dataBase64: data('x'.repeat(65537)) }), { rpcCode: -32602 });
+  await assert.rejects(call('fs/writeFile', 'new.txt', { dataBase64: data('x'.repeat(512 * 1024 + 1)) }), { rpcCode: -32602 });
   await assert.rejects(call('fs/copy', 'unknown'), { rpcCode: -32601 });
+});
+
+test('supports reading and writing UTF-8 files larger than 64 KiB up to 512 KiB', async t => {
+  const { root, call } = await fixture(t, async op => op.execute());
+  const payload = 'line-content-0123456789\n'.repeat(6000); // ~144 KiB
+  assert.ok(Buffer.byteLength(payload) > 64 * 1024 && Buffer.byteLength(payload) <= 512 * 1024);
+  assert.deepEqual(await call('fs/writeFile', 'large.txt', { dataBase64: data(payload) }), {});
+  assert.equal(await readFile(path.join(root, 'large.txt'), 'utf8'), payload);
+  assert.deepEqual(await call('fs/readFile', 'large.txt'), { dataBase64: data(payload) });
 });

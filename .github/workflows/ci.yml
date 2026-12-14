@@ -41,3 +41,15 @@ jobs:
           name: dsh-codex-bridge-${{ matrix.platform }}
           path: dist/*-${{ matrix.platform }}.tgz
           if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run check
+      - run: npm test

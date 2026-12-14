@@ -10,8 +10,25 @@ import { BridgeStore } from './store.js';
 const BASE = '/api/dsh-codex-bridge';
 const LIVE_OUTPUT_CHARS = 12 * 1024;
 const LIVE_POLL_MS = 250;
+const SSE_THROTTLE_MS = 40;
 export const name = 'dsh-codex-bridge';
 export const inject = ['connection', 'profileContext', 'shell', 'subprocess'];
+
+function criticalStateKey(snap) {
+  let approvals = 0;
+  for (const item of snap.items) {
+    if (item.kind === 'tool' && item.status === 'approval') approvals += 1;
+  }
+  return [
+    snap.status,
+    snap.connectionId ?? '',
+    snap.busy ? 1 : 0,
+    snap.switching ? 1 : 0,
+    snap.error?.code ?? '',
+    snap.inputRequest?.id ?? '',
+    approvals,
+  ].join('|');
+}
 
 function stateEvents(bridge, signal) {
   const encoder = new TextEncoder();
@@ -21,18 +38,48 @@ function stateEvents(bridge, signal) {
     start(controller) {
       let closed = false;
       let dirty = true;
+      let timer = null;
+      let lastSentAt = 0;
+      let lastCriticalKey = '';
       flush = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
         if (closed || !dirty || controller.desiredSize <= 0) return;
         dirty = false;
-        controller.enqueue(encoder.encode('data: ' + JSON.stringify(bridge.snapshot()) + '\n\n'));
+        const snap = bridge.snapshot();
+        lastSentAt = Date.now();
+        lastCriticalKey = criticalStateKey(snap);
+        controller.enqueue(encoder.encode('data: ' + JSON.stringify(snap) + '\n\n'));
       };
       const unsubscribe = bridge.subscribe(() => {
+        if (closed) return;
         dirty = true;
-        flush();
+        const elapsed = Date.now() - lastSentAt;
+        if (lastSentAt === 0 || elapsed >= SSE_THROTTLE_MS) {
+          flush();
+          return;
+        }
+        if (criticalStateKey(bridge.snapshot()) !== lastCriticalKey) {
+          flush();
+          return;
+        }
+        if (timer === null) {
+          timer = setTimeout(() => {
+            timer = null;
+            flush();
+          }, Math.max(1, SSE_THROTTLE_MS - elapsed));
+          timer.unref?.();
+        }
       });
       cleanup = () => {
         if (closed) return;
         closed = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
         unsubscribe();
         signal.removeEventListener('abort', abort);
       };
@@ -76,7 +123,7 @@ async function action(bridge, actionName, request) {
       case 'rename': result = await bridge.threadAction({ ...body, action: 'rename' }); break;
       case 'delete': result = await bridge.threadAction({ ...body, action: 'delete' }); break;
       case 'mcp': result = { servers: await bridge.mcpServers() }; break;
-      case 'mentions': result = await bridge.mentionEntries(body); break;
+      case 'mentions': result = await bridge.mentionEntries(body, request.signal); break;
       case 'project': result = await bridge.projectEntry(body, request.signal); break;
       case 'directories': result = await bridge.listDirectories(body); break;
       case 'send': result = await bridge.send(body.text, body.images, body.files, body.mode, body.expected); break;
@@ -181,7 +228,9 @@ export async function apply(ctx) {
     runShell: options => runLocalShell(ctx.shell, options),
     connect: (alias, root, signal, callbacks) => connectSsh(ctx.subprocess, alias, root, signal, callbacks),
     connectNative: async (alias, root, signal, callbacks) => {
-      const executor = await openNativeExecutor({ root, prepare, approve: callbacks.approve, signal });
+      const executor = await openNativeExecutor({
+        root, prepare, approve: callbacks.approve, sandboxMode: callbacks.sandboxMode, signal,
+      });
       try {
         const { rpc, remotePort } = await connectNativeSsh(ctx.subprocess, alias, root, signal, callbacks, executor.port);
         return { rpc, register: async environmentId => {
@@ -202,6 +251,7 @@ export async function apply(ctx) {
     directory: path.join(store.directory, 'orac'),
     snapshot: () => bridge.snapshot(),
     subscribe: fn => bridge.subscribe(fn),
+    refreshPanelLimits: () => bridge.refreshRateLimits(),
     createBridge,
   });
   ctx.provide('codexBridgeSessions', sessions);

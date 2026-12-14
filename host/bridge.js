@@ -297,15 +297,18 @@ function normalizeRateWindow(entry) {
   };
 }
 
+// The panel and ORAC connections share an alias. Order reads when issued, even
+// across instances, so slower requests cannot roll back a newer snapshot.
+let lastRateRead = 0;
+function nextRateRead() {
+  lastRateRead = Math.max(Date.now(), lastRateRead + 1);
+  return lastRateRead;
+}
+
 function normalizeRateLimits(response) {
-  const limits = isRecord(response?.rateLimits)
-    ? response.rateLimits
-    : (isRecord(response?.rateLimitsByLimitId)
-      ? (isRecord(response.rateLimitsByLimitId.codex)
-        ? response.rateLimitsByLimitId.codex
-        : Object.values(response.rateLimitsByLimitId).find(isRecord))
-      : null);
-  if (!isRecord(limits)) return null;
+  const bucket = response?.rateLimitsByLimitId?.codex;
+  const limits = isRecord(bucket) ? bucket : response?.rateLimits;
+  if (!isRecord(limits) || (limits.limitId && limits.limitId !== 'codex')) return null;
   return {
     limitId: typeof limits.limitId === 'string' ? limits.limitId.slice(0, 60) : null,
     planType: typeof limits.planType === 'string' ? limits.planType.slice(0, 40) : null,
@@ -386,12 +389,13 @@ export class CodexBridge {
   #shutdown;
 
   constructor({ connect, connectNative, prepare, store, saved, subprocess, runShell,
-    reconnectDelays = RECONNECT_DELAYS, reconnectMax = RECONNECT_MAX, strictResume = false, onAssistant }) {
+    reconnectDelays = RECONNECT_DELAYS, reconnectMax = RECONNECT_MAX, strictResume = false, persistItems = true, onAssistant }) {
     this.strictResume = strictResume;
+    this.persistItems = persistItems !== false;
     this.onAssistant = onAssistant;
     this.#reconnectDelays = Array.isArray(reconnectDelays) && reconnectDelays.length
       ? reconnectDelays.filter(delay => Number.isFinite(delay) && delay >= 0) : [...RECONNECT_DELAYS];
-    this.#reconnectMax = Number.isInteger(reconnectMax) && reconnectMax > 0 ? reconnectMax : RECONNECT_MAX;
+    this.#reconnectMax = Number.isInteger(reconnectMax) && reconnectMax >= 0 ? reconnectMax : RECONNECT_MAX;
     this.openTransport = connect;
     this.subprocess = subprocess ?? null;
     this.runShell = runShell ?? null;
@@ -461,6 +465,7 @@ export class CodexBridge {
       models: connection?.details.models ?? [],
       account: connection?.details.account ?? null,
       rateLimits: connection?.details.rateLimits ?? null,
+      rateLimitsReadAt: connection?.details.rateLimitsReadAt ?? null,
       usage: this.meta.usage,
       thread: this.meta.thread
         ? { ...this.meta.thread, approvalPolicy: binding?.approvalPolicy ?? null, sandbox: binding?.sandbox ?? null }
@@ -555,6 +560,7 @@ export class CodexBridge {
         notification: (method, params) => this.#notification(connection, method, params),
         request: (method, params) => this.#serverRequest(connection, method, params),
         close: error => this.#detach(connection, error),
+        sandboxMode: () => this.#localSandboxMode(),
         approve: (op, signal) => {
           const pending = this.#nativeOperation(connection, op, signal);
           connection.nativeActions.add(pending);
@@ -573,7 +579,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.9.9' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.10.0' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
@@ -638,6 +644,8 @@ export class CodexBridge {
       connection.controller.signal.throwIfAborted();
       const meta = {
         ...emptyMeta(),
+        // Reconnecting an idle session keeps the last reading until Codex updates it.
+        usage: sameThread && prior.model === binding.model ? this.meta.usage : null,
         thread: { id: threadId, name: threadName ?? (resumed ? saved.name ?? null : null), preview: '', model: selected.model ?? null,
           approvalPolicy: policy.approvalPolicy ?? null, sandbox: policy.sandbox ?? null },
       };
@@ -955,14 +963,25 @@ export class CodexBridge {
     return this.#shutdown;
   }
 
+  async refreshRateLimits() {
+    const connection = this.#connection;
+    if (!connection?.ready) return;
+    const readAt = nextRateRead();
+    const response = await connection.rpc.request('account/rateLimits/read', {}, 20_000, optionalRequest);
+    if (connection !== this.#connection || readAt <= (connection.details.rateLimitsReadAt ?? 0)) return;
+    connection.details.rateLimitsReadAt = readAt;
+    connection.details.rateLimits = normalizeRateLimits(response);
+    this.#emit();
+  }
+
   async refreshMeta() {
     const connection = this.#connection;
     if (!connection?.ready) throw new BridgeError('not_connected', 'Connect to Codex first.');
     const rpc = connection.rpc;
-    const [models, account, limits, mcp, modes] = await Promise.allSettled([
+    const [models, account, , mcp, modes] = await Promise.allSettled([
       rpc.request('model/list', { limit: 100 }, 30_000, optionalRequest),
       rpc.request('account/read', {}, 30_000, optionalRequest),
-      rpc.request('account/rateLimits/read', {}, 30_000, optionalRequest),
+      this.refreshRateLimits(),
       rpc.request('mcpServerStatus/list', { limit: 60 }, 30_000, optionalRequest),
       rpc.request('collaborationMode/list', {}, 5_000, optionalRequest),
     ]);
@@ -970,7 +989,6 @@ export class CodexBridge {
     if (models.status === 'fulfilled') connection.details.models = normalizeModels(models.value?.data);
     if (account.status === 'fulfilled') connection.details.account = normalizeAccount(account.value);
     else if (account.reason?.rpcCode === -32601) connection.details.account = null;
-    if (limits.status === 'fulfilled') connection.details.rateLimits = normalizeRateLimits(limits.value);
     if (mcp.status === 'fulfilled') connection.details.mcp = normalizeMcpServers(mcp.value?.data);
     if (modes.status === 'fulfilled') {
       const presets = modes.value?.data;
@@ -1209,7 +1227,7 @@ export class CodexBridge {
     return result;
   }
 
-  async mentionEntries({ query = '', limit = 60, localOnly = false } = {}) {
+  async mentionEntries({ query = '', limit = 60, localOnly = false } = {}, signal) {
     if (typeof query !== 'string' || query.length > 160) {
       throw new BridgeError('invalid_request', 'Enter a shorter mention search.');
     }
@@ -1245,9 +1263,10 @@ export class CodexBridge {
       const connection = this.#connection;
       if (sources && connection?.ready) {
         try {
+          connection.details.mentionStaticCache ??= {};
           const response = await sources.mentionSources({
             request: (method, params, timeoutMs) => connection.rpc.request(method, params, timeoutMs ?? 20_000, optionalRequest),
-          }, { workspace: root, query: trimmed, limit: size });
+          }, { workspace: root, query: trimmed, limit: size, signal, staticCache: connection.details.mentionStaticCache });
           if (Array.isArray(response?.entries)) {
             entries = response.entries.filter(entry => isRecord(entry) && typeof entry.kind === 'string');
             partial = response.partial === true;
@@ -1730,6 +1749,9 @@ export class CodexBridge {
     if (this.#connection !== connection || !connection.ready || !isRecord(params)) return;
     const binding = this.binding;
     if (method === 'account/updated') {
+      connection.details.rateLimits = null;
+      connection.details.rateLimitsReadAt = nextRateRead();
+      this.#emit();
       void this.#refreshDetails(connection);
       return;
     }
@@ -1757,7 +1779,7 @@ export class CodexBridge {
       return;
     }
     if (method === 'turn/diff/updated' && typeof params.diff === 'string') {
-      this.#diff = { patch: params.diff.slice(-MAX_DIFF), turnId: typeof params.turnId === 'string' ? params.turnId : null, updatedAt: Date.now() };
+      this.#diff = { patch: params.diff.slice(-MAX_DIFF), ...(params.diff.length > MAX_DIFF && { truncated: true }), turnId: typeof params.turnId === 'string' ? params.turnId : null, updatedAt: Date.now() };
       this.#emit();
       return;
     }
@@ -1809,7 +1831,7 @@ export class CodexBridge {
       return;
     }
     if (method === 'account/rateLimits/updated') {
-      void this.#refreshDetails(connection);
+      void this.refreshRateLimits().catch(() => {});
       return;
     }
     if (method === 'error') {
@@ -1907,13 +1929,12 @@ export class CodexBridge {
 
   async #refreshDetails(connection) {
     try {
-      const [account, limits] = await Promise.allSettled([
+      const [account] = await Promise.allSettled([
         connection.rpc.request('account/read', {}, 20_000, optionalRequest),
-        connection.rpc.request('account/rateLimits/read', {}, 20_000, optionalRequest),
+        this.refreshRateLimits(),
       ]);
       if (this.#connection !== connection) return;
       if (account.status === 'fulfilled') connection.details.account = normalizeAccount(account.value);
-      if (limits.status === 'fulfilled') connection.details.rateLimits = normalizeRateLimits(limits.value);
       this.#emit();
     } catch {
       // Account details are optional; the conversation keeps working without them.
@@ -2185,10 +2206,11 @@ export class CodexBridge {
       command: (reason ? reason + '\n' : '') + JSON.stringify(requested).slice(0, 2000),
     };
     this.#add(item);
-    const approval = this.#approval(id, new AbortController().signal);
+    const signal = this.#turn?.controller.signal ?? this.#connection?.controller.signal ?? new AbortController().signal;
+    const approval = this.#approval(id, signal);
     this.#emit();
     return approval.then(decision => {
-      item.status = decision === 'approved' ? 'completed' : 'declined';
+      item.status = decision === 'approved' ? 'completed' : decision === 'canceled' ? 'stopped' : 'declined';
       this.#emit();
       return decision === 'approved' ? granted(requested) : { permissions: {}, scope: 'turn' };
     });
@@ -2468,14 +2490,17 @@ export class CodexBridge {
 
   #persist(binding = this.binding, items = this.items, { settings = this.settings, threads = this.#threads, meta = this.meta } = {}) {
     while (this.#calls.size > MAX_SAVED_CALLS) this.#calls.delete(this.#calls.keys().next().value);
-    return this.store.save({
-      version: 4,
-      binding,
-      items: items.map(item => {
+    const savedItems = this.persistItems
+      ? items.map(item => {
         const { liveOutput, change, ...rest } = item;
         if (rest.kind === 'image') delete rest.url;
         return rest;
-      }),
+      })
+      : [];
+    return this.store.save({
+      version: 4,
+      binding,
+      items: savedItems,
       calls: [...this.#calls],
       settings: { connections: settings, threads, autoApprove: this.#autoApprove },
       meta: { ...meta, archived: [...this.#archived] },

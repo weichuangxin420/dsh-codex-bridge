@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { BridgeError, isRecord } from './errors.js';
 import { createNativeFileSystem, resolveNativePath } from './native-fs.js';
 
-const MAX_FRAME = 1024 * 1024;
+const MAX_FRAME = 2 * 1024 * 1024;
 const MAX_STREAM = 32 * 1024;
 const TIMEOUT_SECONDS = 180;
 const MAX_RETAINED_PROCESSES = 32;
@@ -61,7 +61,7 @@ function readProcess(process, params) {
     closed, failure: null, sandboxDenied: closed && process.sandboxDenied === true };
 }
 
-function openPeer(socket, { root, prepare, approve }) {
+function openPeer(socket, { root, prepare, approve, sandboxMode }) {
   const info = { shell, cwd: pathToFileURL(root).href, platformOs: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux',
     capabilities: {}, executorVersion: '0.0.0' };
   const filesystem = createNativeFileSystem({ root, approve });
@@ -104,7 +104,13 @@ function openPeer(socket, { root, prepare, approve }) {
     }
     const command = commandOf(params);
     const workdir = await resolveNativePath(root, params.cwd, { directory: true, signal: lifetime.signal });
-    const op = await prepare('local_run_command', { command, path: path.relative(root, workdir) || '.', timeoutSeconds: TIMEOUT_SECONDS }, root);
+    const mode = typeof sandboxMode === 'function' ? sandboxMode() : sandboxMode;
+    const op = await prepare(
+      'local_run_command',
+      { command, path: path.relative(root, workdir) || '.', timeoutSeconds: TIMEOUT_SECONDS },
+      root,
+      mode ? { sandboxMode: mode } : {},
+    );
     lifetime.signal.throwIfAborted();
     if (processes.has(id)) throw rpcError(-32602, 'Duplicate desktop process ID.');
     if (processes.size >= MAX_RETAINED_PROCESSES) throw rpcError(-32000, 'Too many desktop processes are retained.');
@@ -200,13 +206,13 @@ function openPeer(socket, { root, prepare, approve }) {
   });
 }
 
-export async function openNativeExecutor({ root, prepare, approve, signal }) {
+export async function openNativeExecutor({ root, prepare, approve, sandboxMode, signal }) {
   signal.throwIfAborted();
   const token = randomBytes(32).toString('base64url');
   const authorization = Buffer.from('Bearer ' + token);
   const http = createServer({ requestTimeout: 5000, headersTimeout: 5000 }, (_request, response) => response.writeHead(404).end());
   const server = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
-  server.on('connection', socket => openPeer(socket, { root, prepare, approve }));
+  server.on('connection', socket => openPeer(socket, { root, prepare, approve, sandboxMode }));
   http.on('upgrade', (request, socket, head) => {
     const supplied = Buffer.from(request.headers.authorization ?? '');
     if (request.url !== '/' || request.method !== 'GET' || supplied.length !== authorization.length
