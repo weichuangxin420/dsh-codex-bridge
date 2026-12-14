@@ -1,5 +1,9 @@
 import { connect } from './transport.mjs'
 import { openWorkspace } from './workspace.mjs'
+import { acpToolLabel, acpToolOutput, codexToolLabel, codexToolOutput } from './presentation.mjs'
+import {
+  codexReviewTarget, formatReview, localReviewInstructions, normalizeReview, reviewPrompt,
+} from './review.mjs'
 import { normalizeAccount, normalizeAcpUsageToStandard, normalizeRateLimits, normalizeUsage } from './status.mjs'
 import pkg from './package.json' with { type: 'json' }
 
@@ -177,18 +181,41 @@ export async function openSession(target, ui, signal, dial = connect) {
     if (!codex && method === 'session/update') {
       const u = p.update
       if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') ui.delta(u.content.text)
-      if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+      if (u.sessionUpdate === 'tool_call') {
         turn.items.set(u.toolCallId, { ...turn.items.get(u.toolCallId), ...u })
-        if (u.title) ui.tool(u.title)
+        const label = acpToolLabel(u)
+        if (label) ui.tool(label)
+      } else if (u.sessionUpdate === 'tool_call_update') {
+        const previous = turn.items.get(u.toolCallId)
+        const merged = { ...previous, ...u }
+        turn.items.set(u.toolCallId, merged)
+        if (!previous) {
+          const label = acpToolLabel(merged)
+          if (label) ui.tool(label)
+        }
+        const output = acpToolOutput(merged)
+        if (output) ui.toolOutput?.(output.label, output.output, output.status)
       }
     } else if (codex && method === 'item/agentMessage/delta') {
       turn.streamed.add(p.itemId)
       ui.delta(p.delta)
     } else if (codex && method === 'item/started') {
+      if (p.item.type === 'enteredReviewMode' || p.item.type === 'exitedReviewMode') {
+        if (p.item.type === 'exitedReviewMode') turn.review = p.item.review
+        return
+      }
       turn.items.set(p.item.id, p.item)
-      if (p.item.type === 'commandExecution' || p.item.type === 'fileChange') ui.tool(p.item.type)
-    } else if (codex && method === 'item/completed' && p.item.type === 'agentMessage') {
-      if (!turn.streamed.has(p.item.id)) ui.delta(p.item.text)
+      const label = codexToolLabel(p.item)
+      if (label) ui.tool(label)
+    } else if (codex && method === 'item/completed') {
+      if (p.item.type === 'enteredReviewMode') return
+      if (p.item.type === 'exitedReviewMode') {
+        turn.review = p.item.review
+        return
+      }
+      const output = codexToolOutput(p.item)
+      if (output) ui.toolOutput?.(output.label, output.output, output.status)
+      if (p.item.type === 'agentMessage' && !turn.streamed.has(p.item.id)) ui.delta(p.item.text)
     } else if (codex && method === 'turn/completed') {
       if (p.turn.status === 'completed') turn.done.resolve()
       else turn.done.reject(new Error(p.turn.error?.message || 'Codex ' + p.turn.status))
@@ -255,41 +282,80 @@ export async function openSession(target, ui, signal, dial = connect) {
     signal?.removeEventListener('abort', stop)
   }
 
+  async function runCodexTurn(method, params, signal = new AbortController().signal) {
+    if (turn) throw new Error('上一轮仍在进行中')
+    signal.throwIfAborted()
+    const controller = new AbortController()
+    const done = Promise.withResolvers()
+    const thisTurn = { signal: controller.signal, done, items: new Map(), streamed: new Set(), early: [] }
+    turn = thisTurn
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      thisTurn.started = peer.request(method, params).then(result => {
+        if (turn !== thisTurn) return
+        if (!result?.turn?.id) throw new Error('Codex 未返回回合 ID')
+        thisTurn.id = result.turn.id
+        for (const event of thisTurn.early) notify(...event)
+        thisTurn.early = []
+      })
+      await Promise.all([thisTurn.started, done.promise])
+    } finally {
+      controller.abort()
+      signal.removeEventListener('abort', stop)
+      if (turn === thisTurn) turn = undefined
+    }
+    return thisTurn
+  }
+
+  async function runAcpTurn(prompt, signal = new AbortController().signal) {
+    if (turn) throw new Error('上一轮仍在进行中')
+    signal.throwIfAborted()
+    const controller = new AbortController()
+    const done = Promise.withResolvers()
+    const thisTurn = { signal: controller.signal, done, items: new Map(), streamed: new Set() }
+    turn = thisTurn
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      const result = await Promise.race([
+        peer.request('session/prompt', { sessionId: id, prompt: [text(prompt)] }, 0), done.promise,
+      ])
+      if (result.stopReason !== 'end_turn') throw new Error('ACP ' + result.stopReason)
+    } finally {
+      controller.abort()
+      signal.removeEventListener('abort', stop)
+      if (turn === thisTurn) turn = undefined
+    }
+    return thisTurn
+  }
+
+  async function ask(prompt, signal) {
+    if (codex) await runCodexTurn('turn/start', { threadId: id, input: [text(prompt)] }, signal)
+    else await runAcpTurn(prompt, signal)
+  }
+
+  async function review(options, signal = new AbortController().signal) {
+    const selected = normalizeReview(options)
+    if (!codex) {
+      await runAcpTurn(reviewPrompt(selected), signal)
+      return
+    }
+    let reviewTargetOptions = codexReviewTarget(selected)
+    if (mac) {
+      const instructions = await localReviewInstructions(mac.root, selected, { signal })
+      reviewTargetOptions = { type: 'custom', instructions }
+    }
+    const completed = await runCodexTurn('review/start', { threadId: id, target: reviewTargetOptions }, signal)
+    if (completed.review !== undefined) {
+      const report = formatReview(completed.review)
+      if (report) ui.delta(report + (report.endsWith('\n') ? '' : '\n'))
+    }
+  }
+
   return {
     id, canResume,
     get info() { return status },
     get closed() { return peer.closed },
     close: () => peer.close(),
-    async ask(prompt, signal = new AbortController().signal) {
-      if (turn) throw new Error('上一轮仍在进行中')
-      signal.throwIfAborted()
-      const controller = new AbortController()
-      const done = Promise.withResolvers()
-      turn = { signal: controller.signal, done, items: new Map(), streamed: new Set() }
-      signal.addEventListener('abort', stop, { once: true })
-      try {
-        if (codex) {
-          turn.early = []
-          turn.started = peer.request('turn/start', { threadId: id, input: [text(prompt)] })
-            .then(result => {
-              if (turn?.done !== done) return
-              if (!result.turn?.id) throw new Error('Codex 未返回回合 ID')
-              turn.id = result.turn.id
-              for (const event of turn.early) notify(...event)
-              turn.early = []
-            })
-          await Promise.all([turn.started, done.promise])
-        } else {
-          const result = await Promise.race([
-            peer.request('session/prompt', { sessionId: id, prompt: [text(prompt)] }, 0), done.promise,
-          ])
-          if (result.stopReason !== 'end_turn') throw new Error('ACP ' + result.stopReason)
-        }
-      } finally {
-        controller.abort()
-        signal.removeEventListener('abort', stop)
-        turn = undefined
-      }
-    },
+    ask, review,
   }
 }

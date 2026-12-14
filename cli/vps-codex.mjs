@@ -22,7 +22,7 @@ const help = [
   '  -v, --version        显示版本',
   '  -h, --help           显示帮助',
   '',
-  '  vps-codex                    进入对话，用 /use dsh 或 /use agy 切换',
+  '  vps-codex                    进入对话，/help 查看 /use、/review 等命令',
   '  vps-codex dsh -H dev -C /srv/app',
   '  vps-codex agy -p "概括这个项目"',
   '  vps-codex codex -H dev --mac .',

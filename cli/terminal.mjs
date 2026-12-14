@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline/promises'
 import { stdin, stdout, stderr } from 'node:process'
 import { target } from './transport.mjs'
 import { openSession } from './session.mjs'
+import { parseReviewCommand } from './review.mjs'
 import { infoLines, promptStatus } from './status.mjs'
 
 const commands = [
@@ -12,6 +13,7 @@ const commands = [
   '/model [ID]            选择模型，不带 ID 恢复默认',
   '/new                   为当前目标新开会话',
   '/resume ID             在当前目标恢复指定会话',
+  '/review [分支|commit SHA] 代码审查，默认审查未提交改动',
   '/status                显示目标、会话、模型、额度与上下文',
   '/help   /exit          显示帮助、退出',
   '以 // 开头可发送带 / 的消息。Ctrl+C 取消本轮，空闲时退出。',
@@ -74,6 +76,15 @@ export async function terminal(initial, prompt, json) {
       if (json) return event('tool', { name: label })
       if (interactive) log('\n› ' + label)
     },
+    toolOutput(label, output, status) {
+      if (json) return event('toolOutput', { name: label, status: status ?? null, text: output })
+      if (!interactive) return
+      const text = clean(output).trimEnd()
+      if (!text) return
+      const lines = text.split('\n')
+      log('\n↳ ' + label + (status ? ' · ' + status : '') + '\n' + lines.slice(0, 30).join('\n')
+        + (lines.length > 30 ? '\n…' : ''))
+    },
     async approve(detail, signal) {
       if (!interactive || signal.aborted || approving || exiting) {
         if (!interactive) log('已拒绝审批请求，请在交互模式下重试')
@@ -115,7 +126,7 @@ export async function terminal(initial, prompt, json) {
     return oneLine(describe(t) + promptStatus(sessions.get(key(t))?.info, t)) + ' › '
   }
 
-  async function send(message) {
+  async function withSession(task) {
     const k = key(t)
     let session = sessions.get(k)
     running = new AbortController()
@@ -132,13 +143,25 @@ export async function terminal(initial, prompt, json) {
         if (interactive) log('会话 ' + session.id)
       }
       if (json) event('session', { agent: t.agent, host: t.host ?? null, id: session.id })
-      await session.ask(message, running.signal)
+      await task(session, running.signal)
       if (json) event('done', { id: session.id })
     } finally {
       if (newline) stdout.write('\n')
       newline = false
       running = undefined
     }
+  }
+
+  async function send(message) {
+    await withSession((session, signal) => session.ask(message, signal))
+  }
+
+  async function review(argument) {
+    const request = parseReviewCommand(argument)
+    await withSession(async (session, signal) => {
+      if (interactive) log('审查：' + request.label)
+      await session.review(request, signal)
+    })
   }
 
   process.on('SIGINT', interrupt)
@@ -157,7 +180,7 @@ export async function terminal(initial, prompt, json) {
       await send(prompt)
       return
     }
-    log('VPS Codex   /use 切换引擎   /ssh 连接主机   /status 状态   /help 帮助')
+    log('VPS Codex   /use 切换引擎   /ssh 连接主机   /review 代码审查   /help 帮助')
     status()
     while (!exiting) {
       const line = (await rl.question('\n' + promptText(), { signal: exit.signal })
@@ -171,6 +194,9 @@ export async function terminal(initial, prompt, json) {
         else if (line === '/exit') break
         else if (line === '/help') log(commands)
         else if (line === '/status') status()
+        else if (line === '/review' || line.startsWith('/review ')) {
+          await review(line.slice('/review'.length))
+        }
         else {
           t = switchTarget(t, line)
           if (/^\/(new|resume)(\s|$)/.test(line)) {

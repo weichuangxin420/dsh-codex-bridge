@@ -1,6 +1,6 @@
 {
   "name": "vps-codex",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A macOS terminal for Codex, DeepSeek Harness and Antigravity on your Mac or SSH host",
   "license": "MIT",
   "type": "module",

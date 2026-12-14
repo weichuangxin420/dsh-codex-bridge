@@ -7,7 +7,7 @@ import { openSession } from './session.mjs'
 
 // Hold ACP prompts open until the test completes the turn. Codex finishes by event.
 async function conversation(t, options, replies = {}) {
-  const calls = [], stream = [], approvals = []
+  const calls = [], stream = [], approvals = [], tools = [], outputs = []
   const prompt = Promise.withResolvers()
   let server
   const peer = {
@@ -27,11 +27,12 @@ async function conversation(t, options, replies = {}) {
   }
   const session = await openSession({ cwd: '/project', ...options }, {
     delta: chunk => stream.push(chunk),
-    tool() {},
+    tool: label => tools.push(label),
+    toolOutput: (label, output, status) => outputs.push({ label, output, status }),
     approve: async preview => { approvals.push(preview); return true },
   }, undefined, (_, handlers) => { server = handlers; return peer })
   t.after(() => session.close())
-  return { session, calls, server, peer, prompt, stream, approvals }
+  return { session, calls, server, peer, prompt, stream, approvals, tools, outputs }
 }
 
 test('DSH prefers resume and selects a grouped model by its unique label', async t => {
@@ -228,4 +229,95 @@ test('ACP exposes the selected model and context usage updates', async t => {
   assert.equal(session.info.model, 'DeepSeek V5')
   prompt.resolve({ stopReason: 'end_turn' })
   await pending
+})
+
+test('Codex review uses the native review target and displays the returned report once', async t => {
+  const { session, server, calls, stream } = await conversation(t, { agent: 'codex' }, {
+    initialize: {},
+    'thread/start': { thread: { id: 'thread' } },
+    'review/start': { reviewThreadId: 'thread', turn: { id: 'review-turn' } },
+  })
+  const pending = session.review({ branch: 'main' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(calls.find(([method]) => method === 'review/start')[1], {
+    threadId: 'thread', target: { type: 'baseBranch', branch: 'main' },
+  })
+  server.notify('item/started', {
+    threadId: 'thread', turnId: 'review-turn',
+    item: { id: 'review-enter', type: 'enteredReviewMode', review: 'uncommittedChanges' },
+  })
+  server.notify('item/completed', {
+    threadId: 'thread', turnId: 'review-turn',
+    item: { id: 'review-exit', type: 'exitedReviewMode', review: '## Review\n\nLooks good.' },
+  })
+  server.notify('turn/completed', {
+    threadId: 'thread', turn: { id: 'review-turn', status: 'completed' },
+  })
+  await pending
+  assert.deepEqual(stream, ['## Review\n\nLooks good.\n'])
+})
+
+test('ACP review falls back to a prompt, and invalid targets never start a turn', async t => {
+  const { session, server, calls, prompt, stream } = await conversation(t, { agent: 'dsh' }, {
+    initialize: { protocolVersion: 1 },
+    'session/new': { sessionId: 's' },
+  })
+  await assert.rejects(session.review({ branch: 'a b' }), /基线分支/)
+  assert.equal(calls.some(([method]) => method === 'review/start' || method === 'session/prompt'), false)
+  const pending = session.review({})
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const call = calls.find(([method]) => method === 'session/prompt')
+  assert.match(call[1].prompt[0].text, /Perform a focused code review/u)
+  assert.match(call[1].prompt[0].text, /Do not modify files/u)
+  server.notify('session/update', {
+    sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'No issues found' } },
+  })
+  prompt.resolve({ stopReason: 'end_turn' })
+  await pending
+  assert.deepEqual(stream, ['No issues found'])
+})
+
+test('Codex tool events show the command and its bounded output', async t => {
+  const { session, server, tools, outputs } = await conversation(t, { agent: 'codex' }, {
+    initialize: {},
+    'thread/start': { thread: { id: 'thread' } },
+  })
+  const pending = session.ask('run')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  server.notify('item/started', {
+    ...active, item: { id: 'cmd', type: 'commandExecution', command: 'echo hi', cwd: '/project' },
+  })
+  server.notify('item/completed', {
+    ...active,
+    item: { id: 'cmd', type: 'commandExecution', command: 'echo hi', status: 'completed', exitCode: 0,
+      aggregatedOutput: 'hi\n' },
+  })
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await pending
+  assert.deepEqual(tools, ['$ echo hi'])
+  assert.deepEqual(outputs, [{ label: '$ echo hi', output: 'hi\n', status: 'completed · exit 0' }])
+})
+
+test('ACP tool updates show command labels and streamed result content', async t => {
+  const { session, server, tools, outputs, prompt } = await conversation(t, { agent: 'dsh' }, {
+    initialize: { protocolVersion: 1 },
+    'session/new': { sessionId: 's' },
+  })
+  const pending = session.ask('run')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  server.notify('session/update', {
+    sessionId: 's',
+    update: { sessionUpdate: 'tool_call', toolCallId: 'c', title: 'bash', rawInput: { command: 'ls' } },
+  })
+  server.notify('session/update', {
+    sessionId: 's',
+    update: {
+      sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text: 'a\nb' } }],
+    },
+  })
+  prompt.resolve({ stopReason: 'end_turn' })
+  await pending
+  assert.deepEqual(tools, ['bash · $ ls'])
+  assert.deepEqual(outputs, [{ label: 'bash · $ ls', output: 'a\nb', status: 'completed' }])
 })

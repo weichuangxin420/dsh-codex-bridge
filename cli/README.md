@@ -10,7 +10,7 @@ Mac 需要 Node.js 22.19 或更高版本、npm 和系统 OpenSSH。Apple 芯片�
 
 ```sh
 # 从下载的独立安装包安装
-npm install -g ./vps-codex-0.1.0.tgz
+npm install -g ./vps-codex-0.2.0.tgz
 vps-codex --help
 
 # 或者在本仓库根目录从源码安装
@@ -44,6 +44,7 @@ vps-codex dsh
 /use dsh
 /local
 /mac dev-vps .
+/review
 /status
 /exit
 ```
@@ -52,6 +53,7 @@ vps-codex dsh
 - `/model ID` 选择模型，`/model` 回到默认值。DSH 按 ACP 返回的完整值或唯一名称匹配。上游未提供可切换模型时会报错。
 - 会话按引擎、主机、目录、Mac 桥接目录和模型分别保存于当前进程。切回相同目标可继续原会话。不同引擎不会互传聊天记录。切换模型也会切换会话。
 - `/status` 查看目标、会话 ID、模型、上下文和额度；交互提示符也会用紧凑形式显示模型、上下文占用和剩余额度。`/new` 在当前目标重新开始。`/resume ID` 或启动参数 `-r ID` 重新打开该引擎在相同机器和目录保存的会话，不重放历史消息。恢复能力由引擎提供。
+- `/review` 审查未提交改动；`/review <分支>` 或 `/review branch <分支>` 对比基线分支；`/review commit <SHA>` 审查指定提交。后续章节说明引擎差异。
 - `Ctrl+C` 请求中断当前轮次并断开相应进程，下一轮尝试恢复。已经完成的文件操作不会撤销。空闲时 `Ctrl+C` 或 `/exit` 退出。以 `//` 开头可以发送以 `/` 开头的消息。
 
 ## 状态与用量
@@ -64,6 +66,19 @@ vps-codex dsh
 - 账号显示 Codex 的套餐、邮箱和工作空间（服务提供时）。
 
 `/status` 会展开完整数值与重置时间。DSH 通过 ACP 目前只提供上下文用量，不提供账号或额度数据，因此不会显示这两项；Codex 的旧版本若不支持账号查询接口，也会安静地跳过对应字段。
+
+## 工具与输出
+
+交互模式在工具开始时显示摘要：Codex 的 `commandExecution` 显示 `$ 命令`，`fileChange` 显示项目路径摘要，MCP 和联网搜索显示服务、工具或查询；DSH ACP 的 tool call 显示工具名以及其中的命令或路径。工具完成后显示结果，单次最多 4,000 字符，终端最多显示前 30 行。审批仍展示完整命令、路径和参数。
+
+## 代码审查
+
+交互模式输入 `/review` 审查当前工作区未提交的改动；`/review <分支>` 或 `/review branch <分支>` 对比基线分支；`/review commit <SHA>` 审查指定提交。报告流到当前终端，不会自动修改文件。
+
+- Codex 在当前会话线程调用原生 `review/start`，使用 `uncommittedChanges`、`baseBranch` 或 `commit` 目标，并显示返回的 Markdown 报告或结构化发现（文件、行号、优先级）。
+- `--mac` 模式由本机 Git 收集所选范围的 diff，再以 `custom` 审查指令发给远端 Codex，内容最多 120,000 字符，避免远端检查一个它看不到的工作区。
+- DSH 与 Antigravity 的 ACP 没有原生审查方法，CLI 会发送一条只读代码审查提示，由运行端 agent 使用自己的文件与 shell 工具检查并流式回答；仍遵循该引擎的权限和审批。
+- 本机 Git 需可用；`--mac` 的 `/review` 会在本机只读执行 `git status`、`git diff` 或 `git show`。
 
 ## 连接 VPS
 
@@ -115,7 +130,7 @@ vps-codex codex -H dev-vps -C /srv/my-project -p '概括目录结构'
 vps-codex dsh --resume "$SESSION_ID" -p '继续上个问题'
 ```
 
-`-p` 输出回答后退出，发给客户端的审批请求一律拒绝。此选项不改变上游已批准的权限。`--json` 逐行输出 `session`、`delta`、可选 `tool`、`done` 事件。首行含 `id`。错误进入 stderr，失败返回非零。敏感输入请用管道，避免写进 shell 历史或本地参数。
+`-p` 输出回答后退出，发给客户端的审批请求一律拒绝。此选项不改变上游已批准的权限。`--json` 逐行输出 `session`、`delta`、可选 `tool`、`toolOutput`、`done` 事件。首行含 `id`。错误进入 stderr，失败返回非零。敏感输入请用管道，避免写进 shell 历史或本地参数。
 
 ```sh
 # 从本仓库根目录执行，无需模型账户或 VPS
