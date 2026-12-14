@@ -111,6 +111,7 @@ export async function openReverseTunnel({ host, localPort, signal, executable = 
 
   return {
     remotePort,
+    get closed() { return closed },
     close() {
       if (child.exitCode === null && !child.signalCode) child.kill()
       return closed

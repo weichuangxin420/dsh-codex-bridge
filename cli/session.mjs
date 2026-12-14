@@ -113,7 +113,7 @@ const approvalTypes = ['item/commandExecution/requestApproval', 'item/fileChange
 
 // A session keeps the agent process alive between prompts. No transcript is
 // re-sent to another agent, including when switching targets in the terminal.
-export async function openSession(target, ui, signal, dial = connect) {
+export async function openSession(target, ui, signal, dial = connect, openTunnel = openReverseTunnel) {
   signal?.throwIfAborted()
   const codex = target.agent === 'codex'
   const localWorkspace = target.local ? await openWorkspace(target.local) : null
@@ -149,7 +149,7 @@ export async function openSession(target, ui, signal, dial = connect) {
       })
       let url = mcpServer.url
       if (target.host) {
-        tunnel = await openReverseTunnel({ host: target.host, localPort: mcpServer.port, signal })
+        tunnel = await openTunnel({ host: target.host, localPort: mcpServer.port, signal })
         url = `http://127.0.0.1:${tunnel.remotePort}/mcp`
       }
       mcpServers = [{
@@ -170,6 +170,12 @@ export async function openSession(target, ui, signal, dial = connect) {
         closeSidecars()
       },
     })
+    if (tunnel) {
+      const currentTunnel = tunnel
+      currentTunnel.closed?.then(() => {
+        if (tunnel === currentTunnel && !peer.closed) peer.close(new Error('本地工作区隧道已断开'))
+      }, () => {})
+    }
   } catch (error) {
     closeSidecars()
     throw error

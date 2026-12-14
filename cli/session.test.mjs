@@ -6,7 +6,7 @@ import test from 'node:test'
 import { openSession } from './session.mjs'
 
 // Hold ACP prompts open until the test completes the turn. Codex finishes by event.
-async function conversation(t, options, replies = {}) {
+async function conversation(t, options, replies = {}, openTunnel) {
   const calls = [], stream = [], approvals = [], tools = [], outputs = []
   const prompt = Promise.withResolvers()
   let server
@@ -30,7 +30,7 @@ async function conversation(t, options, replies = {}) {
     tool: label => tools.push(label),
     toolOutput: (label, output, status) => outputs.push({ label, output, status }),
     approve: async preview => { approvals.push(preview); return true },
-  }, undefined, (_, handlers) => { server = handlers; return peer })
+  }, undefined, (_, handlers) => { server = handlers; return peer }, openTunnel)
   t.after(() => session.close())
   return { session, calls, server, peer, prompt, stream, approvals, tools, outputs }
 }
@@ -356,4 +356,26 @@ test('cloud ACP sessions expose the local workspace through MCP with one approva
   assert.equal(approvals.length, 0)
   prompt.resolve({ stopReason: 'end_turn' })
   await pending
+})
+
+test('a closed local MCP tunnel closes the session instead of leaving it half-connected', async t => {
+  const local = await mkdtemp(join(tmpdir(), 'vps-session-'))
+  t.after(() => rm(local, { recursive: true, force: true }))
+  const tunnelClosed = Promise.withResolvers()
+  let tunnelCloses = 0
+  const { session, peer } = await conversation(
+    t, { agent: 'dsh', host: 'dev', local, cwd: undefined },
+    { initialize: { protocolVersion: 1 }, 'session/new': { sessionId: 's' } },
+    async () => ({
+      remotePort: 34567,
+      closed: tunnelClosed.promise,
+      close: async () => { tunnelCloses++ },
+    }),
+  )
+  assert.ok(!session.closed)
+  tunnelClosed.resolve()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(session.closed, true)
+  assert.equal(peer.closed, true)
+  assert.ok(tunnelCloses >= 1)
 })
