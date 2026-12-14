@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- The ORAC session service exposes `steer(sessionId, texts)` and `state(sessionId)` (API version 2) so a running Codex turn can receive new user input mid-turn without waiting for it to finish.
+- `steer` accepts several texts and forwards each one as its own input item, keeping DSH message boundaries.
+- Older hosts can keep calling `steer` with a single string.
+
 ## 0.10.0
 
 - ORAC can display remaining Codex quota, local reset times, the latest read time and host connection status. The host picker includes per-host balances.

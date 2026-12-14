@@ -481,6 +481,36 @@ export function createSessionService({ directory, snapshot, subscribe, refreshPa
     });
   }
 
+  // ORAC injects new user input into a Codex turn that is still running. This
+  // deliberately bypasses `exclusive`: the run that owns the session is already
+  // the only writer, and it keeps the busy lock for the whole remote turn.
+  async function steer(sessionId, texts) {
+    lifetime.signal.throwIfAborted();
+    if (typeof sessionId !== 'string' || !sessionId) throw unavailable();
+    if (!busy.has(sessionId)) throw new BridgeError('not_running', '当前 Codex 会话没有运行中的回合。');
+    const entry = live.get(sessionId);
+    if (!entry) throw new BridgeError('not_running', '当前 Codex 会话没有运行中的回合。');
+    const current = entry.bridge.snapshot();
+    const connectionId = current?.connectionId;
+    const threadId = current?.binding?.threadId;
+    if (!connectionId || !threadId) throw new BridgeError('not_running', '当前 Codex 会话没有运行中的回合。');
+    return entry.bridge.steer(Array.isArray(texts) ? texts : [texts], { connectionId, threadId });
+  }
+
+  function state(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return null;
+    const entry = live.get(sessionId);
+    if (!entry) return null;
+    const current = entry.bridge.snapshot();
+    return {
+      running: busy.has(sessionId),
+      connectionId: current?.connectionId ?? null,
+      threadId: current?.binding?.threadId ?? null,
+      model: current?.binding?.model ?? null,
+      effort: current?.binding?.effort ?? null,
+    };
+  }
+
   async function dispose() {
     lifetime.abort();
     for (const timer of resetTimers.values()) clearTimeout(timer);
@@ -525,7 +555,7 @@ export function createSessionService({ directory, snapshot, subscribe, refreshPa
     return removed;
   }
 
-  return { version: manifest.version, apiVersion: 1, diagnostics, supportsFiles: true, refreshQuota, profiles, models, onCatalogChange, onMetaChange, info, bind, run, prune, dispose };
+  return { version: manifest.version, apiVersion: 2, diagnostics, supportsFiles: true, refreshQuota, profiles, models, onCatalogChange, onMetaChange, info, bind, run, steer, state, prune, dispose };
 }
 
 // send() acknowledges turn/start. Keep listening until completion or disconnect.

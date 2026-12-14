@@ -214,6 +214,44 @@ test('a stopped turn interrupts once, rejects overlap and leaves other sessions 
   assert.equal(f.opened[1].signal.aborted, false);
 });
 
+test('ORAC can steer a running turn with one input item per message and read its live state', async t => {
+  const f = await fixture(t);
+  assert.equal(f.service.apiVersion, 2);
+  assert.equal(f.service.state('steerable'), null);
+  await f.bind('steerable');
+  const controller = new AbortController();
+  const task = f.run('steerable', 'wait', {}, controller.signal);
+  await f.ready.promise;
+  // wait until the bridge has received the turn id from turn/start
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await f.service.steer('steerable', ['  First note  ', 'Second note']);
+      break;
+    } catch (error) {
+      if (error.code !== 'not_running' || attempt > 200) throw error;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+  }
+  const steer = f.calls.findLast(call => call.method === 'turn/steer');
+  assert.equal(steer.params.threadId, 'thread-1');
+  assert.equal(steer.params.expectedTurnId, 'turn-1');
+  assert.deepEqual(steer.params.input.map(item => item.text), ['First note', 'Second note']);
+  assert.ok(steer.params.input.every(item => item.type === 'text' && item.text_elements.length === 0));
+  const liveState = f.service.state('steerable');
+  assert.equal(liveState.running, true);
+  assert.equal(liveState.threadId, 'thread-1');
+  assert.equal(liveState.model, 'model-a');
+  assert.equal(liveState.effort, 'high');
+  assert.match(liveState.connectionId, /^[0-9a-f-]{36}$/u);
+  await assert.rejects(f.service.steer('steerable', ['   ']), { code: 'invalid_message' });
+  await assert.rejects(f.service.steer('missing', ['hi']), { code: 'not_running' });
+  await assert.rejects(f.service.steer('', ['hi']), { code: 'session_unbound' });
+  controller.abort();
+  await assert.rejects(task, { name: 'AbortError' });
+  await assert.rejects(f.service.steer('steerable', ['late']), { code: 'not_running' });
+  assert.equal(f.service.state('steerable'), null);
+});
+
 test('native execution registers the selected workspace and requests approval for a file change', async t => {
   const f = await fixture(t);
   f.panel.binding.native = true;

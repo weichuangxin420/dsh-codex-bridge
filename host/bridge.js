@@ -579,7 +579,7 @@ export class CodexBridge {
       connection.rpc = rpc;
       connection.controller.signal.throwIfAborted();
       await rpc.request('initialize', {
-        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.10.0' },
+        clientInfo: { name: 'dsh_codex_bridge', title: 'DSH Codex Bridge', version: '0.11.0' },
         capabilities: { experimentalApi: true },
       });
       rpc.notify('initialized', {});
@@ -770,9 +770,14 @@ export class CodexBridge {
 
   async steer(text, expected) {
     this.#checkDestination(expected);
-    const message = typeof text === 'string' ? text.trim() : '';
-    if (!message) throw new BridgeError('invalid_message', 'Enter a message to steer the turn.');
-    if (message.length > 12_000) throw new BridgeError('invalid_message', 'Enter a message of up to 12,000 characters.');
+    // ORAC forwards each pending user message separately so the Codex thread
+    // keeps the same message boundaries as the DSH transcript.
+    const parts = (Array.isArray(text) ? text : [text])
+      .map(part => (typeof part === 'string' ? part.trim() : ''))
+      .filter(Boolean);
+    if (!parts.length) throw new BridgeError('invalid_message', 'Enter a message to steer the turn.');
+    if (parts.some(part => part.length > 12_000)) throw new BridgeError('invalid_message', 'Enter a message of up to 12,000 characters.');
+    const message = parts.join('\n\n');
     const turn = this.#turn;
     if (!turn || turn.connection !== this.#connection) throw new BridgeError('not_running', 'Codex is not working on a turn right now.');
     if (!validId(turn.id)) throw new BridgeError('not_running', 'Wait until the turn has started, then steer it.');
@@ -780,7 +785,7 @@ export class CodexBridge {
     try {
       await turn.connection.rpc.request('turn/steer', {
         threadId: this.binding.threadId, expectedTurnId: turn.id,
-        input: [{ type: 'text', text: message, text_elements: [] }],
+        input: parts.map(part => ({ type: 'text', text: part, text_elements: [] })),
       }, 30_000);
     } catch (error) {
       if (error?.rpcCode === -32601) throw new BridgeError('steer_failed', 'This Codex version does not support steering.');

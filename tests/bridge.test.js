@@ -1365,6 +1365,26 @@ test('steers the running turn and reports when no turn is active', async t => {
   await assert.rejects(() => bridge.steer('   '), { code: 'invalid_message' });
 });
 
+test('steers with one input item per user message and rejects empty batches', async t => {
+  const { bridge, server } = await setup(t, ok);
+  const [rpc] = server.transports;
+  rpc.overrides.set('turn/steer', params => ({ turnId: params.expectedTurnId }));
+  await bridge.send('First task');
+  await bridge.steer(['  First note  ', '', 'Second note']);
+  const call = rpc.calls.find(entry => entry.method === 'turn/steer');
+  assert.deepEqual(call.params.input, [
+    { type: 'text', text: 'First note', text_elements: [] },
+    { type: 'text', text: 'Second note', text_elements: [] },
+  ]);
+  const user = bridge.snapshot().items.filter(item => item.kind === 'user').at(-1);
+  assert.equal(user.text, 'First note\n\nSecond note');
+  assert.equal(user.steer, true);
+  await assert.rejects(() => bridge.steer([]), { code: 'invalid_message' });
+  await assert.rejects(() => bridge.steer(['ok', 'x'.repeat(12_001)]), { code: 'invalid_message' });
+  assert.equal(rpc.calls.filter(entry => entry.method === 'turn/steer').length, 1);
+  rpc.reply('Finished');
+});
+
 test('clears a retrying codex error once the stream makes progress', async t => {
   const { bridge, server } = await setup(t, ok);
   const [rpc] = server.transports;

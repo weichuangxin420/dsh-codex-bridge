@@ -12,6 +12,8 @@ With ORAC 0.4.0, the workspace footer shows remaining quota for the bound host. 
 
 The footer also shows the session's working directory. When DSH has no context meter, ORAC uses the latest request's token count and context window from that Codex thread. Sessions on the same host keep separate context readings.
 
+With ORAC 0.4.3 and API version 2 of the ORAC session service, steering messages sent from DSH while a turn is running are injected into that same Codex turn through `turn/steer`. Several pending messages become separate text input items. The service also exposes `state(sessionId)` for the live connection, thread, model and running flag.
+
 ## Requirements
 
 - DSH Desktop 0.2.1-rc.5 for Windows or macOS, with a sandbox-capable shell and your development tools on its `PATH`.
