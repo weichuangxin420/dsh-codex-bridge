@@ -93,11 +93,11 @@ test('ACP only streams and approves the current session, with one-time consent',
 const active = { threadId: 'thread', turnId: 'turn' }
 const command = 'item/commandExecution/requestApproval'
 
-test('Codex Mac mode registers local tools, shares an approved file and declines remote commands', async t => {
+test('Codex local workspace mode registers local tools, shares an approved file and declines remote commands', async t => {
   const mac = await mkdtemp(join(tmpdir(), 'vps-session-'))
   t.after(() => rm(mac, { recursive: true, force: true }))
   await writeFile(join(mac, 'notes.md'), 'Mac 内容')
-  const { session, server, calls, approvals } = await conversation(t, { agent: 'codex', host: 'dev', mac, cwd: undefined }, {
+  const { session, server, calls, approvals } = await conversation(t, { agent: 'codex', host: 'dev', local: mac, cwd: undefined }, {
     initialize: {}, 'thread/start': { thread: { id: 'thread' } },
   })
   const config = calls.find(([method]) => method === 'thread/start')[1]
@@ -320,4 +320,40 @@ test('ACP tool updates show command labels and streamed result content', async t
   await pending
   assert.deepEqual(tools, ['bash · $ ls'])
   assert.deepEqual(outputs, [{ label: 'bash · $ ls', output: 'a\nb', status: 'completed' }])
+})
+
+test('cloud ACP sessions expose the local workspace through MCP with one approval boundary', async t => {
+  const local = await mkdtemp(join(tmpdir(), 'vps-session-'))
+  t.after(() => rm(local, { recursive: true, force: true }))
+  const { session, server, calls, approvals, prompt } = await conversation(
+    t, { agent: 'dsh', local, cwd: undefined },
+    { initialize: { protocolVersion: 1 }, 'session/new': { sessionId: 's' } },
+  )
+  const opened = calls.find(([method]) => method === 'session/new')[1]
+  assert.equal(opened.cwd, local.startsWith('/') ? local : '/vps-codex-local')
+  assert.equal(opened.mcpServers.length, 1)
+  assert.equal(opened.mcpServers[0].name, 'local')
+  assert.equal(opened.mcpServers[0].type, 'http')
+  assert.match(opened.mcpServers[0].url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/u)
+  assert.equal(opened.mcpServers[0].headers[0].name, 'Authorization')
+  assert.match(opened.mcpServers[0].headers[0].value, /^Bearer [0-9a-f]{48}$/u)
+
+  const pending = session.ask('run')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  server.notify('session/update', {
+    sessionId: 's',
+    update: {
+      sessionUpdate: 'tool_call', toolCallId: 'c',
+      title: 'mcp__local__exec', rawInput: { command: 'ls' },
+    },
+  })
+  const allowed = await server.request('session/request_permission', {
+    sessionId: 's',
+    options: [{ optionId: 'a', kind: 'allow_once' }],
+    toolCall: { toolCallId: 'c' },
+  })
+  assert.deepEqual(allowed.outcome, { outcome: 'selected', optionId: 'a' })
+  assert.equal(approvals.length, 0)
+  prompt.resolve({ stopReason: 'end_turn' })
+  await pending
 })

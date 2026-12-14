@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-**macOS terminal** · The [standalone VPS Codex CLI](cli/README.md) switches between Codex, DeepSeek Harness and Antigravity on your Mac or an SSH host. It also lets remote Codex request access to individual Mac project files, run approved local commands and review local changes. Install it separately from the desktop plugin.
+**Local-workspace CLI** · The [standalone VPS Codex CLI](cli/README.md) switches between Codex, DeepSeek Harness and Antigravity locally or on an SSH host. By default with an SSH host, the CLI keeps the project workspace local and bridges local files, approved commands and code reviews to the cloud engine; `-C` selects a remote workspace instead. Install it separately from the desktop plugin.
 
 Use Codex on an SSH host from the **VPS Codex** panel in DeepSeek Harness Desktop. The SSH host runs the model session; DSH handles commands and file changes in a project directory on your computer. The panel also supports image and text attachments, approval and sandbox policies, slash commands, true in-turn steering, native code review, thread goals, a Git changes drawer, Git worktrees, conversation history replay, automatic reconnection, and MCP server status.
 

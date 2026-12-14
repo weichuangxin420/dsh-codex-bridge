@@ -9,26 +9,50 @@ const agents = {
 }
 export const names = Object.keys(agents)
 
-export function target({ agent = 'codex', host, cwd, mac, model, resume } = {}) {
+// DSH runs on the SSH host while the project lives on the local computer. Hide
+// the host-side workspace tools so the model uses the per-session local MCP
+// server instead of editing an unrelated directory on the server.
+const DSH_LOCAL_WORKSPACE_PATCH = [
+  '- id: tool-bash',
+  '  disabled: true',
+  '- id: tool-pwsh',
+  '  disabled: true',
+  '- id: tool-jobs',
+  '  disabled: true',
+  '- id: tool-fs',
+  '  disabled: true',
+  '- id: tool-fs-search',
+  '  disabled: true',
+].join('\n')
+
+export function target({ agent = 'codex', host, cwd, local, mac, model, resume } = {}) {
   if (agent === 'agy') agent = 'antigravity'
   if (!names.includes(agent)) throw new Error('选择 codex、dsh 或 antigravity（agy）')
   if (host !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/.test(host)) {
     throw new Error('请指定 ~/.ssh/config 中的主机别名')
   }
   if (cwd !== undefined && (!cwd || /\p{Cc}/u.test(cwd))) throw new Error('工作目录无效')
-  if (mac !== undefined && (!host || agent !== 'codex' || !mac)) {
-    throw new Error('--mac 需要 Codex、--host 和本机目录')
+  if (local !== undefined && mac !== undefined) throw new Error('--local 与 --mac 只能指定一个')
+  const localWorkspace = local ?? mac
+  if (localWorkspace !== undefined && (!host || !localWorkspace)) {
+    throw new Error('--local 需要 --host 和本地工作区目录')
   }
-  if (mac && cwd) throw new Error('--mac 与 -C 不能同时指定，请只选择一个项目目录')
-  if (host && !cwd && !mac) throw new Error('请用 -C 指定 VPS 上的项目绝对路径')
+  if (localWorkspace !== undefined && /\p{Cc}/u.test(localWorkspace)) throw new Error('本地工作区目录无效')
+  if (localWorkspace && cwd) throw new Error('--local 与 -C 不能同时指定，请只选择一个项目目录')
   if (host && cwd && !cwd.startsWith('/')) throw new Error('VPS 目录必须是绝对路径')
   if (model === '' || resume === '') throw new Error('模型和会话 ID 不能为空')
-  return { agent, host, cwd: host ? cwd : resolve(cwd ?? '.'), mac: mac && resolve(mac), model, resume }
+  // A cloud engine without an explicit remote -C workspace is bound to the
+  // caller's local workspace. Existing remote-workspace callers keep -C.
+  const resolvedLocal = localWorkspace !== undefined ? resolve(localWorkspace)
+    : host && cwd === undefined ? resolve('.') : undefined
+  return {
+    agent, host, cwd: host ? cwd : resolve(cwd ?? '.'), local: resolvedLocal, model, resume,
+  }
 }
 
 export function command(t, env = process.env) {
   const [file, ...args] = agents[t.agent]
-  if (t.mac) args.push('-c', 'features.shell_tool=false')
+  if (t.local && t.agent === 'codex') args.push('-c', 'features.shell_tool=false')
   if (!t.host && t.agent === 'dsh' && env.VPS_CODEX_DSH_JS) {
     const entry = env.VPS_CODEX_DSH_JS
     if (!isAbsolute(entry)) throw new Error('VPS_CODEX_DSH_JS 需要指向本机 DSH 的 JS 入口绝对路径')
@@ -38,8 +62,17 @@ export function command(t, env = process.env) {
 
   // OpenSSH sends a single command string to the login shell. Prompts never enter it.
   const quote = s => "'" + s.replaceAll("'", "'\\''") + "'"
-  const remote = (t.cwd ? 'cd ' + quote(t.cwd) + ' && ' : '') +
-    'exec ' + [file, ...args].map(quote).join(' ')
+  const remote = t.agent === 'dsh' && t.local
+    ? [
+        'tmp=$(mktemp) || exit 1',
+        'trap \'rm -f "$tmp"\' EXIT HUP INT TERM',
+        'cat > "$tmp" <<\'VPS_CODEX_LOCAL_PATCH\'',
+        DSH_LOCAL_WORKSPACE_PATCH,
+        'VPS_CODEX_LOCAL_PATCH',
+        'dsh --profile acp --patch "$tmp"',
+      ].join('\n')
+    : (t.cwd ? 'cd ' + quote(t.cwd) + ' && ' : '') +
+      'exec ' + [file, ...args].map(quote).join(' ')
   return {
     file: 'ssh',
     args: [

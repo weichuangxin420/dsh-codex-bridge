@@ -8,8 +8,8 @@ import { infoLines, promptStatus } from './status.mjs'
 const commands = [
   '/use codex|dsh|agy     在当前目录切换引擎',
   '/local [目录]          在本机工作，默认当前目录',
-  '/ssh 别名 /绝对路径    在 VPS 上工作',
-  '/mac 别名 本机目录     用远程 Codex 处理 Mac 文件，逐次审批',
+  '/ssh 别名 /绝对路径    在 VPS 工作区中工作',
+  '/client 别名 本地目录  云端引擎使用本地工作区，逐次审批（/mac 旧名）',
   '/model [ID]            选择模型，不带 ID 恢复默认',
   '/new                   为当前目标新开会话',
   '/resume ID             在当前目标恢复指定会话',
@@ -28,7 +28,7 @@ function oneLine(s) {
 }
 
 export function describe(t) {
-  const location = t.mac ? t.host + ' → Mac ' + t.mac : (t.host || 'local') + ' ' + t.cwd
+  const location = t.local ? t.host + ' → 本地 ' + t.local : (t.host || 'local') + ' ' + t.cwd
   return clean(t.agent + (t.model ? ' · ' + t.model : '') + ' @ ' + location)
 }
 
@@ -41,12 +41,12 @@ export function switchTarget(t, line) {
   if (action === '/model') return target({ ...same, model: arg || undefined })
   if (action === '/new' && !arg) return target(same)
   if (action === '/resume' && arg) return target({ ...t, resume: arg })
-  if (action === '/ssh' || action === '/mac') {
+  if (action === '/ssh' || action === '/client' || action === '/mac') {
     const host = rest[0]
     const path = host && arg.slice(host.length).trim()
-    if (path) return target(action === '/mac'
-      ? { agent: 'codex', host, mac: path }
-      : { agent: t.agent, model: t.model, host, cwd: path })
+    if (path) return target(action === '/ssh'
+      ? { agent: t.agent, model: t.model, host, cwd: path }
+      : { agent: t.agent, model: t.model, host, local: path })
   }
   throw new Error('命令格式无效，输入 /help 查看示例')
 }
@@ -59,7 +59,7 @@ export async function terminal(initial, prompt, json) {
   const log = message => stderr.write(clean(message) + '\n')
   const sessions = new Map()
   const exit = new AbortController()
-  const key = t => JSON.stringify([t.agent, t.host, t.cwd, t.mac, t.model])
+  const key = t => JSON.stringify([t.agent, t.host, t.cwd, t.local, t.model])
   let t = initial, running, exiting = false, approving = false, newline = false
   function event(type, data) {
     stdout.write(JSON.stringify({ type, ...data }) + '\n')
@@ -118,7 +118,7 @@ export async function terminal(initial, prompt, json) {
     const id = session?.id || t.resume
     log(describe(t))
     log(id ? '会话 ' + id : '新会话')
-    if (t.mac) log('本机工具：' + t.mac + '（每次操作需审批）')
+    if (t.local) log('本地工作区：' + t.local + '（每次操作需审批）')
     for (const line of infoLines(session?.info)) log(line)
   }
 

@@ -42,17 +42,29 @@ test('a DSH source build runs under the local Node process and stays local', () 
   assert.ok(!remote.args.join(' ').includes(entry))
 })
 
-test('rejects ambiguous hosts, directories and incompatible Mac workspaces', () => {
+test('rejects ambiguous hosts, directories and incompatible local workspaces', () => {
   for (const alias of ['', '-V', 'a b', 'a@b', 'a:2222', 'a;id', 'x\n', 'x'.repeat(254)]) {
     assert.throws(() => target({ host: alias, cwd }))
   }
   for (const options of [
-    { agent: 'other' }, { host }, { host, cwd: './project' }, { cwd: '' }, { cwd: '/a\nb' },
+    { agent: 'other' }, { host, cwd: './project' }, { cwd: '' }, { cwd: '/a\nb' },
     { mac: '.' }, { host, mac: '' }, { host, cwd, mac: '.', agent: 'dsh' }, { host, cwd, mac: '.' },
+    { host, local: 'a', mac: 'b' }, { host, local: '/a\nb' },
   ]) assert.throws(() => target(options))
-  const t = target({ host, mac: 'private-project' })
-  assert.equal(t.mac, resolve('private-project'))
+  const implicit = target({ host })
+  assert.equal(implicit.local, resolve('.'))
+  assert.equal(implicit.cwd, undefined)
+  const t = target({ host, local: 'private-project' })
+  assert.equal(t.local, resolve('private-project'))
+  assert.equal(target({ host, mac: 'legacy-project' }).local, resolve('legacy-project'))
+  assert.equal(target({ agent: 'dsh', host, local: '.' }).agent, 'dsh')
   assert.doesNotMatch(command(t).args.join(' '), /private-project/)
+  const dshLocal = command(target({ agent: 'dsh', host, local: 'private-project' }))
+  assert.ok(!dshLocal.args.includes('features.shell_tool=false'))
+  assert.doesNotMatch(dshLocal.args.join(' '), /private-project/)
+  assert.match(dshLocal.args.at(-1), /dsh --profile acp --patch "\$tmp"/u)
+  assert.match(dshLocal.args.at(-1), /- id: tool-bash\n  disabled: true/u)
+  assert.match(dshLocal.args.at(-1), /- id: tool-fs\n  disabled: true/u)
 })
 
 // Replace just spawn so the real transport still frames and decodes both streams.

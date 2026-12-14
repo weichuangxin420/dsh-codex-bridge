@@ -7,14 +7,14 @@ import { terminal, clean, describe } from './terminal.mjs'
 import pkg from './package.json' with { type: 'json' }
 
 const help = [
-  'VPS Codex ' + pkg.version + ' · macOS',
+  'VPS Codex ' + pkg.version,
   '',
   '  vps-codex [codex|dsh|antigravity] [选项]',
   '  vps-codex doctor [引擎] [-H SSH别名 -C /项目路径]',
   '',
-  '  -C, --cwd 目录       本机工作目录，连接 VPS 时为远程绝对路径',
+  '  -C, --cwd 目录       本机工作目录；连接 VPS 时为远程工作区绝对路径',
   '  -H, --host 别名      用 OpenSSH 在 VPS 上启动引擎',
-  '      --mac 目录       远程 Codex 按需访问本机文件与命令，逐次询问',
+  '      --local 目录     云端引擎使用本地工作区，逐次审批（--mac 旧名）',
   '  -m, --model ID       由所选引擎提供的模型',
   '  -r, --resume ID      恢复指定的会话',
   '  -p, --print 文本     单次回答，- 表示从 stdin 读取，拒绝额外审批',
@@ -25,7 +25,9 @@ const help = [
   '  vps-codex                    进入对话，/help 查看 /use、/review 等命令',
   '  vps-codex dsh -H dev -C /srv/app',
   '  vps-codex agy -p "概括这个项目"',
-  '  vps-codex codex -H dev --mac .',
+  '  vps-codex codex -H dev --local .',
+  '  vps-codex dsh -H dev --local .',
+  '  连接 -H 时省略 -C 和 --local 会使用本地当前目录作为工作区。',
 ].join('\n')
 
 async function main() {
@@ -35,7 +37,7 @@ async function main() {
       cwd: { type: 'string', short: 'C' }, host: { type: 'string', short: 'H' },
       print: { type: 'string', short: 'p' }, json: { type: 'boolean' },
       model: { type: 'string', short: 'm' }, resume: { type: 'string', short: 'r' },
-      mac: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      local: { type: 'string' }, mac: { type: 'string' }, help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     },
   })
@@ -46,7 +48,8 @@ async function main() {
   if (positionals.length > 1) throw new Error('请只指定一个引擎，消息使用 -p')
   const agent = positionals[0]
   if (doctor) {
-    if (values.mac !== undefined || values.print !== undefined || values.resume || values.model || values.json) {
+    if (values.local !== undefined || values.mac !== undefined
+      || values.print !== undefined || values.resume || values.model || values.json) {
       throw new Error('doctor 只接受引擎名和 -H、-C')
     }
     for (const name of agent ? [agent] : names) {
@@ -62,7 +65,7 @@ async function main() {
   }
   const t = target({ ...values, agent })
   let prompt = values.print
-  if (t.mac && prompt !== undefined) throw new Error('--mac 需要交互审批，请移除 -p')
+  if (t.local && prompt !== undefined) throw new Error('--local 需要交互审批，请移除 -p')
   if (prompt === '-') {
     stdin.setEncoding('utf8')
     prompt = ''

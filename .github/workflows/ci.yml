@@ -33,6 +33,33 @@ jobs:
           path: cli/vps-codex-*.tgz
           if-no-files-found: error
 
+  windows-cli:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.19.0'
+      - run: npm test
+      - name: Install the standalone CLI from its tarball
+        shell: pwsh
+        run: |
+          npm pack
+          $tgz = Get-ChildItem -Filter vps-codex-*.tgz | Select-Object -First 1
+          $prefix = Join-Path $env:RUNNER_TEMP 'standalone'
+          npm install --global --prefix $prefix $tgz.FullName --no-audit --no-fund
+          & (Join-Path $prefix 'vps-codex.cmd') --version
+          & (Join-Path $prefix 'vps-codex.cmd') --help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vps-codex-windows
+          path: cli/vps-codex-*.tgz
+          if-no-files-found: error
+
   test:
     strategy:
       fail-fast: false

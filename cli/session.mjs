@@ -1,5 +1,7 @@
 import { connect } from './transport.mjs'
 import { openWorkspace } from './workspace.mjs'
+import { startMcpServer } from './mcp.mjs'
+import { openReverseTunnel } from './tunnel.mjs'
 import { acpToolLabel, acpToolOutput, codexToolLabel, codexToolOutput } from './presentation.mjs'
 import {
   codexReviewTarget, formatReview, localReviewInstructions, normalizeReview, reviewPrompt,
@@ -46,10 +48,17 @@ export async function probe(target, dial = connect) {
   }
 }
 
-async function openAcp(peer, target, info) {
+async function openAcp(peer, target, info, mcpServers = []) {
   if (info.protocolVersion !== 1) throw new Error('需要 ACP v1')
   const { agentCapabilities: caps = {} } = info
-  const params = { cwd: target.cwd, mcpServers: [] }
+  // A cloud engine bound to a local workspace still needs a valid remote cwd
+  // for the ACP session. Use the local path when the remote POSIX host accepts
+  // the same spelling; otherwise use a neutral directory. Built-in remote tools
+  // are not the project workspace; MCP instructions direct project work locally.
+  const remoteCwd = target.cwd ?? (target.agent === 'dsh'
+    ? target.local?.startsWith('/') ? target.local : '/vps-codex-local'
+    : '/tmp')
+  const params = { cwd: remoteCwd, mcpServers }
   let method = 'session/new'
   if (target.resume) {
     if (caps.sessionCapabilities?.resume) method = 'session/resume'
@@ -77,14 +86,14 @@ async function openAcp(peer, target, info) {
   return { id: sessionId, model: modelFromConfig(state) ?? target.model ?? null }
 }
 
-async function openCodex(peer, t, mac) {
+async function openCodex(peer, t, localWorkspace) {
   peer.notify('initialized', {})
   const params = { cwd: t.cwd, model: t.model }
-  if (mac) {
+  if (localWorkspace) {
     params.approvalPolicy = 'never'
     params.sandbox = 'read-only'
-    params.developerInstructions = 'The project is on the user’s Mac. Only use mac_list, mac_read, mac_edit and mac_exec for project work. Never operate on the SSH host project. Use relative paths. mac_exec runs commands on the Mac after the user approves the exact command.'
-    if (!t.resume) params.dynamicTools = mac.tools.map(tool => ({ type: 'function', ...tool }))
+    params.developerInstructions = 'The project is on the user’s local computer. Only use mac_list, mac_read, mac_edit and mac_exec for project work. Never operate on the SSH host project. Use relative paths. mac_exec runs commands on the local computer after the user approves the exact command.'
+    if (!t.resume) params.dynamicTools = localWorkspace.tools.map(tool => ({ type: 'function', ...tool }))
   }
   if (t.resume) params.threadId = t.resume
   const state = await peer.request(t.resume ? 'thread/resume' : 'thread/start', params)
@@ -105,12 +114,71 @@ const approvalTypes = ['item/commandExecution/requestApproval', 'item/fileChange
 // A session keeps the agent process alive between prompts. No transcript is
 // re-sent to another agent, including when switching targets in the terminal.
 export async function openSession(target, ui, signal, dial = connect) {
+  signal?.throwIfAborted()
   const codex = target.agent === 'codex'
-  const mac = target.mac && await openWorkspace(target.mac)
+  const localWorkspace = target.local ? await openWorkspace(target.local) : null
   signal?.throwIfAborted()
   const status = { model: null, usage: null, rateLimits: null, account: null }
   let id, turn, canResume
-  const peer = dial(target, { notify, request, close(error) { turn?.done.reject(error) } })
+  let peer
+  let mcpServer, tunnel
+  let mcpServers = []
+  let mcpPrefix
+
+  function closeSidecars() {
+    if (tunnel) {
+      const closing = tunnel.close()
+      closing?.catch?.(() => {})
+      tunnel = undefined
+    }
+    if (mcpServer) {
+      const closing = mcpServer.close()
+      closing?.catch?.(() => {})
+      mcpServer = undefined
+    }
+    mcpServers = []
+    mcpPrefix = undefined
+  }
+
+  try {
+    if (!codex && localWorkspace) {
+      mcpServer = await startMcpServer({
+        workspace: localWorkspace,
+        approve: (preview, approvalSignal) => ui.approve(preview, approvalSignal),
+        activeSignal: () => turn?.signal,
+      })
+      let url = mcpServer.url
+      if (target.host) {
+        tunnel = await openReverseTunnel({ host: target.host, localPort: mcpServer.port, signal })
+        url = `http://127.0.0.1:${tunnel.remotePort}/mcp`
+      }
+      mcpServers = [{
+        name: 'local',
+        type: 'http',
+        url,
+        headers: [{ name: 'Authorization', value: 'Bearer ' + mcpServer.token }],
+      }]
+      // DSH asks the ACP client for permission before invoking an MCP tool. The
+      // local MCP server already asks for each operation, so do not prompt twice.
+      mcpPrefix = 'mcp__local__'
+    }
+    peer = dial(target, {
+      notify,
+      request,
+      close(error) {
+        turn?.done.reject(error)
+        closeSidecars()
+      },
+    })
+  } catch (error) {
+    closeSidecars()
+    throw error
+  }
+  if (signal?.aborted) {
+    peer.close()
+    closeSidecars()
+    throw signal.reason ?? new Error('已取消')
+  }
 
   // Account metadata is optional. Older Codex servers return a JSON-RPC error,
   // and a slow metadata read must not delay or close the conversation.
@@ -230,8 +298,12 @@ export async function openSession(target, ui, signal, dial = connect) {
       const call = p.toolCall
       const saved = active && turn.items.get(call.toolCallId)
       const details = { ...saved, ...call }
-      const allow = active && p.options?.some(o => o.kind === 'allow_once') &&
-        (details.title || details.rawInput) && await ui.approve(JSON.stringify(details, null, 2), turn.signal)
+      const localMcp = Boolean(mcpPrefix) && typeof details.title === 'string'
+        && details.title.startsWith(mcpPrefix)
+      const canAllow = active && p.options?.some(o => o.kind === 'allow_once')
+        && (details.title || details.rawInput)
+      const allow = canAllow
+        && (localMcp || await ui.approve(JSON.stringify(details, null, 2), turn.signal))
       return acpDecision(p.options, allow && pending === turn && current(p))
     }
     if (!codex) return
@@ -240,16 +312,16 @@ export async function openSession(target, ui, signal, dial = connect) {
       const details = method === approvalTypes[0]
         ? { ...p, cwd: p.cwd ?? item?.cwd, command: p.command ?? item?.command }
         : { changes: item?.changes, grantRoot: p.grantRoot, reason: p.reason }
-      const allow = active && !mac && (details.command || details.changes?.length) &&
+      const allow = active && !localWorkspace && (details.command || details.changes?.length) &&
         await ui.approve(JSON.stringify(details, null, 2), turn.signal)
       return { decision: allow && pending === turn && current(p) ? 'accept' : 'decline' }
     }
     if (method === 'item/tool/call') {
       try {
-        if (!active || !mac) throw new Error('No active Mac workspace')
+        if (!active || !localWorkspace) throw new Error('No active local workspace')
         const { signal } = turn
-        const value = await mac.call(p.tool, p.arguments, preview =>
-          ui.approve(mac.root + '\n' + preview, signal), signal)
+        const value = await localWorkspace.call(p.tool, p.arguments, preview =>
+          ui.approve(localWorkspace.root + '\n' + preview, signal), signal)
         return { success: true, contentItems: [{ type: 'inputText', text: value }] }
       } catch (e) {
         return { success: false, contentItems: [{ type: 'inputText', text: e.message }] }
@@ -264,6 +336,7 @@ export async function openSession(target, ui, signal, dial = connect) {
       if (!codex) peer.notify('session/cancel', { sessionId: id })
     }
     peer.close(error)
+    closeSidecars()
   }
 
   signal?.addEventListener('abort', stop, { once: true })
@@ -271,12 +344,14 @@ export async function openSession(target, ui, signal, dial = connect) {
     const initialized = await initialize(peer, codex)
     canResume = Boolean(codex || initialized.agentCapabilities?.loadSession
       || initialized.agentCapabilities?.sessionCapabilities?.resume)
-    const opened = codex ? await openCodex(peer, target, mac) : await openAcp(peer, target, initialized)
+    const opened = codex ? await openCodex(peer, target, localWorkspace)
+      : await openAcp(peer, target, initialized, mcpServers)
     id = opened.id
     status.model = opened.model
     if (codex) void refreshCodexMeta()
   } catch (e) {
     peer.close()
+    closeSidecars()
     throw e
   } finally {
     signal?.removeEventListener('abort', stop)
@@ -336,12 +411,15 @@ export async function openSession(target, ui, signal, dial = connect) {
   async function review(options, signal = new AbortController().signal) {
     const selected = normalizeReview(options)
     if (!codex) {
-      await runAcpTurn(reviewPrompt(selected), signal)
+      const prompt = localWorkspace
+        ? await localReviewInstructions(localWorkspace.root, selected, { signal })
+        : reviewPrompt(selected)
+      await runAcpTurn(prompt, signal)
       return
     }
     let reviewTargetOptions = codexReviewTarget(selected)
-    if (mac) {
-      const instructions = await localReviewInstructions(mac.root, selected, { signal })
+    if (localWorkspace) {
+      const instructions = await localReviewInstructions(localWorkspace.root, selected, { signal })
       reviewTargetOptions = { type: 'custom', instructions }
     }
     const completed = await runCodexTurn('review/start', { threadId: id, target: reviewTargetOptions }, signal)
@@ -355,7 +433,10 @@ export async function openSession(target, ui, signal, dial = connect) {
     id, canResume,
     get info() { return status },
     get closed() { return peer.closed },
-    close: () => peer.close(),
+    close: () => {
+      peer.close()
+      closeSidecars()
+    },
     ask, review,
   }
 }

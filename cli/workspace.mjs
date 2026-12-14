@@ -18,7 +18,7 @@ function tool(name, description, fields = ['path']) {
 }
 
 const tools = [
-  tool('mac_list', 'List up to 200 visible entries in a local Mac project directory. Use "." for the root.'),
+  tool('mac_list', 'List up to 200 visible entries in the local project directory. Use "." for the root.'),
   tool('mac_read', 'Read a local UTF-8 file up to 128 KiB. Use a project-relative path.'),
   tool('mac_edit', 'In a project-relative UTF-8 file, replace the one exact occurrence of before with after. Use an empty before only to create a new file in an existing directory.', ['path', 'before', 'after']),
   {
@@ -136,7 +136,7 @@ async function confirm(approve, preview, signal) {
   try {
     const answer = await Promise.race([promise, Promise.resolve().then(() => approve(preview))])
     signal?.throwIfAborted()
-    if (answer !== true) throw new Error('Mac operation declined')
+    if (answer !== true) throw new Error('Local operation declined')
   } finally {
     signal?.removeEventListener('abort', abort)
   }
@@ -151,14 +151,14 @@ export async function openWorkspace(dir) {
     if (!schema || !args || typeof args !== 'object' || Array.isArray(args)
       || Object.keys(args).some(key => !Object.hasOwn(schema.properties, key))
       || !schema.required.every(key => Object.hasOwn(args, key))) {
-      throw new Error('Invalid Mac tool or arguments')
+      throw new Error('Invalid local tool or arguments')
     }
     for (const [key, value] of Object.entries(args)) {
       const kind = schema.properties[key].type
       if (kind === 'string' && (typeof value !== 'string' || !value.isWellFormed())) {
-        throw new Error('Invalid Mac tool or arguments')
+        throw new Error('Invalid local tool or arguments')
       }
-      if (kind === 'integer' && !Number.isSafeInteger(value)) throw new Error('Invalid Mac tool or arguments')
+      if (kind === 'integer' && !Number.isSafeInteger(value)) throw new Error('Invalid local tool or arguments')
     }
     const { before, after } = args
     const path = name === 'mac_exec' ? (args.path ?? '.') : args.path
@@ -166,7 +166,7 @@ export async function openWorkspace(dir) {
     const parts = (name === 'mac_list' || name === 'mac_exec') && path === '.' ? [] : path.split('/')
     if (!parts.every(allowed)) throw new Error('Use a visible, non-sensitive project-relative path')
     signal?.throwIfAborted()
-    if (typeof approve !== 'function') throw new Error('Mac operation declined')
+    if (typeof approve !== 'function') throw new Error('Local operation declined')
 
     if (name === 'mac_list') {
       await confirm(approve, 'Share directory listing for ' + quote(path) + '?', signal)
