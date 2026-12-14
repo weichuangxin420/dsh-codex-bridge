@@ -10,13 +10,17 @@ const edit = { path: 'src/file', before: 'old', after: 'new' }
 
 async function fixture(t, text = 'old') {
   const root = await mkdtemp(join(tmpdir(), 'vps-workspace-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  let workspace
+  t.after(async () => {
+    await workspace?.close?.()
+    await rm(root, { recursive: true, force: true })
+  })
   const src = join(root, 'src')
   const file = join(src, 'file')
   await mkdir(src)
   await writeFile(file, text)
-  const { call } = await openWorkspace(root)
-  return { root, src, file, call }
+  workspace = await openWorkspace(root)
+  return { root, src, file, call: workspace.call, close: workspace.close }
 }
 
 test('each local operation requires explicit approval', async t => {
@@ -163,4 +167,51 @@ test('mac_exec requires approval and rejects unsafe or malformed arguments', asy
   ]) {
     await assert.rejects(call('mac_exec', args, yes), `arguments ${JSON.stringify(args)}`)
   }
+})
+
+test('background commands return a job and can be polled to completion', async t => {
+  const { call, root } = await fixture(t)
+  const command = nodeCommand(
+    "const fs=require('fs');const i=setInterval(()=>{if(fs.existsSync('go.txt')){clearInterval(i);process.stdout.write('bg-done')}},50)",
+  )
+  let preview
+  const started = JSON.parse(await call('mac_exec', { command, background: true }, async value => {
+    preview = value
+    return true
+  }))
+  assert.match(preview, /in background/u)
+  assert.equal(started.status, 'running')
+  assert.equal(typeof started.id, 'string')
+  assert.equal(JSON.parse(await call('mac_job_status', { id: started.id })).status, 'running')
+  await writeFile(join(root, 'go.txt'), '')
+  const done = JSON.parse(await call('mac_job_status', { id: started.id, waitSeconds: 5 }))
+  assert.equal(done.status, 'completed')
+  assert.equal(done.stdout, 'bg-done')
+  assert.equal(done.exitCode, 0)
+})
+
+test('background commands can be cancelled and reject unknown jobs or invalid waits', async t => {
+  const { call } = await fixture(t)
+  const started = JSON.parse(await call('mac_exec', {
+    command: nodeCommand('setInterval(() => {}, 1000)'), background: true,
+  }, yes))
+  const cancelled = JSON.parse(await call('mac_job_cancel', { id: started.id }))
+  assert.equal(cancelled.status, 'cancelled')
+  assert.equal(JSON.parse(await call('mac_job_status', { id: started.id })).status, 'cancelled')
+  await assert.rejects(call('mac_job_status', { id: 'missing' }), /Unknown background command/u)
+  await assert.rejects(call('mac_job_cancel', { id: 'missing' }), /Unknown background command/u)
+  await assert.rejects(call('mac_job_status', { id: started.id, waitSeconds: 46 }), /0 to 45/u)
+  await assert.rejects(call('mac_job_status', { id: started.id, waitSeconds: -1 }), /0 to 45/u)
+  await assert.rejects(call('mac_exec', { command: 'echo x', background: 'yes' }, yes),
+    /Invalid local tool or arguments/u)
+})
+
+test('background commands enforce their own timeout without blocking the poller', async t => {
+  const { call } = await fixture(t)
+  const started = JSON.parse(await call('mac_exec', {
+    command: nodeCommand('setTimeout(() => {}, 5000)'), background: true, timeoutSeconds: 1,
+  }, yes))
+  const result = JSON.parse(await call('mac_job_status', { id: started.id, waitSeconds: 5 }))
+  assert.equal(result.status, 'timedOut')
+  assert.equal(result.timedOut, true)
 })

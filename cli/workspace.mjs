@@ -23,7 +23,7 @@ const tools = [
   tool('mac_edit', 'In a project-relative UTF-8 file, replace the one exact occurrence of before with after. Use an empty before only to create a new file in an existing directory.', ['path', 'before', 'after']),
   {
     name: 'mac_exec',
-    description: 'Run a non-interactive shell command in a local project directory. Use syntax for the computer running this CLI (bash on macOS/Linux, PowerShell on Windows). The user approves the exact command and directory. Interactive commands are unsupported.',
+    description: 'Run a non-interactive shell command in a local project directory. Use syntax for the computer running this CLI (bash on macOS/Linux, PowerShell on Windows). The user approves the exact command and directory. Interactive commands are unsupported. Set background=true for long commands and poll with mac_job_status.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -33,8 +33,40 @@ const tools = [
           type: 'integer', minimum: 1, maximum: 600,
           description: 'Timeout from 1 to 600 seconds. Defaults to 180.',
         },
+        background: {
+          type: 'boolean',
+          description: 'Run in the background and return a job ID. Poll with mac_job_status or stop with mac_job_cancel.',
+        },
       },
       required: ['command'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'mac_job_status',
+    description: 'Check a background command started by mac_exec with background=true. Waits up to 45 seconds for completion and returns its status, output and exit code.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The job ID returned by mac_exec.' },
+        waitSeconds: {
+          type: 'integer', minimum: 0, maximum: 45,
+          description: 'Wait up to 45 seconds for completion. Defaults to 0.',
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'mac_job_cancel',
+    description: 'Cancel a background command started by mac_exec with background=true and return its final status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The job ID returned by mac_exec.' },
+      },
+      required: ['id'],
       additionalProperties: false,
     },
   },
@@ -145,6 +177,62 @@ async function confirm(approve, preview, signal) {
 export async function openWorkspace(dir) {
   if (!(await lstat(resolve(dir))).isDirectory()) throw new Error('Select a project directory without links')
   const root = await realpath(dir)
+  const jobs = new Map()
+  let closed = false
+  const maxJobs = 64
+
+  function pruneJobs() {
+    while (jobs.size >= maxJobs) {
+      const settled = [...jobs.entries()].find(([, job]) => job.settled)
+      if (!settled) break
+      jobs.delete(settled[0])
+    }
+  }
+
+  function jobSnapshot(job) {
+    if (!job.settled) return { id: job.id, status: 'running', elapsedMs: Date.now() - job.startedAt }
+    if (job.error) {
+      return {
+        id: job.id, status: job.cancelled ? 'cancelled' : 'failed',
+        error: job.error.message ?? String(job.error),
+      }
+    }
+    return { id: job.id, status: job.result.timedOut ? 'timedOut' : 'completed', ...job.result }
+  }
+
+  async function jobStatus(id, waitSeconds) {
+    if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 45) {
+      throw new Error('waitSeconds must be a whole number from 0 to 45')
+    }
+    const job = jobs.get(id)
+    if (!job) throw new Error('Unknown background command')
+    if (!job.settled && waitSeconds > 0) {
+      let timer
+      try {
+        await Promise.race([
+          job.promise,
+          new Promise(resolve => {
+            timer = setTimeout(resolve, waitSeconds * 1000)
+            timer.unref?.()
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    return JSON.stringify(jobSnapshot(job))
+  }
+
+  async function jobCancel(id) {
+    const job = jobs.get(id)
+    if (!job) throw new Error('Unknown background command')
+    if (!job.settled) {
+      job.cancelled = true
+      job.controller.abort()
+      await job.promise
+    }
+    return JSON.stringify(jobSnapshot(job))
+  }
 
   async function run(name, args, approve, signal) {
     const schema = tools.find(t => t.name === name)?.inputSchema
@@ -159,13 +247,17 @@ export async function openWorkspace(dir) {
         throw new Error('Invalid local tool or arguments')
       }
       if (kind === 'integer' && !Number.isSafeInteger(value)) throw new Error('Invalid local tool or arguments')
+      if (kind === 'boolean' && typeof value !== 'boolean') throw new Error('Invalid local tool or arguments')
     }
+    signal?.throwIfAborted()
+    if (name === 'mac_job_status') return jobStatus(args.id, args.waitSeconds ?? 0)
+    if (name === 'mac_job_cancel') return jobCancel(args.id)
+    if (closed) throw new Error('Local workspace is closed')
     const { before, after } = args
     const path = name === 'mac_exec' ? (args.path ?? '.') : args.path
     if (Buffer.byteLength(path) > 4096) throw new Error('Path too long')
     const parts = (name === 'mac_list' || name === 'mac_exec') && path === '.' ? [] : path.split('/')
     if (!parts.every(allowed)) throw new Error('Use a visible, non-sensitive project-relative path')
-    signal?.throwIfAborted()
     if (typeof approve !== 'function') throw new Error('Local operation declined')
 
     if (name === 'mac_list') {
@@ -183,11 +275,34 @@ export async function openWorkspace(dir) {
       if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > maxTimeoutMs / 1000) {
         throw new Error('Use a whole-number timeout from 1 to 600 seconds')
       }
+      const background = args.background === true
       const directory = () => checkDirectory(root, parts)
       const workdir = await directory()
-      const preview = 'Run command in ' + quote(path) + ' (timeout ' + timeoutSeconds + 's)\n$ ' + quote(command)
+      const preview = 'Run command in ' + quote(path) + (background ? ' in background' : '')
+        + ' (timeout ' + timeoutSeconds + 's)\n$ ' + quote(command)
       await confirm(approve, preview, signal)
       await directory()
+      signal?.throwIfAborted()
+      if (background) {
+        const job = {
+          id: randomUUID(), controller: new AbortController(), startedAt: Date.now(),
+          settled: false, result: null, error: null, cancelled: false,
+        }
+        job.promise = (async () => {
+          try {
+            job.result = await runLocalCommand({
+              command, cwd: workdir, timeoutMs: timeoutSeconds * 1000, signal: job.controller.signal,
+            })
+          } catch (error) {
+            job.error = error
+          } finally {
+            job.settled = true
+          }
+        })()
+        jobs.set(job.id, job)
+        pruneJobs()
+        return JSON.stringify({ id: job.id, status: 'running' })
+      }
       const result = await runLocalCommand({
         command, cwd: workdir, timeoutMs: timeoutSeconds * 1000, signal,
       })
@@ -229,5 +344,19 @@ export async function openWorkspace(dir) {
       throw Object.assign(new Error('Local file operation failed (' + error.code + ')'), { code: error.code })
     }
   }
-  return { root, tools, call }
+  async function close() {
+    if (closed) return
+    closed = true
+    const active = []
+    for (const job of jobs.values()) {
+      if (!job.settled) {
+        job.cancelled = true
+        job.controller.abort()
+        active.push(job.promise)
+      }
+    }
+    await Promise.allSettled(active)
+    jobs.clear()
+  }
+  return { root, tools, call, close }
 }

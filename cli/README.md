@@ -10,7 +10,7 @@
 
 ```sh
 # 从下载的独立安装包安装
-npm install -g ./vps-codex-0.3.0.tgz
+npm install -g ./vps-codex-0.4.0.tgz
 vps-codex --help
 
 # 或者在本仓库根目录从源码安装
@@ -121,7 +121,8 @@ vps-codex dsh -H dev-vps --local .
 试着输入「列一下项目目录」「概括 README.md」或「运行项目测试」。每次列目录、读取、修改或执行命令都会单独询问，编辑时显示路径和变更，执行命令时显示完整命令、工作目录和超时。批准读取的内容、工具结果和消息会发送至远端。文件留在本机，无需把整个仓库上传或开放监听端口。工具名中的 `mac_` 只是 Codex 动态工具沿用的名称，操作实际发生在本机。
 
 - 同一套本地工具供 Codex 和 DSH 使用：`mac_list`（DSH 为 `mcp__local__list`）最多显示 200 项；`mac_read`（`mcp__local__read`）读取 UTF-8 文本；`mac_edit`（`mcp__local__edit`）用精确且唯一的片段替换，或在已有目录中创建文件；`mac_exec`（`mcp__local__exec`）在项目内的工作目录运行非交互命令。每个文件最多 128 KiB。
-- `mac_exec` 使用本机 shell（macOS/Linux 为 bash，Windows 为 PowerShell）。默认超时 180 秒，最多 600 秒；stdout 与 stderr 各保留最多 12 KiB，超出时标记截断。命令以当前用户身份执行，可能访问项目目录之外的文件和网络，审批是唯一的边界。DSH 的 MCP 客户端默认对单次工具调用限时 60 秒，超过时会被 DSH 取消；Codex 本地动态工具可按 `timeoutSeconds` 延长到 600 秒。
+- 长命令可以用 `mac_exec` 的 `background: true`（DSH 为 `mcp__local__exec` 的同名字段）启动，立即得到任务 ID；`mac_job_status`（`mcp__local__job_status`）可立即查询或等待最多 45 秒，`mac_job_cancel`（`mcp__local__job_cancel`）取消任务。任务自身超时由 `timeoutSeconds` 控制（最多 600 秒），会话关闭时会取消所有未完成任务。
+- `mac_exec` 使用本机 shell（macOS/Linux 为 bash，Windows 为 PowerShell）。默认超时 180 秒，最多 600 秒；stdout 与 stderr 各保留最多 12 KiB，超出时标记截断。命令以当前用户身份执行，可能访问项目目录之外的文件和网络，审批是唯一的边界。DSH 的 MCP 客户端默认对单次工具调用限时 60 秒；长命令应使用后台任务并轮询，单次状态等待最多 45 秒。
 - 工作区只接受项目相对路径，拒绝隐藏路径、常见凭据文件名、链接和越界访问。写入前重新检查原文。文件名规则无法识别正文中的敏感信息，请只选可信项目并核对每次操作。
 - Codex 本地工作区模式会给远端请求只读沙箱并关闭 SSH 主机上的 shell 工具，本机命令只能通过本地动态工具由用户逐次批准后执行。DSH 则通过本地 MCP 服务（随机令牌 + 临时 SSH 反向隧道）访问工作区；CLI 会在云端临时叠加 `--patch` 禁用 DSH 自带的 shell 与文件读写/搜索工具，并自动放行本地 MCP 工具在 ACP 层的权限请求，避免与 MCP 内部审批重复。
 - 本地工作区模式需要逐次交互审批，因此不支持 `-p`，也不能与 `-C` 同时指定。切换到其他引擎或工作区前，用 `/local`、`/ssh` 或 `/client` 明确选择。

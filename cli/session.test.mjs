@@ -105,7 +105,8 @@ test('Codex local workspace mode registers local tools, shares an approved file 
   assert.equal(config.sandbox, 'read-only')
   assert.ok(config.dynamicTools.every(tool => tool.type === 'function'))
   assert.match(config.developerInstructions, /mac_exec/)
-  assert.deepEqual(config.dynamicTools.map(tool => tool.name).sort(), ['mac_edit', 'mac_exec', 'mac_list', 'mac_read'])
+  assert.deepEqual(config.dynamicTools.map(tool => tool.name).sort(),
+    ['mac_edit', 'mac_exec', 'mac_job_cancel', 'mac_job_status', 'mac_list', 'mac_read'])
   const pending = session.ask('read')
   await Promise.resolve()
   const read = { ...active, tool: 'mac_read', arguments: { path: 'notes.md' } }

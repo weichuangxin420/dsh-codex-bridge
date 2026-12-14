@@ -10,6 +10,7 @@ const INSTRUCTIONS = [
   'This MCP server exposes the user’s local computer workspace for this session.',
   'Use these tools for project files, commands, tests and edits; the agent runs on the SSH host, not in this workspace.',
   'Use project-relative paths. The user approves each write and each command and its working directory.',
+  'Long-running commands can run in the background and return a job ID for polling; keep individual tool calls under 60 seconds.',
   'The local operating system is ' + OS + '. Use command syntax for its shell.',
 ].join(' ')
 

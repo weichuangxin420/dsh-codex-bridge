@@ -92,7 +92,7 @@ async function openCodex(peer, t, localWorkspace) {
   if (localWorkspace) {
     params.approvalPolicy = 'never'
     params.sandbox = 'read-only'
-    params.developerInstructions = 'The project is on the user’s local computer. Only use mac_list, mac_read, mac_edit and mac_exec for project work. Never operate on the SSH host project. Use relative paths. mac_exec runs commands on the local computer after the user approves the exact command.'
+    params.developerInstructions = 'The project is on the user’s local computer. Only use mac_list, mac_read, mac_edit, mac_exec, mac_job_status and mac_job_cancel for project work. Never operate on the SSH host project. Use relative paths. mac_exec runs commands on the local computer after the user approves the exact command; set background=true for long commands and poll mac_job_status.'
     if (!t.resume) params.dynamicTools = localWorkspace.tools.map(tool => ({ type: 'function', ...tool }))
   }
   if (t.resume) params.threadId = t.resume
@@ -135,6 +135,10 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
       const closing = mcpServer.close()
       closing?.catch?.(() => {})
       mcpServer = undefined
+    }
+    if (localWorkspace?.close) {
+      const closing = localWorkspace.close()
+      closing?.catch?.(() => {})
     }
     mcpServers = []
     mcpPrefix = undefined

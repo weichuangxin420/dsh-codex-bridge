@@ -89,10 +89,6 @@ export async function runLocalCommand({
 }) {
   signal?.throwIfAborted()
   const child = await spawnShell(command, { cwd, platform, env })
-  if (signal?.aborted) {
-    killTree(child.pid, platform, true)
-    throw signal.reason ?? new Error('已取消')
-  }
 
   const startedAt = Date.now()
   const out = { stdout: [], stderr: [] }
@@ -148,6 +144,7 @@ export async function runLocalCommand({
     terminate()
   }
   signal?.addEventListener('abort', onAbort, { once: true })
+  if (signal?.aborted) onAbort()
 
   try {
     const { code, signal: exitSignal } = await new Promise(resolve => {
