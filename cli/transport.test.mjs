@@ -12,7 +12,7 @@ const cwd = "/Users/me/Mac's 项目 ($HOME)"
 
 test('all three engines use the same protocol locally and over SSH', () => {
   for (const [agent, file, ...args] of [
-    ['codex', 'codex', 'app-server', '--listen', 'stdio://'],
+    ['codex', 'codex', '-c', 'model_reasoning_summary=auto', 'app-server', '--listen', 'stdio://'],
     ['dsh', 'dsh', 'acp'],
     ['antigravity', 'agy', 'acp'],
   ]) {

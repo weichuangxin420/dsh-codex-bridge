@@ -7,7 +7,7 @@ import { openSession } from './session.mjs'
 
 // Hold ACP prompts open until the test completes the turn. Codex finishes by event.
 async function conversation(t, options, replies = {}, openTunnel) {
-  const calls = [], stream = [], approvals = [], tools = [], outputs = []
+  const calls = [], stream = [], approvals = [], tools = [], outputs = [], thoughts = []
   const prompt = Promise.withResolvers()
   let server
   const peer = {
@@ -27,12 +27,13 @@ async function conversation(t, options, replies = {}, openTunnel) {
   }
   const session = await openSession({ cwd: '/project', ...options }, {
     delta: chunk => stream.push(chunk),
+    thought: chunk => thoughts.push(chunk),
     tool: label => tools.push(label),
     toolOutput: (label, output, status) => outputs.push({ label, output, status }),
     approve: async preview => { approvals.push(preview); return true },
   }, undefined, (_, handlers) => { server = handlers; return peer }, openTunnel)
   t.after(() => session.close())
-  return { session, calls, server, peer, prompt, stream, approvals, tools, outputs }
+  return { session, calls, server, peer, prompt, stream, approvals, tools, outputs, thoughts }
 }
 
 test('DSH prefers resume and selects a grouped model by its unique label', async t => {
@@ -378,4 +379,37 @@ test('a closed local MCP tunnel closes the session instead of leaving it half-co
   assert.equal(session.closed, true)
   assert.equal(peer.closed, true)
   assert.ok(tunnelCloses >= 1)
+})
+
+test('Codex reasoning summaries and ACP thoughts reach the UI without becoming answers', async t => {
+  const codex = await conversation(t, { agent: 'codex' }, {
+    initialize: {},
+    'thread/start': { thread: { id: 'thread' } },
+  })
+  const codexPending = codex.session.ask('think')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  codex.server.notify('item/reasoning/summaryTextDelta', {
+    ...active, itemId: 'reasoning-1', delta: 'checking files',
+  })
+  assert.deepEqual(codex.thoughts, ['checking files'])
+  assert.deepEqual(codex.stream, [])
+  codex.server.notify('turn/completed', {
+    threadId: 'thread', turn: { id: 'turn', status: 'completed' },
+  })
+  await codexPending
+
+  const acp = await conversation(t, { agent: 'dsh' }, {
+    initialize: { protocolVersion: 1 },
+    'session/new': { sessionId: 's' },
+  })
+  const acpPending = acp.session.ask('think')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  acp.server.notify('session/update', {
+    sessionId: 's',
+    update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'checking locally' } },
+  })
+  assert.deepEqual(acp.thoughts, ['checking locally'])
+  assert.deepEqual(acp.stream, [])
+  acp.prompt.resolve({ stopReason: 'end_turn' })
+  await acpPending
 })

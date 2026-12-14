@@ -3,7 +3,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
 const agents = {
-  codex: ['codex', 'app-server', '--listen', 'stdio://'],
+  codex: ['codex', '-c', 'model_reasoning_summary=auto', 'app-server', '--listen', 'stdio://'],
   dsh: ['dsh', 'acp'],
   antigravity: ['agy', 'acp'],
 }

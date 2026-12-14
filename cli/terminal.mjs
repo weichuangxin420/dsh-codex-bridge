@@ -60,25 +60,46 @@ export async function terminal(initial, prompt, json) {
   const sessions = new Map()
   const exit = new AbortController()
   const key = t => JSON.stringify([t.agent, t.host, t.cwd, t.local, t.model])
-  let t = initial, running, exiting = false, approving = false, newline = false
+  let t = initial, running, exiting = false, approving = false, newline = false, thinking = false
   function event(type, data) {
     stdout.write(JSON.stringify({ type, ...data }) + '\n')
+  }
+  function endThinking() {
+    if (!thinking) return
+    stderr.write('\n')
+    thinking = false
   }
 
   const ui = {
     delta(value) {
       if (json) return event('delta', { text: value })
+      endThinking()
       const chunk = clean(value)
       stdout.write(chunk)
       if (chunk) newline = !chunk.endsWith('\n')
     },
+    thought(value) {
+      if (json) return event('thought', { text: value })
+      if (!interactive) return
+      const chunk = clean(value)
+      if (!chunk) return
+      if (!thinking) {
+        stderr.write('\n思考：')
+        thinking = true
+      }
+      stderr.write(chunk)
+    },
     tool(label) {
       if (json) return event('tool', { name: label })
-      if (interactive) log('\n› ' + label)
+      if (interactive) {
+        endThinking()
+        log('\n› ' + label)
+      }
     },
     toolOutput(label, output, status) {
       if (json) return event('toolOutput', { name: label, status: status ?? null, text: output })
       if (!interactive) return
+      endThinking()
       const text = clean(output).trimEnd()
       if (!text) return
       const lines = text.split('\n')
@@ -92,6 +113,7 @@ export async function terminal(initial, prompt, json) {
       }
       approving = true
       try {
+        endThinking()
         log('\n── 审批 · ' + describe(t) + ' ──\n' + detail)
         const input = await rl.question('输入 yes 同意本次操作，其他输入拒绝 › ', { signal })
         return !signal.aborted && input.trim() === 'yes'
@@ -146,6 +168,7 @@ export async function terminal(initial, prompt, json) {
       await task(session, running.signal)
       if (json) event('done', { id: session.id })
     } finally {
+      endThinking()
       if (newline) stdout.write('\n')
       newline = false
       running = undefined

@@ -255,6 +255,7 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     if (!codex && method === 'session/update') {
       const u = p.update
       if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') ui.delta(u.content.text)
+      if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text') ui.thought?.(u.content.text)
       if (u.sessionUpdate === 'tool_call') {
         turn.items.set(u.toolCallId, { ...turn.items.get(u.toolCallId), ...u })
         const label = acpToolLabel(u)
@@ -273,6 +274,8 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     } else if (codex && method === 'item/agentMessage/delta') {
       turn.streamed.add(p.itemId)
       ui.delta(p.delta)
+    } else if (codex && method === 'item/reasoning/summaryTextDelta') {
+      if (typeof p.delta === 'string') ui.thought?.(p.delta)
     } else if (codex && method === 'item/started') {
       if (p.item.type === 'enteredReviewMode' || p.item.type === 'exitedReviewMode') {
         if (p.item.type === 'exitedReviewMode') turn.review = p.item.review

@@ -69,7 +69,7 @@ vps-codex dsh
 
 ## 工具与输出
 
-交互模式在工具开始时显示摘要：Codex 的 `commandExecution` 显示 `$ 命令`，`fileChange` 显示项目路径摘要，MCP 和联网搜索显示服务、工具或查询；DSH ACP 的 tool call 显示工具名以及其中的命令或路径。工具完成后显示结果，单次最多 4,000 字符，终端最多显示前 30 行。审批仍展示完整命令、路径和参数。
+交互模式在工具开始时显示摘要：Codex 的 `commandExecution` 显示 `$ 命令`，`fileChange` 显示项目路径摘要，MCP 和联网搜索显示服务、工具或查询；DSH ACP 的 tool call 显示工具名以及其中的命令或路径。工具完成后显示结果，单次最多 4,000 字符，终端最多显示前 30 行。审批仍展示完整命令、路径和参数。推理内容以 `思考：` 开头流式写入 stderr：Codex 通过 `model_reasoning_summary=auto` 的 summary 增量，DSH 通过 ACP 的 `agent_thought_chunk`；这些内容不会混入回答正文。
 
 ## 代码审查
 
@@ -136,7 +136,7 @@ vps-codex codex -H dev-vps -C /srv/my-project -p '概括目录结构'
 vps-codex dsh --resume "$SESSION_ID" -p '继续上个问题'
 ```
 
-`-p` 输出回答后退出，发给客户端的审批请求一律拒绝。此选项不改变上游已批准的权限。本地工作区模式需要交互审批，不能使用 `-p`；脚本场景请使用本机引擎或 `-C` 远程工作区。`--json` 逐行输出 `session`、`delta`、可选 `tool`、`toolOutput`、`done` 事件。首行含 `id`。错误进入 stderr，失败返回非零。敏感输入请用管道，避免写进 shell 历史或本地参数。
+`-p` 输出回答后退出，发给客户端的审批请求一律拒绝。此选项不改变上游已批准的权限。本地工作区模式需要交互审批，不能使用 `-p`；脚本场景请使用本机引擎或 `-C` 远程工作区。`--json` 逐行输出 `session`、`delta`、可选 `thought`、`tool`、`toolOutput`、`done` 事件。首行含 `id`。错误进入 stderr，失败返回非零。敏感输入请用管道，避免写进 shell 历史或本地参数。
 
 ```sh
 # 从本仓库根目录执行，无需模型账户或 VPS
