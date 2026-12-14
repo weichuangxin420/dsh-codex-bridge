@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+**macOS 终端** · [独立版 VPS Codex CLI](cli/README.md) 支持在本机和 SSH 主机上切换 Codex、DeepSeek Harness 与 Antigravity，也可让远程 Codex 经逐次批准读写 Mac 项目文件并执行本机命令。CLI 单独安装，无需 DSH Desktop。
+
 从 DeepSeek Harness Desktop 的「VPS Codex」面板使用 SSH 主机上的 Codex。模型会话由 SSH 主机运行，项目命令和文件改动由本机 DSH 处理。面板还支持图片与文本附件、审批与沙箱策略、斜杠命令、真正的回合内引导、原生代码审查、会话级目标、Git 改动抽屉、Git 工作树、历史回放、自动重连，并显示 MCP 服务器状态。
 
 ## 在 DSH 工作区里使用 VPS Codex

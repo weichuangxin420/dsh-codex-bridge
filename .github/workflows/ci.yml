@@ -9,6 +9,30 @@ permissions:
   contents: read
 
 jobs:
+  macos-cli:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.19.0'
+      - run: npm test
+      - name: Install the standalone CLI from its tarball
+        run: |
+          npm pack
+          npm install --global --prefix "$RUNNER_TEMP/standalone" ./vps-codex-*.tgz
+          "$RUNNER_TEMP/standalone/bin/vps-codex" --version
+          "$RUNNER_TEMP/standalone/bin/vps-codex" --help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vps-codex-macos
+          path: cli/vps-codex-*.tgz
+          if-no-files-found: error
+
   test:
     strategy:
       fail-fast: false

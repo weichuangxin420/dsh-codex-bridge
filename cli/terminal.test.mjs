@@ -1,0 +1,100 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
+import { target } from './transport.mjs'
+import { clean, describe, switchTarget } from './terminal.mjs'
+
+test('switches preserve the selected filesystem without sharing sessions or models', () => {
+  let t = target({ model: 'm', resume: 'id' })
+  t = switchTarget(t, '/ssh box /srv/one two')
+  assert.equal(t.resume, undefined)
+  assert.equal(t.model, 'm')
+  t = switchTarget(t, '/use agy')
+  assert.equal(describe(t), 'antigravity @ box /srv/one two')
+  assert.equal(t.model, undefined)
+  t = switchTarget(t, '/local work tree')
+  assert.equal(t.cwd, resolve('work tree'))
+  assert.equal(t.host, undefined)
+  t = switchTarget(t, '/mac host-a local repo')
+  assert.equal(t.agent, 'codex')
+  assert.equal(t.mac, resolve('local repo'))
+  assert.throws(() => switchTarget(t, '/use dsh'))
+  t = switchTarget(t, '/ssh box /project')
+  assert.equal(t.mac, undefined)
+  assert.equal(switchTarget(t, '/resume 123').resume, '123')
+  assert.throws(() => switchTarget(t, '/ssh box'))
+  assert.throws(() => switchTarget(t, '/unknown'))
+  assert.equal(clean('a\u001b\u0007b\u202ec\n你好'), 'abc\n你好')
+})
+
+const bin = fileURLToPath(new URL('./vps-codex.mjs', import.meta.url))
+
+test('the public executable explains usage and rejects ambiguous input before connecting', () => {
+  const run = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', timeout: 5000 })
+  assert.match(run('-h').stdout, /antigravity/)
+  for (const args of [['dsh', 'agy'], ['codex', '-H', 'server'], ['--mac', '.', '-H', 'test', '-p', 'message'],
+    ['-p', ' '], ['bogus'], ['--json'], []]) {
+    const result = run(...args)
+    assert.equal(result.status, 1, args.join(' '))
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /^vps-codex/)
+  }
+})
+
+// Preload a mock for process creation only. The CLI, JSONL stream, handlers,
+// prompt parsing and child lifecycle all run in separate real Node processes.
+const peer = String.raw`
+  const api = require('node:readline').createInterface({input:process.stdin})
+  const send = obj => console.log(JSON.stringify(obj))
+  const sessionId = 's', threadId = 's', turnId = 't'
+  api.on('line', line => {
+    const {method,id,params:p,result} = JSON.parse(line)
+    const reply = result => send({id,result})
+    if (method === 'initialize') reply({protocolVersion:1, userAgent:'mock'})
+    if (method === 'session/new') reply({sessionId})
+    if (method === 'thread/start') reply({thread:{id:threadId}})
+    if (method === 'turn/start') {
+      reply({turn:{id:turnId}})
+      send({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'m',delta:p.input[0].text}})
+      send({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}})
+    }
+    if (method === 'session/prompt') {
+      send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:p.prompt[0]}}})
+      send({id:'approval',method:'session/request_permission',params:{sessionId,toolCall:{toolCallId:'a',title:'change'},
+        options:[{kind:'allow_once',optionId:'allow'},{kind:'reject_once',optionId:'reject'}]}})
+      global.promptId = id
+    }
+    if (id === 'approval') send({id:global.promptId,result:{stopReason:result.outcome.optionId==='reject'?'end_turn':'refused'}})
+  })
+`
+
+test('piped prompts work across six routes, do not approve, and emit usable JSONL', () => {
+  for (const host of [false, true]) for (const agent of ['codex', 'dsh', 'agy']) {
+    const input = "中文 'message'\nline 2"
+    const preload = [
+      "import cp from 'node:child_process'",
+      "import {syncBuiltinESMExports} from 'node:module'",
+      "import assert from 'node:assert/strict'",
+      'const spawn = cp.spawn',
+      'cp.spawn = (file, args, opts) => {',
+      'assert.equal(file, ' + JSON.stringify(host ? 'ssh' : agent) + ')',
+      'assert.ok(!args.join(" ").includes("message"))',
+      'return spawn(process.execPath, ["-e", ' + JSON.stringify(peer) + '], opts)',
+      '}',
+      'syncBuiltinESMExports()',
+    ].join('\n')
+    const args = ['--import', 'data:text/javascript,' + encodeURIComponent(preload), bin, agent, '-p', '-', '--json']
+    if (host) args.push('-H', 'demo', '-C', '/srv/app')
+    const result = spawnSync(process.execPath, args, {
+      input, timeout: 8000, encoding: 'utf8', env: { ...process.env, VPS_CODEX_DSH_JS: '' },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const events = result.stdout.trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(events.map(e => e.type), ['session', 'delta', 'done'])
+    assert.equal(events[0].host, host ? 'demo' : null)
+    assert.equal(events[1].text, input)
+    if (agent !== 'codex') assert.match(result.stderr, /拒绝/)
+  }
+})

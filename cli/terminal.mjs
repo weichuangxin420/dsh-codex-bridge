@@ -1,0 +1,192 @@
+import { createInterface } from 'node:readline/promises'
+import { stdin, stdout, stderr } from 'node:process'
+import { target } from './transport.mjs'
+import { openSession } from './session.mjs'
+import { infoLines, promptStatus } from './status.mjs'
+
+const commands = [
+  '/use codex|dsh|agy     在当前目录切换引擎',
+  '/local [目录]          在本机工作，默认当前目录',
+  '/ssh 别名 /绝对路径    在 VPS 上工作',
+  '/mac 别名 本机目录     用远程 Codex 处理 Mac 文件，逐次审批',
+  '/model [ID]            选择模型，不带 ID 恢复默认',
+  '/new                   为当前目标新开会话',
+  '/resume ID             在当前目标恢复指定会话',
+  '/status                显示目标、会话、模型、额度与上下文',
+  '/help   /exit          显示帮助、退出',
+  '以 // 开头可发送带 / 的消息。Ctrl+C 取消本轮，空闲时退出。',
+].join('\n')
+
+export function clean(s) {
+  return String(s).replace(/[\p{Cc}\p{Cf}]/gu, c => c === '\n' || c === '\t' ? c : '')
+}
+
+function oneLine(s) {
+  return clean(s).replace(/[\r\n]+/g, ' ')
+}
+
+export function describe(t) {
+  const location = t.mac ? t.host + ' → Mac ' + t.mac : (t.host || 'local') + ' ' + t.cwd
+  return clean(t.agent + (t.model ? ' · ' + t.model : '') + ' @ ' + location)
+}
+
+export function switchTarget(t, line) {
+  const [action, ...rest] = line.split(/\s+/)
+  const arg = line.slice(action.length).trim()
+  const same = { ...t, resume: undefined }
+  if (action === '/use' && arg) return target({ ...same, agent: arg, model: undefined })
+  if (action === '/local') return target({ agent: t.agent, cwd: arg || undefined, model: t.model })
+  if (action === '/model') return target({ ...same, model: arg || undefined })
+  if (action === '/new' && !arg) return target(same)
+  if (action === '/resume' && arg) return target({ ...t, resume: arg })
+  if (action === '/ssh' || action === '/mac') {
+    const host = rest[0]
+    const path = host && arg.slice(host.length).trim()
+    if (path) return target(action === '/mac'
+      ? { agent: 'codex', host, mac: path }
+      : { agent: t.agent, model: t.model, host, cwd: path })
+  }
+  throw new Error('命令格式无效，输入 /help 查看示例')
+}
+
+export async function terminal(initial, prompt, json) {
+  const interactive = prompt === undefined
+  if (interactive && (!stdin.isTTY || !stderr.isTTY)) throw new Error('交互模式需要终端，管道输入请用 -p -')
+  if (interactive && json) throw new Error('--json 需要 -p')
+  const rl = interactive ? createInterface({ input: stdin, output: stderr, historySize: 0 }) : null
+  const log = message => stderr.write(clean(message) + '\n')
+  const sessions = new Map()
+  const exit = new AbortController()
+  const key = t => JSON.stringify([t.agent, t.host, t.cwd, t.mac, t.model])
+  let t = initial, running, exiting = false, approving = false, newline = false
+  function event(type, data) {
+    stdout.write(JSON.stringify({ type, ...data }) + '\n')
+  }
+
+  const ui = {
+    delta(value) {
+      if (json) return event('delta', { text: value })
+      const chunk = clean(value)
+      stdout.write(chunk)
+      if (chunk) newline = !chunk.endsWith('\n')
+    },
+    tool(label) {
+      if (json) return event('tool', { name: label })
+      if (interactive) log('\n› ' + label)
+    },
+    async approve(detail, signal) {
+      if (!interactive || signal.aborted || approving || exiting) {
+        if (!interactive) log('已拒绝审批请求，请在交互模式下重试')
+        return false
+      }
+      approving = true
+      try {
+        log('\n── 审批 · ' + describe(t) + ' ──\n' + detail)
+        const input = await rl.question('输入 yes 同意本次操作，其他输入拒绝 › ', { signal })
+        return !signal.aborted && input.trim() === 'yes'
+      } catch {
+        return false
+      } finally {
+        approving = false
+      }
+    },
+  }
+
+  function shutdown() {
+    exiting = true
+    running?.abort()
+    rl?.close()
+  }
+  function interrupt() {
+    if (running && interactive) running.abort()
+    else shutdown()
+  }
+
+  function status() {
+    const session = sessions.get(key(t))
+    const id = session?.id || t.resume
+    log(describe(t))
+    log(id ? '会话 ' + id : '新会话')
+    if (t.mac) log('本机工具：' + t.mac + '（每次操作需审批）')
+    for (const line of infoLines(session?.info)) log(line)
+  }
+
+  function promptText() {
+    return oneLine(describe(t) + promptStatus(sessions.get(key(t))?.info, t)) + ' › '
+  }
+
+  async function send(message) {
+    const k = key(t)
+    let session = sessions.get(k)
+    running = new AbortController()
+    try {
+      if (session?.closed && !session.canResume) {
+        sessions.delete(k)
+        session = undefined
+        log('此引擎无法恢复已关闭的会话，将创建新会话')
+      }
+      if (!session || session.closed) {
+        session = await openSession({ ...t, resume: session?.id || t.resume }, ui, running.signal)
+        sessions.set(k, session)
+        t.resume = undefined
+        if (interactive) log('会话 ' + session.id)
+      }
+      if (json) event('session', { agent: t.agent, host: t.host ?? null, id: session.id })
+      await session.ask(message, running.signal)
+      if (json) event('done', { id: session.id })
+    } finally {
+      if (newline) stdout.write('\n')
+      newline = false
+      running = undefined
+    }
+  }
+
+  process.on('SIGINT', interrupt)
+  process.on('SIGTERM', shutdown)
+  if (rl) {
+    rl.on('SIGINT', interrupt)
+    rl.on('close', () => {
+      exiting = true
+      exit.abort()
+      running?.abort()
+    })
+  }
+  try {
+    if (!interactive) {
+      if (!prompt.trim()) throw new Error('消息不能为空')
+      await send(prompt)
+      return
+    }
+    log('VPS Codex   /use 切换引擎   /ssh 连接主机   /status 状态   /help 帮助')
+    status()
+    while (!exiting) {
+      const line = (await rl.question('\n' + promptText(), { signal: exit.signal })
+        .catch(error => {
+          if (exiting) return ''
+          throw error
+        })).trim()
+      if (!line) continue
+      try {
+        if (!line.startsWith('/') || line.startsWith('//')) await send(line.startsWith('//') ? line.slice(1) : line)
+        else if (line === '/exit') break
+        else if (line === '/help') log(commands)
+        else if (line === '/status') status()
+        else {
+          t = switchTarget(t, line)
+          if (/^\/(new|resume)(\s|$)/.test(line)) {
+            sessions.get(key(t))?.close()
+            sessions.delete(key(t))
+          }
+          status()
+        }
+      } catch (e) {
+        if (!exiting) log('! ' + e.message)
+      }
+    }
+  } finally {
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', shutdown)
+    for (const session of sessions.values()) session.close()
+    rl?.close()
+  }
+}

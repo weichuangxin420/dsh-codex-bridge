@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { openSession } from './session.mjs'
+
+// Hold ACP prompts open until the test completes the turn. Codex finishes by event.
+async function conversation(t, options, replies = {}) {
+  const calls = [], stream = [], approvals = []
+  const prompt = Promise.withResolvers()
+  let server
+  const peer = {
+    async request(method, params) {
+      calls.push([method, params])
+      if (method === 'session/prompt') return prompt.promise
+      if (method === 'turn/start') return { turn: { id: 'turn' } }
+      if (Object.hasOwn(replies, method)) return replies[method]
+      throw new Error('Unexpected request ' + method)
+    },
+    notify(method, params) { calls.push([method, params]) },
+    close(reason) {
+      if (this.closed) return
+      this.closed = true
+      server.close(reason)
+    },
+  }
+  const session = await openSession({ cwd: '/project', ...options }, {
+    delta: chunk => stream.push(chunk),
+    tool() {},
+    approve: async preview => { approvals.push(preview); return true },
+  }, undefined, (_, handlers) => { server = handlers; return peer })
+  t.after(() => session.close())
+  return { session, calls, server, peer, prompt, stream, approvals }
+}
+
+test('DSH prefers resume and selects a grouped model by its unique label', async t => {
+  const { calls, session } = await conversation(t, { agent: 'dsh', resume: 's', model: 'Fast' }, {
+    initialize: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } },
+    'session/resume': { configOptions: [{
+      category: 'model', id: 'engine', options: [{ options: [{ name: 'Fast', value: 'm1' }] }],
+    }] },
+    'session/set_config_option': { configOptions: [] },
+  })
+  assert.equal(session.id, 's')
+  assert.equal(calls[0][1].protocolVersion, 1)
+  assert.deepEqual(calls.slice(1), [
+    ['session/resume', { cwd: '/project', mcpServers: [], sessionId: 's' }],
+    ['session/set_config_option', { sessionId: 's', configId: 'engine', value: 'm1' }],
+  ])
+})
+
+test('Antigravity falls back to load and legacy models, then cancels an active prompt', async t => {
+  const { session, calls } = await conversation(t, { agent: 'antigravity', resume: 's', model: 'm2' }, {
+    initialize: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+    'session/load': { models: { availableModels: [{ modelId: 'm2' }] } },
+    'session/set_model': {},
+  })
+  assert.deepEqual(calls[1], ['session/load', { sessionId: 's', cwd: '/project', mcpServers: [] }])
+  assert.deepEqual(calls[2], ['session/set_model', { sessionId: 's', modelId: 'm2' }])
+  const controller = new AbortController()
+  const pending = session.ask('cancel me', controller.signal)
+  controller.abort()
+  await assert.rejects(pending)
+  assert.deepEqual(calls.at(-1), ['session/cancel', { sessionId: 's' }])
+  assert.ok(session.closed)
+})
+
+test('ACP only streams and approves the current session, with one-time consent', async t => {
+  const { session, calls, server, stream, approvals, prompt } = await conversation(t, { agent: 'dsh' }, {
+    initialize: { protocolVersion: 1 }, 'session/new': { sessionId: 's' },
+  })
+  const pending = session.ask('review')
+  assert.deepEqual(calls.at(-1), ['session/prompt', { sessionId: 's', prompt: [{ type: 'text', text: 'review' }] }])
+  const update = (sessionId, update) => server.notify('session/update', { sessionId, update })
+  for (const id of ['other', 's']) update(id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: id } })
+  update('s', { sessionUpdate: 'tool_call', toolCallId: 'a', title: 'Read', rawInput: { path: 'notes.md' } })
+  const always = { optionId: 'all', kind: 'allow_always' }
+  const ask = (sessionId, options) => server.request('session/request_permission', { sessionId, options, toolCall: { toolCallId: 'a' } })
+  const choices = [always, { optionId: 'once', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }]
+  assert.equal((await ask('other', choices)).outcome.optionId, 'no')
+  assert.equal((await ask('s', [always])).outcome.outcome, 'cancelled')
+  assert.equal((await ask('s', choices)).outcome.optionId, 'once')
+  prompt.resolve({ stopReason: 'end_turn' })
+  await pending
+  assert.equal((await ask('s', choices)).outcome.optionId, 'no')
+  assert.equal(approvals.length, 1)
+  assert.match(approvals[0], /notes\.md/)
+  assert.deepEqual(stream, ['s'])
+})
+
+const active = { threadId: 'thread', turnId: 'turn' }
+const command = 'item/commandExecution/requestApproval'
+
+test('Codex Mac mode registers local tools, shares an approved file and declines remote commands', async t => {
+  const mac = await mkdtemp(join(tmpdir(), 'vps-session-'))
+  t.after(() => rm(mac, { recursive: true, force: true }))
+  await writeFile(join(mac, 'notes.md'), 'Mac 内容')
+  const { session, server, calls, approvals } = await conversation(t, { agent: 'codex', host: 'dev', mac, cwd: undefined }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } },
+  })
+  const config = calls.find(([method]) => method === 'thread/start')[1]
+  assert.equal(config.sandbox, 'read-only')
+  assert.ok(config.dynamicTools.every(tool => tool.type === 'function'))
+  assert.match(config.developerInstructions, /mac_exec/)
+  assert.deepEqual(config.dynamicTools.map(tool => tool.name).sort(), ['mac_edit', 'mac_exec', 'mac_list', 'mac_read'])
+  const pending = session.ask('read')
+  await Promise.resolve()
+  const read = { ...active, tool: 'mac_read', arguments: { path: 'notes.md' } }
+  assert.equal((await server.request('item/tool/call', { ...read, threadId: 'other' })).success, false)
+  assert.equal((await server.request(command, { ...active, command: 'pwd' })).decision, 'decline')
+  assert.deepEqual(await server.request('item/tool/call', read), {
+    success: true, contentItems: [{ type: 'inputText', text: 'Mac 内容' }],
+  })
+  assert.equal(approvals.length, 1)
+  assert.match(approvals[0], /notes\.md/)
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await pending
+  assert.equal((await server.request('item/tool/call', read)).success, false)
+})
+
+test('early Codex deltas and completion wait for the matching turn ID', async t => {
+  const { session, server, stream } = await conversation(t, { agent: 'codex' }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } },
+  })
+  const pending = session.ask('hello')
+  for (const turnId of ['old', 'turn']) {
+    server.notify('item/agentMessage/delta', { ...active, turnId, itemId: 'm', delta: turnId })
+    server.notify('turn/completed', { threadId: 'thread', turn: { id: turnId, status: 'completed' } })
+  }
+  await pending
+  assert.deepEqual(stream, ['turn'])
+})
+
+test('Codex cancellation names the current turn and closes the transport', async t => {
+  const { session, calls } = await conversation(t, { agent: 'codex' }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } }, 'turn/interrupt': {},
+  })
+  const abort = new AbortController()
+  const pending = session.ask('hello', abort.signal)
+  await Promise.resolve()
+  abort.abort()
+  await assert.rejects(pending)
+  assert.deepEqual(calls.at(-1), ['turn/interrupt', active])
+  assert.ok(session.closed && session.canResume)
+})
+
+test('resumed Codex filters stale events, avoids duplicate text, and rejects on disconnect', async t => {
+  const { session, server, calls, approvals, stream, peer } = await conversation(t, { agent: 'codex', resume: 'thread' }, {
+    initialize: {}, 'thread/resume': { thread: { id: 'thread' } },
+  })
+  assert.equal(calls.find(([method]) => method === 'thread/resume')[1].threadId, 'thread')
+  const pending = session.ask('inspect')
+  await Promise.resolve()
+  const delta = { ...active, itemId: 'a', delta: 'hello' }
+  server.notify('item/agentMessage/delta', { ...delta, turnId: 'old' })
+  server.notify('item/agentMessage/delta', delta)
+  for (const id of ['a', 'b']) server.notify('item/completed', { ...active, item: { id, type: 'agentMessage', text: id } })
+  server.notify('item/started', { ...active, item: { id: 'c', type: 'commandExecution', command: 'pwd' } })
+  assert.equal((await server.request(command, { ...active, itemId: 'c', turnId: 'old' })).decision, 'decline')
+  assert.equal((await server.request(command, { ...active, itemId: 'c' })).decision, 'accept')
+  assert.equal(approvals.length, 1)
+  assert.match(approvals[0], /pwd/)
+  assert.deepEqual(stream, ['hello', 'b'])
+  peer.close(new Error('disconnected'))
+  await assert.rejects(pending, /disconnected/)
+})
+
+test('Codex reports model, token usage, account and quota through session info', async t => {
+  const { session, server, calls } = await conversation(t, { agent: 'codex' }, {
+    initialize: {},
+    'thread/start': { thread: { id: 'thread' }, model: 'gpt-5' },
+    'account/rateLimits/read': {
+      rateLimitsByLimitId: {
+        codex: { limitId: 'codex', primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 2000000000 } },
+      },
+    },
+    'account/read': { account: { type: 'chatgpt', email: 'dev@example.com', planType: 'plus' } },
+  })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(session.info.model, 'gpt-5')
+  assert.equal(session.info.rateLimits.primary.usedPercent, 25)
+  assert.equal(session.info.account.planType, 'plus')
+  assert.ok(calls.some(([method]) => method === 'account/rateLimits/read'))
+  assert.ok(calls.some(([method]) => method === 'account/read'))
+
+  const pending = session.ask('hello')
+  await Promise.resolve()
+  server.notify('thread/tokenUsage/updated', {
+    threadId: 'thread',
+    tokenUsage: {
+      last: { totalTokens: 1234 },
+      total: { totalTokens: 9000 },
+      modelContextWindow: 10000,
+    },
+  })
+  assert.equal(session.info.usage.last.totalTokens, 1234)
+  assert.equal(session.info.usage.contextWindow, 10000)
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await pending
+})
+
+test('ACP exposes the selected model and context usage updates', async t => {
+  const configOptions = [{
+    category: 'model', id: 'model', currentValue: '["deepseek","deepseek-v4"]',
+    options: [{ group: 'deepseek', options: [{ value: '["deepseek","deepseek-v4"]', name: 'DeepSeek V4' }] }],
+  }]
+  const { session, server, prompt } = await conversation(t, { agent: 'dsh' }, {
+    initialize: { protocolVersion: 1, agentCapabilities: {} },
+    'session/new': { sessionId: 's', configOptions },
+  })
+  assert.equal(session.info.model, 'DeepSeek V4')
+  const pending = session.ask('hello')
+  server.notify('session/update', {
+    sessionId: 's',
+    update: { sessionUpdate: 'usage_update', used: 2500, size: 8000 },
+  })
+  assert.equal(session.info.usage.last.totalTokens, 2500)
+  assert.equal(session.info.usage.contextWindow, 8000)
+  server.notify('session/update', {
+    sessionId: 's',
+    update: {
+      sessionUpdate: 'config_option_update',
+      configOptions: [{ ...configOptions[0], currentValue: '["deepseek","deepseek-v5"]',
+        options: [{ group: 'deepseek', options: [{ value: '["deepseek","deepseek-v5"]', name: 'DeepSeek V5' }] }] }],
+    },
+  })
+  assert.equal(session.info.model, 'DeepSeek V5')
+  prompt.resolve({ stopReason: 'end_turn' })
+  await pending
+})

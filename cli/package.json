@@ -1,0 +1,18 @@
+{
+  "name": "vps-codex",
+  "version": "0.1.0",
+  "description": "A macOS terminal for Codex, DeepSeek Harness and Antigravity on your Mac or SSH host",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "vps-codex": "./vps-codex.mjs"
+  },
+  "engines": { "node": ">=22.19" },
+  "files": ["*.mjs", "!*.test.mjs"],
+  "scripts": { "test": "node --test" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/weichuangxin420/dsh-codex-bridge.git",
+    "directory": "cli"
+  }
+}
