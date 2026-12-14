@@ -21,7 +21,7 @@ const commands = [
 ].join('\n')
 
 export function clean(s) {
-  return String(s).replace(/[\p{Cc}\p{Cf}]/gu, c => c === '\n' || c === '\t' ? c : '')
+  return String(s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, c => c === '\n' || c === '\t' ? c : '')
 }
 
 function oneLine(s) {

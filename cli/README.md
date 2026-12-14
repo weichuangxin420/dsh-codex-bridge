@@ -10,7 +10,7 @@
 
 ```sh
 # 从下载的独立安装包安装
-npm install -g ./vps-codex-0.5.0.tgz
+npm install -g ./vps-codex-0.5.1.tgz
 vps-codex --help
 
 # 或者在本仓库根目录从源码安装

@@ -10,6 +10,11 @@ test('session listings keep identity, title, model and time on one line', () => 
   const line = formatSessionEntry({ id: 'id-1', title: 'Fix\nbuild', model: 'gpt-5', updatedAt: 1700000000 })
   assert.match(line, /^id-1 · Fix build · gpt-5 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u)
   assert.equal(formatSessionEntry({ id: 'id-2', cwd: '/projects/app' }), 'id-2 · /projects/app')
+  assert.equal(formatSessionEntry({ id: 'id-3', title: 'line\u2028break\u2029title' }), 'id-3 · linebreaktitle')
+})
+
+test('terminal output drops control, format and separator characters', () => {
+  assert.equal(clean('a\u2028b\u2029c\u001b[31md\t\n e'), 'abc[31md\t\n e')
 })
 
 test('switches preserve the selected filesystem without sharing sessions or models', () => {
