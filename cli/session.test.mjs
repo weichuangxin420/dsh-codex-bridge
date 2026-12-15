@@ -99,6 +99,7 @@ test('Codex local workspace mode registers local tools, shares an approved file 
   const mac = await mkdtemp(join(tmpdir(), 'vps-session-'))
   t.after(() => rm(mac, { recursive: true, force: true }))
   await writeFile(join(mac, 'notes.md'), 'Mac 内容')
+  await writeFile(join(mac, 'AGENTS.md'), 'Local project rule: mention the local note.')
   const { session, server, calls, approvals } = await conversation(t, { agent: 'codex', host: 'dev', local: mac, cwd: undefined }, {
     initialize: {}, 'thread/start': { thread: { id: 'thread' } },
   })
@@ -106,6 +107,9 @@ test('Codex local workspace mode registers local tools, shares an approved file 
   assert.equal(config.sandbox, 'read-only')
   assert.ok(config.dynamicTools.every(tool => tool.type === 'function'))
   assert.match(config.developerInstructions, /mac_exec/)
+  assert.match(config.developerInstructions, /Local project rule: mention the local note\./u)
+  assert.match(config.developerInstructions, /Local workspace root:/u)
+  assert.match(session.context, /Local project rule: mention the local note\./u)
   assert.deepEqual(config.dynamicTools.map(tool => tool.name).sort(),
     ['mac_edit', 'mac_exec', 'mac_job_cancel', 'mac_job_status', 'mac_list', 'mac_read'])
   const pending = session.ask('read')

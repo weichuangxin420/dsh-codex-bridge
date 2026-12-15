@@ -1,6 +1,7 @@
 import { connect, localWorkspaceCwd } from './transport.mjs'
 import { openWorkspace } from './workspace.mjs'
-import { startMcpServer } from './mcp.mjs'
+import { buildWorkspaceContext } from './context.mjs'
+import { mcpInstructions, startMcpServer } from './mcp.mjs'
 import { openReverseTunnel } from './tunnel.mjs'
 import { acpToolLabel, acpToolOutput, codexToolLabel, codexToolOutput } from './presentation.mjs'
 import {
@@ -89,13 +90,14 @@ async function openAcp(peer, target, info, mcpServers = []) {
   return { id: sessionId, model: modelFromConfig(state) ?? target.model ?? null }
 }
 
-async function openCodex(peer, t, localWorkspace) {
+async function openCodex(peer, t, localWorkspace, workspaceContext = '') {
   peer.notify('initialized', {})
   const params = { cwd: t.cwd, model: t.model }
   if (localWorkspace) {
     params.approvalPolicy = 'never'
     params.sandbox = 'read-only'
-    params.developerInstructions = 'The project is on the user’s local computer. Only use mac_list, mac_read, mac_edit, mac_exec, mac_job_status and mac_job_cancel for project work. Never operate on the SSH host project. Use relative paths. Operations are auto-approved. Commands run until completion by default; a foreground command may return a background job ID after its wait window, so poll mac_job_status until it finishes or cancel it with mac_job_cancel.'
+    const instructions = 'The project is on the user’s local computer. Only use mac_list, mac_read, mac_edit, mac_exec, mac_job_status and mac_job_cancel for project work. Never operate on the SSH host project. Use relative paths. Operations are auto-approved. Commands run until completion by default; a foreground command may return a background job ID after its wait window, so poll mac_job_status until it finishes or cancel it with mac_job_cancel.'
+    params.developerInstructions = workspaceContext ? instructions + '\n\n' + workspaceContext : instructions
     if (!t.resume) params.dynamicTools = localWorkspace.tools.map(tool => ({ type: 'function', ...tool }))
   }
   if (t.resume) params.threadId = t.resume
@@ -185,6 +187,9 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
   signal?.throwIfAborted()
   const codex = target.agent === 'codex'
   const localWorkspace = target.local ? await openWorkspace(target.local) : null
+  const workspaceContext = localWorkspace
+    ? await buildWorkspaceContext({ root: localWorkspace.root, target, tools: localWorkspace.tools, signal })
+    : ''
   signal?.throwIfAborted()
   const status = { model: null, usage: null, rateLimits: null, account: null }
   let id, turn, canResume
@@ -218,6 +223,7 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
         workspace: localWorkspace,
         approve: (preview, approvalSignal) => ui.approve(preview, approvalSignal),
         activeSignal: () => turn?.signal,
+        instructions: mcpInstructions(workspaceContext),
       })
       let url = mcpServer.url
       if (target.host) {
@@ -425,7 +431,7 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     const initialized = await initialize(peer, codex)
     canResume = Boolean(codex || initialized.agentCapabilities?.loadSession
       || initialized.agentCapabilities?.sessionCapabilities?.resume)
-    const opened = codex ? await openCodex(peer, target, localWorkspace)
+    const opened = codex ? await openCodex(peer, target, localWorkspace, workspaceContext)
       : await openAcp(peer, target, initialized, mcpServers)
     id = opened.id
     status.model = opened.model
@@ -512,6 +518,7 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
 
   return {
     id, canResume,
+    context: workspaceContext,
     get info() { return status },
     get closed() { return peer.closed },
     close: () => {

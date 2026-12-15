@@ -14,6 +14,10 @@ const INSTRUCTIONS = [
   'The local operating system is ' + OS + '. Use command syntax for its shell.',
 ].join(' ')
 
+export function mcpInstructions(context = '') {
+  return context ? INSTRUCTIONS + '\n\n' + context : INSTRUCTIONS
+}
+
 function json(res, status, value, headers = {}) {
   const body = JSON.stringify(value)
   res.writeHead(status, {
@@ -57,7 +61,7 @@ function error(id, code, message) {
  * bearer token so a reverse SSH tunnel does not expose local files to other
  * processes on the SSH host.
  */
-export async function startMcpServer({ workspace, approve, activeSignal }) {
+export async function startMcpServer({ workspace, approve, activeSignal, instructions = INSTRUCTIONS }) {
   const token = randomBytes(24).toString('hex')
   const active = new Map()
   const exposed = new Map()
@@ -123,7 +127,7 @@ export async function startMcpServer({ workspace, approve, activeSignal }) {
         protocolVersion,
         capabilities: { tools: {} },
         serverInfo: { name: 'vps-codex-local', version: pkg.version },
-        instructions: INSTRUCTIONS,
+        instructions,
       })
     }
     if (method === 'ping') return result(id, {})

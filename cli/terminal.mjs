@@ -31,6 +31,7 @@ const helpSections = [
     ['/resume ID', '在当前目标恢复指定会话'],
     ['/sessions [数量]', '列出当前目标可恢复的会话'],
     ['/status', '查看目标、会话、模型、额度与上下文'],
+    ['/context', '查看当前会话注入的本地项目上下文'],
   ]],
   ['审查与帮助', [
     ['/review [分支|commit SHA]', '代码审查，默认审查未提交改动'],
@@ -274,6 +275,25 @@ export async function terminal(initial, prompt, json) {
     return styledTarget(t) + (extra ? paint(STYLE.dim, extra) : '') + ' ' + paint(STYLE.bold + STYLE.brightCyan, '❯') + ' '
   }
 
+  function showContext() {
+    const session = sessions.get(key(t))
+    if (!session) {
+      out('')
+      out(paint(STYLE.dim, '  当前会话尚未启动；发送一条消息后可用 /context 查看已发送的项目上下文。'))
+      return
+    }
+    if (!session.context) {
+      out('')
+      out(paint(STYLE.dim, '  当前模式没有注入本地项目上下文（仅云端引擎 + 本地工作区模式会注入）。'))
+      return
+    }
+    out('')
+    out('  ' + paint(STYLE.bold + STYLE.brightCyan, '本地项目上下文') + paint(STYLE.dim, '  ·  ') + styledTarget(t))
+    const lines = clean(session.context).trimEnd().split('\n')
+    const text = lines.length > 180 ? lines.slice(0, 180).join('\n') + '\n…' : lines.join('\n')
+    for (const line of text.split('\n')) out(paint(STYLE.dim, '    │ ') + clean(line))
+  }
+
   async function withSession(task) {
     const k = key(t)
     let session = sessions.get(k)
@@ -366,6 +386,7 @@ export async function terminal(initial, prompt, json) {
         else if (line === '/exit') break
         else if (line === '/help') help()
         else if (line === '/status') status()
+        else if (line === '/context') showContext()
         else if (line === '/sessions' || line.startsWith('/sessions ')) {
           await showSessions(line.slice('/sessions'.length))
         }

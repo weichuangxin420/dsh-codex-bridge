@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { startMcpServer } from './mcp.mjs'
+import { mcpInstructions, startMcpServer } from './mcp.mjs'
 
 const tool = {
   name: 'echo',
@@ -10,7 +10,7 @@ const tool = {
   },
 }
 
-async function fixture(t, { active = true, approve = async () => true } = {}) {
+async function fixture(t, { active = true, approve = async () => true, instructions } = {}) {
   const calls = []
   const controller = new AbortController()
   const workspace = {
@@ -28,6 +28,7 @@ async function fixture(t, { active = true, approve = async () => true } = {}) {
     workspace,
     approve,
     activeSignal: () => active ? controller.signal : undefined,
+    instructions,
   })
   t.after(() => server.close())
   const request = async (body, { token = server.token, method = 'POST' } = {}) => {
@@ -62,6 +63,17 @@ test('MCP legacy handshake, tool listing and isolated tool calls work', async t 
   })).json()
   assert.deepEqual(called.result, { content: [{ type: 'text', text: 'result:hello' }] })
   assert.deepEqual(calls, [{ name: 'echo', args: { text: 'hello' } }])
+})
+
+test('MCP initialize returns the supplied local project context', async t => {
+  const context = '## Local project context (provided by the client)\nProject rule: keep tests green.'
+  const { request } = await fixture(t, { instructions: mcpInstructions(context) })
+  const initialized = await (await request({
+    jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' },
+  })).json()
+  assert.match(initialized.result.instructions, /local computer workspace/u)
+  assert.match(initialized.result.instructions, /Local project context/u)
+  assert.match(initialized.result.instructions, /Project rule: keep tests green\./u)
 })
 
 test('MCP tools report declined calls as tool errors and reject calls without a turn', async t => {
