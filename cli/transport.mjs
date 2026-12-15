@@ -148,7 +148,11 @@ export function connect(t, handlers) {
     } else if (pending.has(id)) {
       const task = pending.get(id)
       pending.delete(id)
-      if (msg.error) task.reject(new Error(msg.error.message || 'RPC failure'))
+      if (msg.error) {
+        const error = new Error(msg.error.message || 'RPC failure')
+        if (Number.isInteger(msg.error.code)) error.rpcCode = msg.error.code
+        task.reject(error)
+      }
       else task.resolve(msg.result)
     }
   }

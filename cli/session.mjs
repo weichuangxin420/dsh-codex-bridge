@@ -540,6 +540,69 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     return status.model
   }
 
+  async function steer(message, signal) {
+    signal?.throwIfAborted?.()
+    if (!codex) {
+      const error = new Error('当前引擎不支持回合内引导')
+      error.code = 'steer_unsupported'
+      throw error
+    }
+    const thisTurn = turn
+    if (!thisTurn) {
+      const error = new Error('当前没有运行中的 Codex 回合')
+      error.code = 'no_turn'
+      throw error
+    }
+    if (!thisTurn.id) {
+      try {
+        await thisTurn.started
+      } catch {
+        const error = new Error('Codex 回合尚未就绪')
+        error.code = 'no_turn'
+        throw error
+      }
+    }
+    if (turn !== thisTurn || !thisTurn.id) {
+      const error = new Error('Codex 回合已经结束')
+      error.code = 'no_turn'
+      throw error
+    }
+    try {
+      await peer.request('turn/steer', {
+        threadId: id,
+        expectedTurnId: thisTurn.id,
+        input: [{ type: 'text', text: message, text_elements: [] }],
+      }, 30_000)
+      return { steered: true }
+    } catch (error) {
+      if (peer.closed) {
+        const ambiguous = new Error('引导回执不确定：连接已关闭')
+        ambiguous.code = 'steer_ambiguous'
+        throw ambiguous
+      }
+      const messageText = String(error?.message ?? '')
+      if (error?.rpcCode === -32601
+        || /does not support|not supported|unsupported|method not found|unknown method|no such method/iu.test(messageText)) {
+        const unsupported = new Error('当前 Codex 版本不支持回合内引导')
+        unsupported.code = 'steer_unsupported'
+        throw unsupported
+      }
+      if (/no active turn|not running|turn.*(?:not found|completed|inactive)|no such turn/iu.test(messageText)) {
+        const ended = new Error('Codex 回合已不再接受引导')
+        ended.code = 'no_turn'
+        throw ended
+      }
+      if (typeof error?.rpcCode === 'number') {
+        const rejected = new Error('引导被拒绝：' + (messageText || '未知原因'))
+        rejected.code = 'steer_rejected'
+        throw rejected
+      }
+      const ambiguous = new Error('引导回执不确定：' + (messageText || '连接异常'))
+      ambiguous.code = 'steer_ambiguous'
+      throw ambiguous
+    }
+  }
+
   async function review(options, signal = new AbortController().signal) {
     const selected = normalizeReview(options)
     const recording = recordSession({ target, id }).catch(() => {})
@@ -569,12 +632,13 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
   return {
     id, canResume,
     context: workspaceContext,
+    jobs: () => localWorkspace?.listJobs?.() ?? null,
     get info() { return status },
     get closed() { return peer.closed },
     close: () => {
       peer.close()
       closeSidecars()
     },
-    ask, review, setModel,
+    ask, review, setModel, steer,
   }
 }

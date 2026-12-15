@@ -26,7 +26,10 @@ async function conversation(t, options, replies = {}, openTunnel) {
       calls.push([method, params])
       if (method === 'session/prompt') return prompt.promise
       if (method === 'turn/start') return { turn: { id: 'turn' } }
-      if (Object.hasOwn(replies, method)) return replies[method]
+      if (Object.hasOwn(replies, method)) {
+        if (replies[method] instanceof Error) throw replies[method]
+        return replies[method]
+      }
       throw new Error('Unexpected request ' + method)
     },
     notify(method, params) { calls.push([method, params]) },
@@ -120,6 +123,7 @@ test('Codex local workspace mode registers local tools, shares an approved file 
   assert.match(config.developerInstructions, /Local project rule: mention the local note\./u)
   assert.match(config.developerInstructions, /Local workspace root:/u)
   assert.match(session.context, /Local project rule: mention the local note\./u)
+  assert.deepEqual(session.jobs(), [])
   assert.deepEqual(config.dynamicTools.map(tool => tool.name).sort(),
     ['mac_edit', 'mac_exec', 'mac_job_cancel', 'mac_job_status', 'mac_list', 'mac_read'])
   const pending = session.ask('read')
@@ -130,8 +134,28 @@ test('Codex local workspace mode registers local tools, shares an approved file 
   assert.deepEqual(await server.request('item/tool/call', read), {
     success: true, contentItems: [{ type: 'inputText', text: 'Mac 内容' }],
   })
-  assert.equal(approvals.length, 1)
+  const jobCommand = process.platform === 'win32'
+    ? 'ping -n 30 127.0.0.1 | Out-Null'
+    : 'sleep 30'
+  const started = await server.request('item/tool/call', {
+    ...active, tool: 'mac_exec', arguments: { command: jobCommand, background: true },
+  })
+  assert.equal(started.success, true)
+  const job = JSON.parse(started.contentItems[0].text)
+  assert.equal(job.status, 'running')
+  const jobs = session.jobs()
+  assert.equal(jobs.length, 1)
+  assert.equal(jobs[0].id, job.id)
+  assert.equal(jobs[0].status, 'running')
+  assert.equal(jobs[0].command, jobCommand)
+  assert.equal(approvals.length, 2)
   assert.match(approvals[0], /notes\.md/)
+  assert.match(approvals[1], /ping|sleep/u)
+  const cancelled = await server.request('item/tool/call', {
+    ...active, tool: 'mac_job_cancel', arguments: { id: job.id },
+  })
+  assert.equal(cancelled.success, true)
+  assert.equal(session.jobs()[0].status, 'cancelled')
   server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
   await pending
   assert.equal((await server.request('item/tool/call', read)).success, false)
@@ -286,6 +310,52 @@ test('Codex sessions carry a model switch into the next turn without a new threa
   assert.equal(turnStart[1].model, 'gpt-6')
   server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
   await pending
+})
+
+test('Codex steering sends turn/steer for the active turn', async t => {
+  const { session, server, calls } = await conversation(t, { agent: 'codex' }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } }, 'turn/steer': {},
+  })
+  await assert.rejects(session.steer('too early'), error => error.code === 'no_turn')
+  const pending = session.ask('first')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(await session.steer('follow up'), { steered: true })
+  assert.deepEqual(calls.find(([method]) => method === 'turn/steer')[1], {
+    threadId: 'thread',
+    expectedTurnId: 'turn',
+    input: [{ type: 'text', text: 'follow up', text_elements: [] }],
+  })
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await pending
+})
+
+test('Codex steering classifies unsupported and ambiguous failures', async t => {
+  const unsupported = await conversation(t, { agent: 'codex' }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } },
+    'turn/steer': Object.assign(new Error('Unsupported method'), { rpcCode: -32601 }),
+  })
+  const first = unsupported.session.ask('first')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await assert.rejects(unsupported.session.steer('later'), error => error.code === 'steer_unsupported')
+  unsupported.server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await first
+
+  const ambiguous = await conversation(t, { agent: 'codex' }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } },
+    'turn/steer': new Error('socket blip'),
+  })
+  const second = ambiguous.session.ask('first')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await assert.rejects(ambiguous.session.steer('later'), error => error.code === 'steer_ambiguous')
+  ambiguous.server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await second
+})
+
+test('ACP sessions report steering as unsupported', async t => {
+  const { session } = await conversation(t, { agent: 'dsh' }, {
+    initialize: { protocolVersion: 1 }, 'session/new': { sessionId: 's' },
+  })
+  await assert.rejects(session.steer('later'), error => error.code === 'steer_unsupported')
 })
 
 test('ACP exposes the selected model and context usage updates', async t => {

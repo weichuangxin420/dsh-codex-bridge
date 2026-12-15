@@ -84,6 +84,10 @@ function allowed(part) {
     && !/\.(pem|key|p12|pfx|jks|keystore|env|keychain-db)$/i.test(part)
 }
 
+export function isVisiblePathPart(part) {
+  return Boolean(allowed(part))
+}
+
 // Keep terminal controls and line breaks from changing the approval preview.
 function quote(value) {
   return JSON.stringify(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, c =>
@@ -253,6 +257,23 @@ export async function openWorkspace(dir) {
     return JSON.stringify(jobSnapshot(job))
   }
 
+  function listJobs() {
+    return [...jobs.values()]
+      .sort((left, right) => left.startedAt - right.startedAt)
+      .map(job => {
+        const snapshot = jobSnapshot(job)
+        return {
+          id: job.id,
+          status: snapshot.status,
+          command: job.command,
+          path: job.path,
+          elapsedMs: snapshot.elapsedMs ?? job.result?.durationMs ?? Math.max(0, Date.now() - job.startedAt),
+          ...(Number.isInteger(snapshot.exitCode) ? { exitCode: snapshot.exitCode } : {}),
+          ...(snapshot.error ? { error: snapshot.error } : {}),
+        }
+      })
+  }
+
   async function run(name, args, approve, signal) {
     const schema = tools.find(t => t.name === name)?.inputSchema
     if (!schema || !args || typeof args !== 'object' || Array.isArray(args)
@@ -311,6 +332,7 @@ export async function openWorkspace(dir) {
       const job = {
         id: randomUUID(), controller: new AbortController(), startedAt: Date.now(),
         settled: false, result: null, error: null, cancelled: false,
+        command, path,
       }
       job.promise = (async () => {
         try {
@@ -388,5 +410,5 @@ export async function openWorkspace(dir) {
     await Promise.allSettled(active)
     jobs.clear()
   }
-  return { root, tools, call, close }
+  return { root, tools, call, close, listJobs }
 }

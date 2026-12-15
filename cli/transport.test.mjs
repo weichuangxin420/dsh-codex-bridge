@@ -135,3 +135,13 @@ test('local exceptions and malformed server lines stay out of error messages', a
   child.stdout.write('private-prompt\n')
   await assert.rejects(pending, e => !e.message.includes('private-prompt'))
 })
+
+test('RPC error codes are preserved for steering fallbacks', async t => {
+  const { child, sent, rpc } = peer(t)
+  const pending = rpc.request('turn/steer', {})
+  const { id } = sent[0]
+  child.stdout.write(JSON.stringify({
+    id, error: { code: -32601, message: 'Unsupported method' },
+  }) + '\n')
+  await assert.rejects(pending, error => error.rpcCode === -32601 && /Unsupported/u.test(error.message))
+})

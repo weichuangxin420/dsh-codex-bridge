@@ -20,7 +20,9 @@ async function fixture(t, text = 'old') {
   await mkdir(src)
   await writeFile(file, text)
   workspace = await openWorkspace(root)
-  return { root, src, file, call: workspace.call, close: workspace.close }
+  return {
+    root, src, file, call: workspace.call, close: workspace.close, listJobs: workspace.listJobs,
+  }
 }
 
 test('each local operation requires explicit approval', async t => {
@@ -173,7 +175,7 @@ test('mac_exec requires approval and rejects unsafe or malformed arguments', asy
 })
 
 test('background commands return a job and can be polled to completion', async t => {
-  const { call, root } = await fixture(t)
+  const { call, root, listJobs } = await fixture(t)
   const command = nodeCommand(
     "const fs=require('fs');const i=setInterval(()=>{if(fs.existsSync('go.txt')){clearInterval(i);process.stdout.write('bg-done')}},50)",
   )
@@ -186,11 +188,22 @@ test('background commands return a job and can be polled to completion', async t
   assert.equal(started.status, 'running')
   assert.equal(typeof started.id, 'string')
   assert.equal(JSON.parse(await call('mac_job_status', { id: started.id })).status, 'running')
+  const running = listJobs()
+  assert.equal(running.length, 1)
+  assert.equal(running[0].id, started.id)
+  assert.equal(running[0].status, 'running')
+  assert.equal(running[0].command, command)
+  assert.ok(running[0].elapsedMs >= 0)
   await writeFile(join(root, 'go.txt'), '')
   const done = JSON.parse(await call('mac_job_status', { id: started.id, waitSeconds: 5 }))
   assert.equal(done.status, 'completed')
   assert.equal(done.stdout, 'bg-done')
   assert.equal(done.exitCode, 0)
+  const finished = listJobs()
+  assert.equal(finished.length, 1)
+  assert.equal(finished[0].status, 'completed')
+  assert.equal(finished[0].exitCode, 0)
+  assert.ok(finished[0].elapsedMs >= 0)
 })
 
 test('background commands can be cancelled and reject unknown jobs or invalid waits', async t => {
