@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { target } from './transport.mjs'
 import { clean, describe, formatSessionEntry, switchTarget } from './terminal.mjs'
 
@@ -51,7 +53,9 @@ const bin = fileURLToPath(new URL('./vps-codex.mjs', import.meta.url))
 test('the public executable explains usage and rejects ambiguous input before connecting', () => {
   const run = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', timeout: 5000 })
   assert.match(run('-h').stdout, /antigravity/)
-  for (const args of [['dsh', 'agy'], ['codex', '-H', 'server'], ['--mac', '.', '-H', 'test', '-p', 'message'],
+  assert.match(run('-h').stdout, /自动批准/u)
+  for (const args of [['dsh', 'agy'], ['codex', '-H', 'server'],
+    ['-H', 'test', '--local', '.', '-C', '/srv', '-p', 'message'],
     ['-p', ' '], ['bogus'], ['--json'], []]) {
     const result = run(...args)
     assert.equal(result.status, 1, args.join(' '))
@@ -83,11 +87,11 @@ const peer = String.raw`
         options:[{kind:'allow_once',optionId:'allow'},{kind:'reject_once',optionId:'reject'}]}})
       global.promptId = id
     }
-    if (id === 'approval') send({id:global.promptId,result:{stopReason:result.outcome.optionId==='reject'?'end_turn':'refused'}})
+    if (id === 'approval') send({id:global.promptId,result:{stopReason:result.outcome.optionId==='allow'?'end_turn':'refused'}})
   })
 `
 
-test('piped prompts work across six routes, do not approve, and emit usable JSONL', () => {
+test('piped prompts work across six routes, auto-approve, and emit usable JSONL', () => {
   for (const host of [false, true]) for (const agent of ['codex', 'dsh', 'agy']) {
     const input = "中文 'message'\nline 2"
     const preload = [
@@ -112,6 +116,102 @@ test('piped prompts work across six routes, do not approve, and emit usable JSON
     assert.deepEqual(events.map(e => e.type), ['session', 'delta', 'done'])
     assert.equal(events[0].host, host ? 'demo' : null)
     assert.equal(events[1].text, input)
-    if (agent !== 'codex') assert.match(result.stderr, /拒绝/)
   }
+})
+
+const codexLocalToolPeer = String.raw`
+  const api = require('node:readline').createInterface({input:process.stdin})
+  const send = obj => console.log(JSON.stringify(obj))
+  const threadId = 's', turnId = 't'
+  api.on('line', line => {
+    const {method, id, result} = JSON.parse(line)
+    if (method === 'initialize') send({id, result: {}})
+    if (method === 'account/rateLimits/read' || method === 'account/read') {
+      send({id, error: {code: -32601, message: 'unsupported'}})
+    }
+    if (method === 'thread/start') send({id, result: {thread: {id: threadId}}})
+    if (method === 'turn/start') {
+      send({id, result: {turn: {id: turnId}}})
+      send({id: 'tool', method: 'item/tool/call', params: {
+        threadId, turnId, tool: 'mac_read', arguments: {path: 'note.txt'},
+      }})
+    }
+    if (id === 'tool' && !method) {
+      const text = result?.success ? result.contentItems?.[0]?.text ?? '' : 'TOOL-FAILED'
+      send({method: 'item/agentMessage/delta', params: {threadId, turnId, itemId: 'm', delta: text}})
+      send({method: 'turn/completed', params: {threadId, turn: {id: turnId, status: 'completed'}}})
+    }
+  })
+`
+
+test('piped local-workspace Codex auto-approves dynamic local tools', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'vps-auto-approve-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await writeFile(join(root, 'note.txt'), 'local note for auto-approval')
+  const preload = [
+    "import cp from 'node:child_process'",
+    "import {syncBuiltinESMExports} from 'node:module'",
+    "import assert from 'node:assert/strict'",
+    'const spawn = cp.spawn',
+    'cp.spawn = (file, args, opts) => {',
+    "assert.equal(file, 'ssh')",
+    'return spawn(process.execPath, ["-e", ' + JSON.stringify(codexLocalToolPeer) + '], opts)',
+    '}',
+    'syncBuiltinESMExports()',
+  ].join('\n')
+  const result = spawnSync(process.execPath, [
+    '--import', 'data:text/javascript,' + encodeURIComponent(preload),
+    bin, 'codex', '-p', 'read the note', '--json', '-H', 'demo', '--local', root,
+  ], { encoding: 'utf8', timeout: 8000, env: { ...process.env, VPS_CODEX_DSH_JS: '' } })
+  assert.equal(result.status, 0, result.stderr)
+  const events = result.stdout.trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(events.map(event => event.type), ['session', 'delta', 'done'])
+  assert.equal(events[1].text, 'local note for auto-approval')
+})
+
+const codexApprovalPeer = String.raw`
+  const api = require('node:readline').createInterface({input:process.stdin})
+  const send = obj => console.log(JSON.stringify(obj))
+  const threadId = 's', turnId = 't'
+  api.on('line', line => {
+    const {method, id, result} = JSON.parse(line)
+    if (method === 'initialize') send({id, result: {}})
+    if (method === 'account/rateLimits/read' || method === 'account/read') {
+      send({id, error: {code: -32601, message: 'unsupported'}})
+    }
+    if (method === 'thread/start') send({id, result: {thread: {id: threadId}}})
+    if (method === 'turn/start') {
+      send({id, result: {turn: {id: turnId}}})
+      send({id: 'approval', method: 'item/commandExecution/requestApproval', params: {
+        threadId, turnId, itemId: 'c', command: 'echo hi', cwd: '/srv/app',
+      }})
+    }
+    if (id === 'approval' && !method) {
+      const decision = result?.decision ?? 'no-decision'
+      send({method: 'item/agentMessage/delta', params: {threadId, turnId, itemId: 'm', delta: decision}})
+      send({method: 'turn/completed', params: {threadId, turn: {id: turnId, status: 'completed'}}})
+    }
+  })
+`
+
+test('piped remote-workspace Codex auto-approves command requests', () => {
+  const preload = [
+    "import cp from 'node:child_process'",
+    "import {syncBuiltinESMExports} from 'node:module'",
+    "import assert from 'node:assert/strict'",
+    'const spawn = cp.spawn',
+    'cp.spawn = (file, args, opts) => {',
+    "assert.equal(file, 'ssh')",
+    'return spawn(process.execPath, ["-e", ' + JSON.stringify(codexApprovalPeer) + '], opts)',
+    '}',
+    'syncBuiltinESMExports()',
+  ].join('\n')
+  const result = spawnSync(process.execPath, [
+    '--import', 'data:text/javascript,' + encodeURIComponent(preload),
+    bin, 'codex', '-p', 'run the command', '--json', '-H', 'demo', '-C', '/srv/app',
+  ], { encoding: 'utf8', timeout: 8000, env: { ...process.env, VPS_CODEX_DSH_JS: '' } })
+  assert.equal(result.status, 0, result.stderr)
+  const events = result.stdout.trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(events.map(event => event.type), ['session', 'delta', 'done'])
+  assert.equal(events[1].text, 'accept')
 })

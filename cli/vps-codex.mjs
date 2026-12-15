@@ -11,13 +11,14 @@ const help = [
   '',
   '  vps-codex [codex|dsh|antigravity] [选项]',
   '  vps-codex doctor [引擎] [-H SSH别名 -C /项目路径]',
+  '  默认自动批准所有审批请求，不再逐次询问。',
   '',
   '  -C, --cwd 目录       本机工作目录；连接 VPS 时为远程工作区绝对路径',
   '  -H, --host 别名      用 OpenSSH 在 VPS 上启动引擎',
-  '      --local 目录     云端引擎使用本地工作区，逐次审批（--mac 旧名）',
+  '      --local 目录     云端引擎使用本地工作区（--mac 旧名）',
   '  -m, --model ID       由所选引擎提供的模型',
   '  -r, --resume ID      恢复指定的会话',
-  '  -p, --print 文本     单次回答，- 表示从 stdin 读取，拒绝额外审批',
+  '  -p, --print 文本     单次回答，- 表示从 stdin 读取；审批自动通过',
   '      --json           配合 -p 输出逐行 JSON 事件',
   '  -v, --version        显示版本',
   '  -h, --help           显示帮助',
@@ -65,7 +66,6 @@ async function main() {
   }
   const t = target({ ...values, agent })
   let prompt = values.print
-  if (t.local && prompt !== undefined) throw new Error('--local 需要交互审批，请移除 -p')
   if (prompt === '-') {
     stdin.setEncoding('utf8')
     prompt = ''

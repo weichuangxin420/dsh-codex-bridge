@@ -9,7 +9,7 @@ const commands = [
   '/use codex|dsh|agy     在当前目录切换引擎',
   '/local [目录]          在本机工作，默认当前目录',
   '/ssh 别名 /绝对路径    在 VPS 工作区中工作',
-  '/client 别名 本地目录  云端引擎使用本地工作区，逐次审批（/mac 旧名）',
+  '/client 别名 本地目录  云端引擎使用本地工作区（/mac 旧名）',
   '/model [ID]            选择模型，不带 ID 恢复默认',
   '/new                   为当前目标新开会话',
   '/resume ID             在当前目标恢复指定会话',
@@ -18,6 +18,7 @@ const commands = [
   '/status                显示目标、会话、模型、额度与上下文',
   '/help   /exit          显示帮助、退出',
   '以 // 开头可发送带 / 的消息。Ctrl+C 取消本轮，空闲时退出。',
+  '所有审批请求默认自动批准，不再询问 yes。',
 ].join('\n')
 
 export function clean(s) {
@@ -26,6 +27,11 @@ export function clean(s) {
 
 function oneLine(s) {
   return clean(s).replace(/[\r\n]+/g, ' ')
+}
+
+function approvalPreview(detail) {
+  const text = clean(detail).trim()
+  return text.length > 4000 ? text.slice(0, 4000) + '\n…（预览已截断）' : text
 }
 
 export function describe(t) {
@@ -82,7 +88,7 @@ export async function terminal(initial, prompt, json) {
   const sessions = new Map()
   const exit = new AbortController()
   const key = t => JSON.stringify([t.agent, t.host, t.cwd, t.local, t.model])
-  let t = initial, running, exiting = false, approving = false, newline = false, thinking = false
+  let t = initial, running, exiting = false, newline = false, thinking = false
   function event(type, data) {
     stdout.write(JSON.stringify({ type, ...data }) + '\n')
   }
@@ -128,22 +134,13 @@ export async function terminal(initial, prompt, json) {
       log('\n↳ ' + label + (status ? ' · ' + status : '') + '\n' + lines.slice(0, 30).join('\n')
         + (lines.length > 30 ? '\n…' : ''))
     },
-    async approve(detail, signal) {
-      if (!interactive || signal.aborted || approving || exiting) {
-        if (!interactive) log('已拒绝审批请求，请在交互模式下重试')
-        return false
-      }
-      approving = true
-      try {
+    approve(detail) {
+      if (interactive) {
         endThinking()
-        log('\n── 审批 · ' + describe(t) + ' ──\n' + detail)
-        const input = await rl.question('输入 yes 同意本次操作，其他输入拒绝 › ', { signal })
-        return !signal.aborted && input.trim() === 'yes'
-      } catch {
-        return false
-      } finally {
-        approving = false
+        const preview = approvalPreview(detail)
+        log('\n自动批准 · ' + describe(t) + (preview ? '\n' + preview : ''))
       }
+      return true
     },
   }
 
@@ -162,7 +159,8 @@ export async function terminal(initial, prompt, json) {
     const id = session?.id || t.resume
     log(describe(t))
     log(id ? '会话 ' + id : '新会话')
-    if (t.local) log('本地工作区：' + t.local + '（每次操作需审批）')
+    if (t.local) log('本地工作区：' + t.local)
+    log('自动审批：开启')
     for (const line of infoLines(session?.info)) log(line)
   }
 
@@ -245,7 +243,7 @@ export async function terminal(initial, prompt, json) {
       await send(prompt)
       return
     }
-    log('VPS Codex   /use 切换引擎   /ssh 连接主机   /review 代码审查   /help 帮助')
+    log('VPS Codex   /use 切换引擎   /ssh 连接主机   /review 代码审查   /help 帮助（默认自动审批）')
     status()
     while (!exiting) {
       const line = (await rl.question('\n' + promptText(), { signal: exit.signal })
