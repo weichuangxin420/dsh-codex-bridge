@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
-import { command, connect, target } from './transport.mjs'
+import { command, connect, localWorkspaceCwd, target } from './transport.mjs'
 
 const host = 'build-mac.2'
 const cwd = "/Users/me/Mac's 项目 ($HOME)"
@@ -60,8 +60,14 @@ test('rejects ambiguous hosts, directories and incompatible local workspaces', (
   assert.equal(target({ agent: 'dsh', host, local: '.' }).agent, 'dsh')
   assert.doesNotMatch(command(t).args.join(' '), /private-project/)
   const dshLocal = command(target({ agent: 'dsh', host, local: 'private-project' }))
+  const dshCwd = localWorkspaceCwd(resolve('private-project'))
+  assert.match(dshCwd, /^\/tmp\/vps-codex-local-[0-9a-f]{16}$/u)
+  assert.equal(localWorkspaceCwd(resolve('other-project')) === dshCwd, false)
+  assert.doesNotMatch(dshCwd, /private-project/u)
   assert.ok(!dshLocal.args.includes('features.shell_tool=false'))
   assert.doesNotMatch(dshLocal.args.join(' '), /private-project/)
+  assert.ok(dshLocal.args.at(-1).includes("mkdir -p '" + dshCwd + "' || exit 1"))
+  assert.ok(dshLocal.args.at(-1).indexOf('mkdir -p') < dshLocal.args.at(-1).indexOf('dsh --profile acp'))
   assert.match(dshLocal.args.at(-1), /dsh --profile acp --patch "\$tmp"/u)
   assert.match(dshLocal.args.at(-1), /- id: tool-bash\n  disabled: true/u)
   assert.match(dshLocal.args.at(-1), /- id: tool-fs\n  disabled: true/u)

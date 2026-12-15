@@ -1,4 +1,4 @@
-import { connect } from './transport.mjs'
+import { connect, localWorkspaceCwd } from './transport.mjs'
 import { openWorkspace } from './workspace.mjs'
 import { startMcpServer } from './mcp.mjs'
 import { openReverseTunnel } from './tunnel.mjs'
@@ -36,9 +36,9 @@ function modelFromConfig(state) {
 }
 
 function remoteCwdFor(target) {
-  return target.cwd ?? (target.agent === 'dsh'
-    ? target.local?.startsWith('/') ? target.local : '/vps-codex-local'
-    : '/tmp')
+  if (target.cwd) return target.cwd
+  if (target.agent === 'dsh' && target.local) return localWorkspaceCwd(target.local)
+  return '/tmp'
 }
 
 export async function probe(target, dial = connect) {
@@ -58,9 +58,9 @@ async function openAcp(peer, target, info, mcpServers = []) {
   if (info.protocolVersion !== 1) throw new Error('需要 ACP v1')
   const { agentCapabilities: caps = {} } = info
   // A cloud engine bound to a local workspace still needs a valid remote cwd
-  // for the ACP session. Use the local path when the remote POSIX host accepts
-  // the same spelling; otherwise use a neutral directory. Built-in remote tools
-  // are not the project workspace; MCP instructions direct project work locally.
+  // for the ACP session. DSH gets a stable per-local-workspace placeholder that
+  // its launch command creates; other ACP engines use /tmp. Built-in remote
+  // tools are not the project workspace; MCP instructions direct project work locally.
   const params = { cwd: remoteCwdFor(target), mcpServers }
   let method = 'session/new'
   if (target.resume) {

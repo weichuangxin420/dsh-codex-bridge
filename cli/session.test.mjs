@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { listSessionsForTarget, openSession } from './session.mjs'
+import { localWorkspaceCwd } from './transport.mjs'
 
 // Hold ACP prompts open until the test completes the turn. Codex finishes by event.
 async function conversation(t, options, replies = {}, openTunnel) {
@@ -332,7 +333,7 @@ test('cloud ACP sessions expose the local workspace through MCP with one approva
     { initialize: { protocolVersion: 1 }, 'session/new': { sessionId: 's' } },
   )
   const opened = calls.find(([method]) => method === 'session/new')[1]
-  assert.equal(opened.cwd, local.startsWith('/') ? local : '/vps-codex-local')
+  assert.equal(opened.cwd, localWorkspaceCwd(local))
   assert.equal(opened.mcpServers.length, 1)
   assert.equal(opened.mcpServers[0].name, 'local')
   assert.equal(opened.mcpServers[0].type, 'http')
@@ -451,23 +452,24 @@ test('session listing reads Codex threads and ACP sessions without creating a se
     { id: 'thread-3', title: '', model: null, cwd: null, updatedAt: null },
   ])
 
+  const acpCwd = localWorkspaceCwd('/projects/app')
   const acpCalls = []
   const acpPeer = listingPeer(acpCalls, {
     initialize: { protocolVersion: 1 },
     'session/list': {
       sessions: [
-        { sessionId: 's1', cwd: '/projects/app' },
-        { sessionId: 's2', cwd: '/projects/app', title: 'Named' },
-        { cwd: '/projects/app' },
+        { sessionId: 's1', cwd: acpCwd },
+        { sessionId: 's2', cwd: acpCwd, title: 'Named' },
+        { cwd: acpCwd },
       ],
     },
   })
   const acp = await listSessionsForTarget(
     { agent: 'dsh', host: 'dev', local: '/projects/app' }, undefined, () => acpPeer,
   )
-  assert.deepEqual(acpCalls[1], ['session/list', { cwd: '/projects/app' }])
+  assert.deepEqual(acpCalls[1], ['session/list', { cwd: acpCwd }])
   assert.deepEqual(acp, [
-    { id: 's1', title: '', model: null, cwd: '/projects/app', updatedAt: null },
-    { id: 's2', title: 'Named', model: null, cwd: '/projects/app', updatedAt: null },
+    { id: 's1', title: '', model: null, cwd: acpCwd, updatedAt: null },
+    { id: 's2', title: 'Named', model: null, cwd: acpCwd, updatedAt: null },
   ])
 })

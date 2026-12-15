@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { hostname } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
@@ -24,6 +26,21 @@ const DSH_LOCAL_WORKSPACE_PATCH = [
   '- id: tool-fs-search',
   '  disabled: true',
 ].join('\n')
+
+/**
+ * Stable remote placeholder for a local workspace. DSH checks that the session
+ * working directory exists while assembling a prompt, so this directory is
+ * created on the host before launch and shared by session/new, resume and list.
+ * Hashing keeps different projects and clients apart without sending local paths.
+ */
+export function localWorkspaceCwd(local) {
+  const normalized = process.platform === 'win32' ? local.toLowerCase() : local
+  const digest = createHash('sha256')
+    .update(hostname().toLowerCase() + '\0' + normalized)
+    .digest('hex')
+    .slice(0, 16)
+  return '/tmp/vps-codex-local-' + digest
+}
 
 export function target({ agent = 'codex', host, cwd, local, mac, model, resume } = {}) {
   if (agent === 'agy') agent = 'antigravity'
@@ -69,6 +86,7 @@ export function command(t, env = process.env) {
         'cat > "$tmp" <<\'VPS_CODEX_LOCAL_PATCH\'',
         DSH_LOCAL_WORKSPACE_PATCH,
         'VPS_CODEX_LOCAL_PATCH',
+        'mkdir -p ' + quote(localWorkspaceCwd(t.local)) + ' || exit 1',
         'dsh --profile acp --patch "$tmp"',
       ].join('\n')
     : (t.cwd ? 'cd ' + quote(t.cwd) + ' && ' : '') +
