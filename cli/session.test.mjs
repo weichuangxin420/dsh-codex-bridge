@@ -423,7 +423,7 @@ test('local Codex review summarizes untracked coverage and enforces read-only lo
   const root = await mkdtemp(join(tmpdir(), 'vps-review-session-'))
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
   try {
-    await execFileAsync('git', ['init', '-q'], { cwd: root })
+  await execFileAsync('git', ['init', '-q'], { cwd: root })
   } catch {
     t.skip('git is unavailable')
     return
@@ -468,6 +468,74 @@ test('local Codex review summarizes untracked coverage and enforces read-only lo
   assert.equal(await readFile(join(root, 'src', 'new.js'), 'utf8'), 'export const untracked = true\n')
   server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
   await pending
+})
+
+test('local turns return a change summary, test result and undoable diff', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'vps-turn-summary-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  try {
+    await execFileAsync('git', ['init', '-q'], { cwd: root })
+  } catch {
+    t.skip('git is unavailable')
+    return
+  }
+  await mkdir(join(root, 'src'), { recursive: true })
+  await writeFile(join(root, 'src', 'app.js'), 'old\n')
+  await writeFile(join(root, 'fake-test.mjs'), [
+    "console.log('ℹ tests 1')",
+    "console.log('ℹ pass 1')",
+    "console.log('ℹ fail 0')",
+    '',
+  ].join('\n'))
+  await writeFile(join(root, 'package.json'), JSON.stringify({
+    private: true, scripts: { test: 'node fake-test.mjs' },
+  }))
+  await execFileAsync('git', ['-C', root, 'add', 'src/app.js', 'fake-test.mjs', 'package.json'])
+  await execFileAsync('git', [
+    '-C', root, '-c', 'user.name=Turn Test', '-c', 'user.email=turn@example.invalid',
+    'commit', '-qm', 'init',
+  ])
+  await writeFile(join(root, 'notes.txt'), 'pre-existing note\n')
+  const { session, server, calls } = await conversation(t, {
+    agent: 'codex', host: 'dev', local: root, cwd: undefined,
+  }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } },
+  })
+  const pending = session.ask('change and test')
+  for (let attempt = 0; attempt < 100 && !calls.some(([method]) => method === 'turn/start'); attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  const edit = await server.request('item/tool/call', {
+    ...active, tool: 'mac_edit', arguments: { path: 'src/app.js', before: 'old\n', after: 'new\n' },
+  })
+  assert.equal(edit.success, true)
+  const testRun = await server.request('item/tool/call', {
+    ...active, tool: 'mac_exec', arguments: { command: 'npm test', path: '.', timeoutSeconds: 60 },
+  })
+  assert.equal(testRun.success, true)
+  const testResult = JSON.parse(testRun.contentItems[0].text)
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  const outcome = await pending
+  assert.equal(testResult.exitCode, 0)
+  assert.match(testResult.stdout, /ℹ tests 1/u)
+  const summary = outcome.turnSummary
+  assert.equal(summary.hasChanges, true)
+  assert.equal(summary.preExistingCount, 1)
+  assert.deepEqual(summary.files.map(file => file.path), ['src/app.js'])
+  assert.equal(summary.files[0].status, 'M')
+  assert.equal(summary.files[0].preExisting, false)
+  assert.match(summary.diff, /-old/u)
+  assert.match(summary.diff, /\+new/u)
+  const testCommand = summary.commands.find(command => command.kind === 'test')
+  assert.ok(testCommand)
+  assert.equal(testCommand.status, 'passed')
+  assert.equal(testCommand.summary, '1/1')
+  assert.equal(session.diff().hasChanges, true)
+  const undone = await session.undo()
+  assert.deepEqual(undone.files, ['src/app.js'])
+  assert.equal(await readFile(join(root, 'src', 'app.js'), 'utf8'), 'old\n')
+  assert.equal(session.diff(), null)
+  await assert.rejects(session.undo(), /没有可撤销/u)
 })
 
 test('ACP review falls back to a prompt, and invalid targets never start a turn', async t => {

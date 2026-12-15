@@ -4,6 +4,7 @@ import { buildWorkspaceContext } from './context.mjs'
 import { mcpInstructions, startMcpServer } from './mcp.mjs'
 import { openReverseTunnel } from './tunnel.mjs'
 import { acpToolLabel, acpToolOutput, codexToolLabel, codexToolOutput } from './presentation.mjs'
+import { beginTurn, finishTurn, undoTurn } from './changes.mjs'
 import {
   codexReviewTarget, formatReview, localReviewMaterial, normalizeReview, reviewPrompt,
 } from './review.mjs'
@@ -204,6 +205,32 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
   }
   const codex = target.agent === 'codex'
   const localWorkspace = target.local ? await openWorkspace(target.local) : null
+  const operationLog = []
+  let pendingBaseline = null
+  if (localWorkspace?.call) {
+    const call = localWorkspace.call
+    localWorkspace.call = async (name, args, approve, approvalSignal) => {
+      if (pendingBaseline) await pendingBaseline
+      const value = await call(name, args, approve, approvalSignal)
+      if (name === 'mac_exec') {
+        try {
+          const result = JSON.parse(value)
+          if (result && typeof result === 'object') {
+            operationLog.push({
+              command: typeof args?.command === 'string' ? args.command : '',
+              path: typeof args?.path === 'string' ? args.path : '.',
+              exitCode: Number.isInteger(result.exitCode) ? result.exitCode : null,
+              timedOut: result.timedOut === true,
+              running: result.status === 'running' || (result.id !== undefined && !Number.isInteger(result.exitCode)),
+              stdout: typeof result.stdout === 'string' ? result.stdout : '',
+              stderr: typeof result.stderr === 'string' ? result.stderr : '',
+            })
+          }
+        } catch {}
+      }
+      return value
+    }
+  }
   const workspaceContext = localWorkspace
     ? await buildWorkspaceContext({ root: localWorkspace.root, target, tools: localWorkspace.tools, signal })
     : ''
@@ -216,6 +243,7 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
   let mcpServers = []
   let mcpPrefix
   let closedJobs = []
+  let lastTurn = null
 
   function closeSidecars() {
     if (localWorkspace?.listJobs) {
@@ -530,7 +558,14 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
   async function ask(prompt, signal) {
     signal?.throwIfAborted()
     const recording = recordSession({ target, id }).catch(() => {})
+    let baselinePromise = null
+    let operationStart = operationLog.length
+    let turnSummary = null
     try {
+      if (localWorkspace) {
+        baselinePromise = beginTurn(localWorkspace.root, { signal }).catch(() => null)
+        pendingBaseline = baselinePromise
+      }
       if (codex) {
         await runCodexTurn('turn/start', {
           threadId: id, input: [text(prompt)], ...(codexModel ? { model: codexModel } : {}),
@@ -538,7 +573,19 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
       } else await runAcpTurn(prompt, signal)
     } finally {
       await recording
+      const baseline = baselinePromise ? await baselinePromise : null
+      if (pendingBaseline === baselinePromise) pendingBaseline = null
+      if (baseline && !signal?.aborted) {
+        try {
+          const result = await finishTurn(baseline, {
+            executions: operationLog.slice(operationStart), signal,
+          })
+          lastTurn = result
+          turnSummary = result.summary
+        } catch {}
+      }
     }
+    return { turnSummary }
   }
 
   async function setModel(model, signal) {
@@ -652,6 +699,18 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     }
   }
 
+  function diffLastTurn() {
+    return lastTurn?.summary ?? null
+  }
+
+  async function undoLastTurn() {
+    if (turn) throw new Error('当前回合仍在运行，结束后再撤销')
+    if (!lastTurn) throw new Error('没有可撤销的本地回合')
+    const result = await undoTurn(lastTurn.undo)
+    lastTurn = null
+    return result
+  }
+
   return {
     id, canResume,
     context: workspaceContext,
@@ -668,6 +727,6 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
       peer.close()
       closeSidecars()
     },
-    ask, review, setModel, steer,
+    ask, review, setModel, steer, diff: diffLastTurn, undo: undoLastTurn,
   }
 }

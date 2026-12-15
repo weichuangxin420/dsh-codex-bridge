@@ -45,6 +45,8 @@ const helpSections = [
   ]],
   ['审查与帮助', [
     ['/review [分支|commit SHA]', '代码审查，默认审查未提交改动'],
+    ['/diff', '查看最近一轮本地改动'],
+    ['/undo', '撤销最近一轮本地改动'],
     ['/help', '显示这份帮助'],
     ['/exit', '退出'],
   ]],
@@ -64,7 +66,7 @@ const helpSections = [
 
 const COMMANDS = [
   '/use', '/local', '/ssh', '/client', '/mac', '/model', '/new', '/resume', '/sessions',
-  '/status', '/context', '/jobs', '/logs', '/stop', '/queue', '/review', '/help', '/exit',
+  '/status', '/context', '/jobs', '/logs', '/stop', '/queue', '/review', '/diff', '/undo', '/help', '/exit',
 ]
 
 function displayWidth(text) {
@@ -647,6 +649,109 @@ export async function terminal(initial, prompt, json) {
     out('  ' + paint(STYLE.dim, '已终止本地后台任务：' + [...ids].map(id => id.slice(0, 8)).join(', ')))
   }
 
+  function showTurnSummary(summary) {
+    if (!summary || (!summary.hasChanges && !summary.commands?.length)) return
+    const duration = formatElapsed(summary.durationMs)
+    out('')
+    out('  ' + paint(STYLE.bold + STYLE.green, '✓ 已完成')
+      + (duration ? paint(STYLE.dim, '  ·  ' + duration) : ''))
+    if (summary.hasChanges) {
+      out('  ' + paint(STYLE.dim, padDisplay('本轮变更', 8)) + '  '
+        + paint('', summary.files.length + ' 个文件')
+        + paint(STYLE.green, '  +' + summary.additions)
+        + paint(STYLE.red, '  -' + summary.deletions))
+      for (const file of summary.files.slice(0, 20)) {
+        const color = file.status === 'A' ? STYLE.green : file.status === 'D' ? STYLE.red : STYLE.brightYellow
+        const notes = [
+          file.binary ? '二进制' : '',
+          file.unsupported ? (file.reason || '不可读取') : '',
+          file.preExisting ? '此前已有改动' : '',
+        ].filter(Boolean)
+        out('    ' + paint(color, file.status) + ' ' + paint('', clipLine(file.path, 120))
+          + paint(STYLE.dim, '  +' + file.additions + ' -' + file.deletions
+            + (notes.length ? '  ·  ' + notes.join(' · ') : '')))
+      }
+      if (summary.files.length > 20) {
+        out('    ' + paint(STYLE.dim, '… 还有 ' + (summary.files.length - 20) + ' 个文件未显示（/diff 查看）'))
+      }
+    }
+    if (summary.preExistingCount) {
+      out('  ' + paint(STYLE.dim, '本轮前已有未提交改动 ' + summary.preExistingCount + ' 个文件（未计入本轮）'))
+    }
+    const commands = summary.commands ?? []
+    const label = command => command.kind === 'test' ? '测试' : command.kind === 'build' ? '构建' : '命令'
+    for (const command of commands) {
+      const running = command.status === 'running'
+      const passed = command.status === 'passed'
+      const icon = running ? paint(STYLE.brightYellow, '…') : passed ? paint(STYLE.green, '✓') : paint(STYLE.brightRed, '✗')
+      const result = running ? '运行中'
+        : command.kind === 'test' && command.summary ? command.summary
+          : passed ? '通过' : '失败'
+      out('  ' + paint(STYLE.dim, padDisplay(label(command), 8)) + '  ' + icon + ' '
+        + paint('', oneLine(command.command, 100))
+        + paint(STYLE.dim, '  ·  ')
+        + paint(running ? STYLE.brightYellow : passed ? STYLE.green : STYLE.brightRed, result)
+        + (!running && Number.isInteger(command.exitCode) && command.exitCode !== 0
+          ? paint(STYLE.dim, '  ·  exit ' + command.exitCode) : ''))
+      if (command.detail) out('      ' + paint(STYLE.dim, clipLine(command.detail, 180)))
+    }
+    if (summary.hasChanges) {
+      out('  ' + paint(STYLE.dim, '/diff 查看本轮改动  ·  /undo 撤销本轮  ·  /review 审查'))
+      if (summary.undoable === false) {
+        out('  ' + paint(STYLE.dim, '含不可撤销的文件（过大、链接或不可读）；/undo 会拒绝，请手工处理'))
+      }
+    }
+  }
+
+  function showLastDiff() {
+    const session = sessions.get(key(t))
+    const summary = typeof session?.diff === 'function' ? session.diff() : null
+    if (!summary) {
+      out('')
+      out(paint(STYLE.dim, '  当前会话还没有可查看的本地回合改动；/diff 只保留最近一次本地工作区回合。'))
+      return
+    }
+    if (!summary.hasChanges || !summary.diff) {
+      out('')
+      out(paint(STYLE.dim, '  最近一轮没有可显示的文件改动。'))
+      return
+    }
+    out('')
+    out('  ' + paint(STYLE.bold + STYLE.brightCyan, '本轮改动')
+      + paint(STYLE.dim, '  ·  ') + paint('', summary.files.length + ' 个文件')
+      + paint(STYLE.green, '  +' + summary.additions)
+      + paint(STYLE.red, '  -' + summary.deletions)
+      + (summary.diffTruncated ? paint(STYLE.dim, '  ·  diff 已截断') : ''))
+    out('  ' + paint(STYLE.dim, summary.undoable === false
+      ? '/undo 不可用（含不可撤销文件）  ·  /review 审查'
+      : '/undo 可撤销本轮  ·  /review 审查'))
+    const lines = clean(summary.diff).replace(/\r\n/gu, '\n').split('\n')
+    const shown = lines.slice(0, 400)
+    for (const line of shown) {
+      let style = ''
+      if (line.startsWith('diff --git ')) style = STYLE.bold
+      else if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) style = STYLE.cyan
+      else if (line.startsWith('+')) style = STYLE.green
+      else if (line.startsWith('-')) style = STYLE.red
+      out(paint(style, '    ' + line))
+    }
+    if (lines.length > shown.length) {
+      out(paint(STYLE.dim, '    … 还有 ' + (lines.length - shown.length) + ' 行未显示'))
+    }
+    if (summary.diffTruncated) out(paint(STYLE.dim, '    … diff 已截断'))
+  }
+
+  async function performUndo() {
+    const session = sessions.get(key(t))
+    if (!session || typeof session.undo !== 'function') throw new Error('没有可撤销的本地回合')
+    const result = await session.undo()
+    out('')
+    out('  ' + paint(STYLE.bold + STYLE.green, '已撤销本轮改动')
+      + paint(STYLE.dim, '  ·  ') + paint('', result.files.length + ' 个文件'))
+    for (const path of result.files) out('    ' + paint(STYLE.dim, '↩ ') + paint('', oneLine(path, 120)))
+    out('  ' + paint(STYLE.dim, '本轮开始前的未提交改动保持不变；再次 /undo 需要有新的本地回合。'))
+  }
+
   function echoUser(value, command = false) {
     const lines = clean(value).split('\n')
     let text = '\n  ' + paint(STYLE.bold + STYLE.cyan, '› ')
@@ -680,8 +785,9 @@ export async function terminal(initial, prompt, json) {
       }
       if (state) state.session = session
       if (json) event('session', { agent: t.agent, host: t.host ?? null, id: session.id })
-      await task(session, controller.signal)
+      const result = await task(session, controller.signal)
       if (json) event('done', { id: session.id })
+      return result
     } finally {
       endThinking()
       if (newline) {
@@ -734,10 +840,11 @@ export async function terminal(initial, prompt, json) {
         while (next && !task.stop && !exiting) {
           task.controller = new AbortController()
           try {
-            await withSession(async (session, signal) => {
-              if (next.kind === 'review') await session.review(next.request, signal)
-              else await session.ask(next.message, signal)
+            const result = await withSession(async (session, signal) => {
+              if (next.kind === 'review') return session.review(next.request, signal)
+              return session.ask(next.message, signal)
             }, task)
+            if (!task.stop && !exiting && result?.turnSummary) showTurnSummary(result.turnSummary)
           } catch (error) {
             if (!task.stop && !exiting) {
               out('  ' + paint(STYLE.bold + STYLE.brightRed, '! ') + clean(error?.message ?? error))
@@ -971,6 +1078,18 @@ export async function terminal(initial, prompt, json) {
       const request = parseReviewCommand(line.slice('/review'.length))
       out('  ' + paint(STYLE.dim, padDisplay('审查', 8)) + '  ' + paint('', request.label))
       startTask({ kind: 'review', request })
+      return
+    }
+    if (line === '/diff' || line.startsWith('/diff ')) {
+      if (line !== '/diff') throw new Error('用法：/diff')
+      if (activeTask) throw new Error('当前回合仍在运行；请先按 Esc 中断或等待完成')
+      showLastDiff()
+      return
+    }
+    if (line === '/undo' || line.startsWith('/undo ')) {
+      if (line !== '/undo') throw new Error('用法：/undo')
+      if (activeTask) throw new Error('当前回合仍在运行；请先按 Esc 中断或等待完成')
+      await performUndo()
       return
     }
     if (line === '/model' || line.startsWith('/model ')) {

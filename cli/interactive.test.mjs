@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -108,6 +108,47 @@ function localJobPeerSource({ delay = 3000 } = {}) {
       if (method === 'turn/interrupt') {
         finish()
         return send({ id, result: {} })
+      }
+    })
+  `
+}
+
+function editTurnPeerSource({ command }) {
+  return `
+    const api = require('node:readline').createInterface({ input: process.stdin })
+    const send = object => console.log(JSON.stringify(object))
+    const threadId = 's'
+    const turnId = 't'
+    api.on('line', line => {
+      const { method, id, params } = JSON.parse(line)
+      if (method === 'initialize') return send({ id, result: {} })
+      if (method === 'account/rateLimits/read' || method === 'account/read') {
+        return send({ id, error: { code: -32601, message: 'unsupported' } })
+      }
+      if (method === 'thread/start' || method === 'thread/resume') {
+        return send({ id, result: { thread: { id: threadId } } })
+      }
+      if (method === 'turn/start') {
+        send({ id, result: { turn: { id: turnId } } })
+        send({ id: 'edit', method: 'item/tool/call', params: {
+          threadId, turnId, tool: 'mac_edit',
+          arguments: { path: 'app.js', before: 'old\\n', after: 'new\\n' },
+        } })
+        return
+      }
+      if (id === 'edit' && !method) {
+        send({ id: 'test', method: 'item/tool/call', params: {
+          threadId, turnId, tool: 'mac_exec',
+          arguments: { command: ${JSON.stringify(command)}, path: '.', timeoutSeconds: 60 },
+        } })
+        return
+      }
+      if (id === 'test' && !method) {
+        send({ method: 'item/agentMessage/delta', params: {
+          threadId, turnId, itemId: 'm', delta: 'DONE',
+        } })
+        send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+        return
       }
     })
   `
@@ -368,5 +409,54 @@ test('interactive review reports no reviewable content without calling the model
   await cli.waitFor(({ stderr }) => stderr.includes('没有可审查内容'), 'empty review summary')
   assert.match(cli.stderr, /审查材料/u)
   assert.doesNotMatch(cli.stdout, /JOB:/u)
+  assert.equal(await cli.exit(), 0)
+})
+
+test('interactive turn summaries support diff and undo', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'vps-interactive-turn-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  try {
+    await execFileAsync('git', ['init', '-q'], { cwd: root })
+  } catch {
+    t.skip('git is unavailable')
+    return
+  }
+  await writeFile(join(root, 'app.js'), 'old\n')
+  await writeFile(join(root, 'fake-test.mjs'), [
+    "console.log('ℹ tests 1')",
+    "console.log('ℹ pass 1')",
+    "console.log('ℹ fail 0')",
+    '',
+  ].join('\n'))
+  await writeFile(join(root, 'package.json'), JSON.stringify({
+    private: true, scripts: { test: 'node fake-test.mjs' },
+  }))
+  await execFileAsync('git', ['-C', root, 'add', 'app.js', 'fake-test.mjs', 'package.json'])
+  await execFileAsync('git', [
+    '-C', root, '-c', 'user.name=Turn Test', '-c', 'user.email=turn@example.invalid',
+    'commit', '-qm', 'init',
+  ])
+  const cli = await session(t, {
+    args: ['codex', '-H', 'demo', '--local', root],
+    peer: editTurnPeerSource({ command: 'npm test' }),
+  })
+  await cli.waitFor(({ stderr }) => stderr.includes('❯'), 'startup prompt')
+  cli.write('edit and test\r')
+  await cli.waitFor(({ stderr }) => stderr.includes('本轮变更') && stderr.includes('1/1'), 'turn summary', 12000)
+  assert.match(cli.stderr, /app\.js/u)
+  assert.match(cli.stderr, /\/diff 查看本轮改动/u)
+  assert.match(cli.stderr, /\/undo 撤销本轮/u)
+  assert.match(cli.stderr, /测试/u)
+  assert.equal(await readFile(join(root, 'app.js'), 'utf8'), 'new\n')
+  cli.write('/diff\r')
+  await cli.waitFor(({ stderr }) => stderr.includes('    -old') && stderr.includes('    +new'), '/diff output')
+  assert.match(cli.stderr, /本轮改动/u)
+  cli.write('/undo\r')
+  await cli.waitFor(({ stderr }) => stderr.includes('已撤销本轮改动'), '/undo receipt')
+  assert.equal(await readFile(join(root, 'app.js'), 'utf8'), 'old\n')
+  cli.write('/diff\r')
+  await cli.waitFor(({ stderr }) => stderr.includes('还没有可查看的本地回合改动'), '/diff after undo')
+  cli.write('/undo\r')
+  await cli.waitFor(({ stderr }) => stderr.includes('没有可撤销的本地回合'), '/undo after undo')
   assert.equal(await cli.exit(), 0)
 })
