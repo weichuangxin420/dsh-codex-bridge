@@ -218,7 +218,7 @@ test('Codex reports model, token usage, account and quota through session info',
   await pending
 })
 
-test('prompts bind the session and are recorded in the local project index', async t => {
+test('prompts bind the session without keeping local history in the index', async t => {
   const { session, server } = await conversation(t, { agent: 'codex' }, {
     initialize: {}, 'thread/start': { thread: { id: 'thread' } },
   })
@@ -231,8 +231,9 @@ test('prompts bind the session and are recorded in the local project index', asy
   await pending
   records = await listProjectSessions(target)
   assert.deepEqual(records.map(record => record.id), ['thread'])
-  assert.equal(records[0].lastPrompt, 'remember this prompt')
-  assert.equal(records[0].title, 'remember this prompt')
+  assert.deepEqual(Object.keys(records[0]).sort(), [
+    'agent', 'createdAt', 'host', 'id', 'mode', 'project', 'projectKey', 'updatedAt',
+  ])
 })
 
 test('cross-project resume is rejected before the engine is dialed', async t => {

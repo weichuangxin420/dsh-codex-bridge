@@ -3,10 +3,8 @@ import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-const INDEX_VERSION = 1
+const INDEX_VERSION = 2
 const MAX_RECORDS = 400
-const MAX_PROMPT = 2000
-const MAX_TITLE = 120
 const AGENTS = new Set(['codex', 'dsh', 'antigravity'])
 const MODES = new Set(['local', 'remote', 'local-engine'])
 
@@ -17,11 +15,6 @@ function clean(value) {
 function oneLine(value, max = 160) {
   const flat = clean(value).replace(/\s+/gu, ' ').trim()
   return flat.length > max ? flat.slice(0, max) + '…' : flat
-}
-
-function titleForPrompt(prompt) {
-  const lines = clean(prompt).split(/\r?\n/u).map(line => line.trim()).filter(Boolean)
-  return oneLine(lines[0] ?? '', MAX_TITLE)
 }
 
 function homeDir(env = process.env) {
@@ -62,16 +55,32 @@ function validRecord(record) {
   return record && typeof record === 'object' && !Array.isArray(record)
     && typeof record.id === 'string' && record.id
     && AGENTS.has(record.agent) && MODES.has(record.mode)
-    && (record.host === null || typeof record.host === 'string')
+    && (record.host === null || record.host === undefined || typeof record.host === 'string')
     && typeof record.project === 'string' && typeof record.projectKey === 'string'
+}
+
+function bindingFields(record) {
+  return {
+    id: record.id,
+    agent: record.agent,
+    host: record.host ?? null,
+    mode: record.mode,
+    project: record.project,
+    projectKey: record.projectKey,
+    createdAt: Number.isFinite(record.createdAt) ? record.createdAt : 0,
+    updatedAt: Number.isFinite(record.updatedAt) ? record.updatedAt : 0,
+  }
 }
 
 async function loadRecords(env = process.env) {
   try {
     const raw = await readFile(sessionIndexPath(env), 'utf8')
     const parsed = JSON.parse(raw)
-    if (!parsed || parsed.version !== INDEX_VERSION || !Array.isArray(parsed.sessions)) return []
-    return parsed.sessions.filter(validRecord)
+    // Version 1 also stored local prompt/title/model copies. Read its bindings
+    // for migration, then discard those cloud-managed context fields.
+    if (!parsed || (parsed.version !== 1 && parsed.version !== INDEX_VERSION)
+      || !Array.isArray(parsed.sessions)) return []
+    return parsed.sessions.filter(validRecord).map(bindingFields)
   } catch {
     return []
   }
@@ -102,7 +111,7 @@ function findRecord(records, id, agent, host) {
     && (record.host ?? null) === host).sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))[0] ?? null
 }
 
-export async function recordSession({ target, id, model, title, lastPrompt, env = process.env }) {
+export async function recordSession({ target, id, env = process.env }) {
   if (!target || typeof id !== 'string' || !id) return null
   const binding = bindingFor(target)
   const records = await loadRecords(env)
@@ -110,21 +119,13 @@ export async function recordSession({ target, id, model, title, lastPrompt, env 
   const now = Date.now()
   const next = existing ? { ...existing } : {
     id, agent: binding.agent, host: binding.host, mode: binding.mode,
-    project: binding.project, projectKey: binding.projectKey,
-    model: null, title: '', lastPrompt: '', createdAt: now,
+    project: binding.project, projectKey: binding.projectKey, createdAt: now,
   }
   next.agent = binding.agent
   next.host = binding.host
   next.mode = binding.mode
   next.project = binding.project
   next.projectKey = binding.projectKey
-  if (model !== undefined) next.model = model ?? null
-  if (title !== undefined) next.title = oneLine(title, MAX_TITLE) || existing?.title || ''
-  if (lastPrompt !== undefined) {
-    const prompt = clean(lastPrompt).trim().slice(0, MAX_PROMPT)
-    next.lastPrompt = prompt
-    if (!next.title) next.title = titleForPrompt(prompt)
-  }
   next.updatedAt = now
   const merged = existing
     ? records.map(record => record === existing ? next : record)
@@ -132,14 +133,6 @@ export async function recordSession({ target, id, model, title, lastPrompt, env 
   const pruned = sorted(merged).slice(0, MAX_RECORDS)
   await saveRecords(pruned, env)
   return next
-}
-
-export async function recordPrompt({ target, id, prompt, model, env = process.env }) {
-  if (typeof prompt !== 'string') return null
-  return recordSession({
-    target, id, lastPrompt: prompt, title: titleForPrompt(prompt),
-    ...(model !== undefined ? { model } : {}), env,
-  })
 }
 
 export async function findSessionRecord(id, { agent, host, env = process.env } = {}) {
@@ -168,13 +161,13 @@ function toMs(value) {
   return Number.isFinite(value) ? (value > 1e12 ? value : value * 1000) : 0
 }
 
-function noteFor(record, binding, all, engineScoped) {
+function noteFor(record, binding, all) {
   if (record) {
     const current = sameBinding(record, binding)
     if (!current) return '其他项目 · ' + oneLine(record.project, 120)
     return all ? '本项目' : ''
   }
-  return engineScoped ? '来源待确认' : '来源待确认'
+  return '来源待确认'
 }
 
 /**
@@ -192,15 +185,13 @@ export function mergeSessionListings({ target, engineSessions = [], records = []
     const record = findRecord(records, session.id, binding.agent, binding.host)
     if (!all && record && !sameBinding(record, binding)) continue
     if (!all && !record && !engineScoped) continue
-    const title = session.title
-      || (record?.title || (record?.lastPrompt ? titleForPrompt(record.lastPrompt) : ''))
     items.push({
       id: session.id,
-      title,
+      title: typeof session.title === 'string' ? session.title : '',
       cwd: session.cwd ?? record?.project ?? null,
-      model: record?.model ?? session.model ?? null,
+      model: session.model ?? null,
       updatedAt: session.updatedAt ?? record?.updatedAt ?? null,
-      note: noteFor(record, binding, all, engineScoped),
+      note: noteFor(record, binding, all),
     })
     seen.add(session.id)
   }
@@ -210,9 +201,9 @@ export function mergeSessionListings({ target, engineSessions = [], records = []
     if (!all && !sameBinding(record, binding)) continue
     items.push({
       id: record.id,
-      title: record.title || titleForPrompt(record.lastPrompt ?? ''),
+      title: '',
       cwd: record.project,
-      model: record.model ?? null,
+      model: null,
       updatedAt: record.updatedAt,
       note: all
         ? (sameBinding(record, binding) ? '本项目 · 本地记录' : '其他项目 · ' + oneLine(record.project, 120))

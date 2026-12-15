@@ -3,7 +3,7 @@ import { stdin, stdout, stderr } from 'node:process'
 import { target } from './transport.mjs'
 import { listSessionsForTarget, openSession } from './session.mjs'
 import {
-  allSessionRecords, bindingFor, findSessionRecord, listProjectSessions,
+  allSessionRecords, bindingFor, findSessionRecord, latestSessionForTarget,
   mergeSessionListings, sameBinding,
 } from './sessions.mjs'
 import { parseReviewCommand } from './review.mjs'
@@ -266,10 +266,7 @@ export async function terminal(initial, prompt, json) {
     const resuming = !session && pendingResume?.id === t.resume ? pendingResume : null
     if (resuming) {
       out('  ' + paint(STYLE.dim, padDisplay('会话', 8)) + '  ' + paint('', id) + paint(STYLE.dim, '  （上次会话）'))
-      if (resuming.lastPrompt) {
-        out('  ' + paint(STYLE.dim, padDisplay('上次', 8)) + '  ' + paint('', oneLine(resuming.lastPrompt, 120)))
-      }
-      out('  ' + paint(STYLE.dim, padDisplay('说明', 8)) + '  ' + paint(STYLE.dim, '发送消息后恢复；完整历史由引擎上下文提供'))
+      out('  ' + paint(STYLE.dim, padDisplay('说明', 8)) + '  ' + paint(STYLE.dim, '会话历史由云端引擎维护；发送消息后恢复'))
     } else {
       out('  ' + paint(STYLE.dim, padDisplay('会话', 8)) + '  ' + paint('', id ?? '新会话')
         + (!session && t.resume ? paint(STYLE.dim, '  （待恢复）') : ''))
@@ -365,8 +362,7 @@ export async function terminal(initial, prompt, json) {
       return
     }
     try {
-      const records = await listProjectSessions(t)
-      const last = records.find(record => record.lastPrompt || record.title) ?? null
+      const last = await latestSessionForTarget(t)
       if (last) {
         t.resume = last.id
         pendingResume = last

@@ -7,7 +7,7 @@ import { acpToolLabel, acpToolOutput, codexToolLabel, codexToolOutput } from './
 import {
   codexReviewTarget, formatReview, localReviewInstructions, normalizeReview, reviewPrompt,
 } from './review.mjs'
-import { bindingFor, findSessionRecord, recordPrompt, recordSession, sameBinding } from './sessions.mjs'
+import { bindingFor, findSessionRecord, recordSession, sameBinding } from './sessions.mjs'
 import { normalizeAccount, normalizeAcpUsageToStandard, normalizeRateLimits, normalizeUsage } from './status.mjs'
 import pkg from './package.json' with { type: 'json' }
 
@@ -511,9 +511,7 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
 
   async function ask(prompt, signal) {
     signal?.throwIfAborted()
-    const recording = recordPrompt({
-      target, id, prompt, model: status.model ?? undefined,
-    }).catch(() => {})
+    const recording = recordSession({ target, id }).catch(() => {})
     try {
       if (codex) {
         await runCodexTurn('turn/start', {
@@ -539,15 +537,12 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
       acpState = await applyAcpModel(peer, id, acpState, next)
       status.model = modelFromConfig(acpState) ?? next
     }
-    await recordSession({ target, id, model: status.model }).catch(() => {})
     return status.model
   }
 
   async function review(options, signal = new AbortController().signal) {
     const selected = normalizeReview(options)
-    const recording = recordSession({
-      target, id, title: '审查：' + selected.label, model: status.model ?? undefined,
-    }).catch(() => {})
+    const recording = recordSession({ target, id }).catch(() => {})
     try {
       if (!codex) {
         const prompt = localWorkspace

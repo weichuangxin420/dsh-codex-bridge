@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
   allSessionRecords, bindingFor, findSessionRecord, latestSessionForTarget,
-  listProjectSessions, mergeSessionListings, recordPrompt, recordSession,
+  listProjectSessions, mergeSessionListings, recordSession,
   sameBinding, sessionIndexPath,
 } from './sessions.mjs'
 
@@ -27,7 +27,7 @@ test('bindings separate local projects, remote workspaces and local engines', ()
   assert.equal(sameBinding({ ...localA, id: 'x', projectKey: localB.projectKey }, localA), false)
 })
 
-test('session bindings persist, update prompts and stay scoped to the project', async t => {
+test('session bindings persist, update activity and stay scoped to the project', async t => {
   const home = await mkdtemp(join(tmpdir(), 'vps-sessions-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const env = { VPS_CODEX_HOME: home }
@@ -36,27 +36,50 @@ test('session bindings persist, update prompts and stay scoped to the project', 
   const targetA = { agent: 'codex', host: 'dev', local: projectA }
   const targetB = { agent: 'codex', host: 'dev', local: projectB }
 
-  await recordSession({ target: targetA, id: 'a1', model: 'gpt-5', env })
+  await recordSession({ target: targetA, id: 'a1', env })
   await pause(20)
-  await recordSession({ target: targetB, id: 'b1', model: 'gpt-5', env })
+  await recordSession({ target: targetB, id: 'b1', env })
   await pause(20)
-  await recordPrompt({ target: targetA, id: 'a1', prompt: 'First request\nwith details', env })
+  await recordSession({ target: targetA, id: 'a1', env })
 
   const listedA = await listProjectSessions(targetA, { env })
   assert.deepEqual(listedA.map(record => record.id), ['a1'])
-  assert.equal(listedA[0].title, 'First request')
-  assert.equal(listedA[0].lastPrompt, 'First request\nwith details')
+  assert.equal(listedA[0].project, projectA)
+  assert.equal('lastPrompt' in listedA[0], false)
+  assert.equal('title' in listedA[0], false)
+  assert.equal('model' in listedA[0], false)
   assert.deepEqual((await listProjectSessions(targetB, { env })).map(record => record.id), ['b1'])
   assert.equal((await latestSessionForTarget(targetA, { env })).id, 'a1')
   assert.equal((await findSessionRecord('a1', { agent: 'codex', host: 'dev', env })).project, projectA)
   assert.equal(await findSessionRecord('a1', { agent: 'codex', host: 'other', env }), null)
 
   await pause(20)
-  await recordSession({ target: targetB, id: 'b2', model: 'gpt-5', env })
+  await recordSession({ target: targetB, id: 'b2', env })
   assert.equal((await latestSessionForTarget(targetB, { env })).id, 'b2')
   const all = await allSessionRecords({ env })
   assert.deepEqual(all.map(record => record.id).sort(), ['a1', 'b1', 'b2'])
   assert.equal(sessionIndexPath(env), join(home, 'sessions.json'))
+})
+
+test('legacy session index records are reduced to project bindings', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'vps-sessions-legacy-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  await mkdir(home, { recursive: true })
+  await writeFile(join(home, 'sessions.json'), JSON.stringify({
+    version: 1,
+    sessions: [{
+      id: 'legacy', agent: 'codex', host: 'dev', mode: 'local',
+      project: join(home, 'project'), projectKey: join(home, 'project').toLowerCase(),
+      model: 'gpt-5', title: 'old title', lastPrompt: 'old prompt',
+      createdAt: 100, updatedAt: 200,
+    }],
+  }))
+  const records = await allSessionRecords({ env: { VPS_CODEX_HOME: home } })
+  assert.deepEqual(records, [{
+    id: 'legacy', agent: 'codex', host: 'dev', mode: 'local',
+    project: join(home, 'project'), projectKey: join(home, 'project').toLowerCase(),
+    createdAt: 100, updatedAt: 200,
+  }])
 })
 
 test('session listing merge hides other projects by default and labels unknown bindings', async t => {
@@ -67,11 +90,10 @@ test('session listing merge hides other projects by default and labels unknown b
   const projectB = join(home, 'b')
   const targetA = { agent: 'codex', host: 'dev', local: projectA }
   const targetB = { agent: 'codex', host: 'dev', local: projectB }
-  await recordSession({ target: targetA, id: 'a1', model: 'gpt-5', title: 'Project A thread', env })
-  await recordSession({ target: targetA, id: 'a2', model: 'gpt-5', title: 'Local only', env })
-  await recordSession({ target: targetB, id: 'b1', model: 'gpt-5', title: 'Project B thread', env })
+  await recordSession({ target: targetA, id: 'a1', env })
+  await recordSession({ target: targetA, id: 'a2', env })
+  await recordSession({ target: targetB, id: 'b1', env })
   await pause(20)
-  await recordPrompt({ target: targetA, id: 'a1', prompt: 'previous request', env })
   const records = await allSessionRecords({ env })
   const engine = [
     { id: 'a1', title: 'Engine A', model: 'gpt-5', cwd: '/remote', updatedAt: 300 },
