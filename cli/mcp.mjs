@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { isReadOnlyLocalTool } from './workspace.mjs'
 import pkg from './package.json' with { type: 'json' }
 
 const SUPPORTED_VERSIONS = new Set(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'])
@@ -61,7 +62,9 @@ function error(id, code, message) {
  * bearer token so a reverse SSH tunnel does not expose local files to other
  * processes on the SSH host.
  */
-export async function startMcpServer({ workspace, approve, activeSignal, instructions = INSTRUCTIONS }) {
+export async function startMcpServer({
+  workspace, approve, activeSignal, instructions = INSTRUCTIONS, readOnly,
+}) {
   const token = randomBytes(24).toString('hex')
   const active = new Map()
   const exposed = new Map()
@@ -90,6 +93,9 @@ export async function startMcpServer({ workspace, approve, activeSignal, instruc
     const rawName = exposed.get(params.name)
     if (rawName === undefined) {
       return result(id, { content: [{ type: 'text', text: 'Unknown local tool' }], isError: true })
+    }
+    if (readOnly?.() && !isReadOnlyLocalTool(rawName)) {
+      return result(id, { content: [{ type: 'text', text: 'Review is read-only; modifying local tools are disabled' }], isError: true })
     }
     const controller = new AbortController()
     const signal = AbortSignal.any([turnSignal, controller.signal, signalFromResponse])

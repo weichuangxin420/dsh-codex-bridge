@@ -3,8 +3,10 @@ import { constants } from 'node:fs'
 import { link, lstat, open, opendir, realpath, rename, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { maxTimeoutMs, runLocalCommand } from './exec.mjs'
+import { createOutputBuffer } from './output.mjs'
 
 const maxBytes = 128 * 1024
+const maxJobLogBytes = 64 * 1024
 const maxEntries = 200
 const maxCommandBytes = 8 * 1024
 const foregroundWaitSeconds = 40
@@ -77,6 +79,12 @@ const tools = [
     },
   },
 ]
+
+const readOnlyToolNames = new Set(['mac_list', 'mac_read', 'mac_job_status'])
+
+export function isReadOnlyLocalTool(name) {
+  return readOnlyToolNames.has(name)
+}
 
 function allowed(part) {
   return part && !/^[.]|[. ]$|[\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(part)
@@ -236,25 +244,50 @@ export async function openWorkspace(dir) {
     })
   }
 
+  function resolveJob(id) {
+    if (typeof id !== 'string' || !id) throw new Error('Unknown background command')
+    if (jobs.has(id)) return jobs.get(id)
+    const matches = [...jobs.entries()].filter(([jobId]) => jobId.startsWith(id))
+    if (matches.length === 1) return matches[0][1]
+    if (matches.length > 1) throw new Error('Ambiguous background command')
+    throw new Error('Unknown background command')
+  }
+
   async function jobStatus(id, waitSeconds, signal) {
     if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 45) {
       throw new Error('waitSeconds must be a whole number from 0 to 45')
     }
-    const job = jobs.get(id)
-    if (!job) throw new Error('Unknown background command')
+    const job = resolveJob(id)
     if (!job.settled && waitSeconds > 0) await waitForJob(job, waitSeconds, signal)
     return JSON.stringify(jobSnapshot(job))
   }
 
   async function jobCancel(id) {
-    const job = jobs.get(id)
-    if (!job) throw new Error('Unknown background command')
+    const job = resolveJob(id)
     if (!job.settled) {
       job.cancelled = true
       job.controller.abort()
       await job.promise
     }
     return JSON.stringify(jobSnapshot(job))
+  }
+
+  function jobLog(id) {
+    const job = resolveJob(id)
+    const snapshot = jobSnapshot(job)
+    return {
+      id: job.id,
+      status: snapshot.status,
+      command: job.command,
+      path: job.path,
+      elapsedMs: snapshot.elapsedMs ?? job.result?.durationMs ?? Math.max(0, Date.now() - job.startedAt),
+      ...(Number.isInteger(snapshot.exitCode) ? { exitCode: snapshot.exitCode } : {}),
+      ...(snapshot.error ? { error: snapshot.error } : {}),
+      stdout: job.stdoutLog.text(),
+      stderr: job.stderrLog.text(),
+      stdoutTruncated: job.stdoutLog.truncated,
+      stderrTruncated: job.stderrLog.truncated,
+    }
   }
 
   function listJobs() {
@@ -333,6 +366,8 @@ export async function openWorkspace(dir) {
         id: randomUUID(), controller: new AbortController(), startedAt: Date.now(),
         settled: false, result: null, error: null, cancelled: false,
         command, path,
+        stdoutLog: createOutputBuffer(maxJobLogBytes),
+        stderrLog: createOutputBuffer(maxJobLogBytes),
       }
       job.promise = (async () => {
         try {
@@ -340,6 +375,10 @@ export async function openWorkspace(dir) {
             command, cwd: workdir,
             timeoutMs: timeoutSeconds === undefined ? 0 : timeoutSeconds * 1000,
             signal: job.controller.signal,
+            onOutput: (name, text) => {
+              if (name === 'stdout') job.stdoutLog.write(text)
+              else job.stderrLog.write(text)
+            },
           })
         } catch (error) {
           job.error = error
@@ -410,5 +449,5 @@ export async function openWorkspace(dir) {
     await Promise.allSettled(active)
     jobs.clear()
   }
-  return { root, tools, call, close, listJobs }
+  return { root, tools, call, close, listJobs, jobLog, cancelJob: jobCancel }
 }

@@ -38,7 +38,9 @@ const helpSections = [
     ['/sessions [数量] [--all]', '列出当前项目会话；--all 显示其他项目和未绑定'],
     ['/status', '查看目标、会话、模型、额度与上下文'],
     ['/context', '查看当前会话注入的本地项目上下文'],
-    ['/jobs', '查看本地工作区后台任务'],
+    ['/jobs', '列出本地工作区后台任务'],
+    ['/logs [ID] [--tail N]', '查看后台任务日志尾部'],
+    ['/stop ID', '停止本地后台任务'],
     ['/queue [操作]', '查看、编辑、撤销或发送排队消息'],
   ]],
   ['审查与帮助', [
@@ -62,7 +64,7 @@ const helpSections = [
 
 const COMMANDS = [
   '/use', '/local', '/ssh', '/client', '/mac', '/model', '/new', '/resume', '/sessions',
-  '/status', '/context', '/jobs', '/queue', '/review', '/help', '/exit',
+  '/status', '/context', '/jobs', '/logs', '/stop', '/queue', '/review', '/help', '/exit',
 ]
 
 function displayWidth(text) {
@@ -96,6 +98,13 @@ export function clean(s) {
 function oneLine(s, max = Infinity) {
   const line = clean(s).replace(/[\r\n]+/g, ' ')
   return line.length > max ? line.slice(0, max) + '…' : line
+}
+
+function clipLine(s, max = 2000) {
+  const line = String(s)
+  if (line.length <= max) return line
+  const head = Math.floor(max * 0.4)
+  return line.slice(0, head) + ' … ' + line.slice(-(max - head))
 }
 
 function approvalPreview(detail) {
@@ -162,6 +171,7 @@ export async function terminal(initial, prompt, json) {
   const queues = new Map()
   const drafts = new Map()
   const histories = new Map()
+  const reportedTerminations = new Set()
   const key = t => JSON.stringify([t.agent, t.host, t.cwd, t.local])
   let t = initial
   let exiting = false
@@ -342,11 +352,14 @@ export async function terminal(initial, prompt, json) {
       const text = clean(output).trimEnd()
       if (!text) return
       const lines = text.split('\n')
+      let shown
+      if (lines.length > 30) {
+        shown = [...lines.slice(0, 15), '…', ...lines.slice(-14)]
+      } else shown = lines
       out('')
       out('  ' + paint(STYLE.cyan, '↳ ') + paint(STYLE.bold, label)
         + (status ? paint(STYLE.dim, ' · ') + paint(statusColor(status), status) : ''))
-      for (const line of lines.slice(0, 30)) out(paint(STYLE.dim, '    │ ') + clean(line))
-      if (lines.length > 30) out(paint(STYLE.dim, '    │ …'))
+      for (const line of shown) out(paint(STYLE.dim, '    │ ') + clean(clipLine(line)))
     },
     approve(detail) {
       if (interactive) {
@@ -359,6 +372,10 @@ export async function terminal(initial, prompt, json) {
         }
       }
       return true
+    },
+    reviewSummary(value) {
+      if (!interactive) return
+      out('  ' + paint(STYLE.dim, padDisplay('审查材料', 8)) + '  ' + paint(STYLE.dim, clean(value)))
     },
   }
 
@@ -506,7 +523,7 @@ export async function terminal(initial, prompt, json) {
     for (const job of jobs) {
       const status = String(job.status ?? 'unknown')
       const bits = [
-        paint(STYLE.cyan, oneLine(job.id, 8)),
+        paint(STYLE.cyan, job.id.slice(0, 8)),
         paint(statusColor(status), status),
         paint('', oneLine(job.command ?? '', 80)),
       ]
@@ -516,6 +533,118 @@ export async function terminal(initial, prompt, json) {
       out('  ' + bits.join(paint(STYLE.dim, '  ·  ')))
       if (job.error) out(paint(STYLE.dim, '    │ ') + paint(STYLE.brightRed, clean(job.error)))
     }
+    out('  ' + paint(STYLE.dim, '/logs <ID> 查看日志 · /stop <ID> 停止任务'))
+  }
+
+  function parseLogRequest(argument) {
+    const tokens = argument.trim().split(/\s+/u).filter(Boolean)
+    let id = null
+    let tailLines = 80
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index]
+      let value
+      if (token === '--tail' || token === '-n') {
+        value = Number(tokens[index + 1])
+        index += 1
+      } else if (token.startsWith('--tail=')) {
+        value = Number(token.slice('--tail='.length))
+      } else if (token.startsWith('-')) {
+        throw new Error('用法：/logs [ID] [--tail 行数]')
+      } else if (!id) {
+        id = token
+        continue
+      } else throw new Error('用法：/logs [ID] [--tail 行数]')
+      if (!Number.isInteger(value) || value < 1 || value > 1000) {
+        throw new Error('用法：/logs [ID] [--tail 行数]')
+      }
+      tailLines = value
+    }
+    return { id, tailLines }
+  }
+
+  function showJobLog(argument) {
+    const session = sessions.get(key(t))
+    if (!session || typeof session.jobLog !== 'function') {
+      out('')
+      out(paint(STYLE.dim, '  当前会话尚未启动；仅云端引擎 + 本地工作区模式提供本地后台任务日志。'))
+      return
+    }
+    const { id, tailLines } = parseLogRequest(argument)
+    let targetId = id
+    if (!targetId) {
+      const jobs = typeof session.jobs === 'function' ? session.jobs() : null
+      if (!Array.isArray(jobs) || !jobs.length) {
+        out('')
+        out(paint(STYLE.dim, '  当前项目没有本地后台任务。'))
+        return
+      }
+      targetId = ([...jobs].reverse().find(job => job.status === 'running') ?? jobs[jobs.length - 1]).id
+    }
+    const log = session.jobLog(targetId)
+    if (!log) {
+      out('')
+      out(paint(STYLE.dim, '  当前目标不提供本地后台任务日志（仅云端引擎 + 本地工作区模式）。'))
+      return
+    }
+    out('')
+    out('  ' + paint(STYLE.bold + STYLE.brightCyan, '后台任务日志')
+      + paint(STYLE.dim, '  ·  ') + paint(STYLE.cyan, log.id.slice(0, 8))
+      + '  ' + paint(statusColor(log.status), log.status)
+      + (Number.isInteger(log.exitCode) ? paint(STYLE.dim, '  ·  exit ' + log.exitCode) : ''))
+    out('  ' + paint(STYLE.dim, padDisplay('命令', 8)) + '  ' + paint('', oneLine(log.command ?? '', 160)))
+    const elapsed = formatElapsed(log.elapsedMs)
+    if (elapsed) out('  ' + paint(STYLE.dim, padDisplay('耗时', 8)) + '  ' + paint('', elapsed))
+    if (log.error) out('  ' + paint(STYLE.dim, padDisplay('错误', 8)) + '  ' + paint(STYLE.brightRed, clean(log.error)))
+    const streams = [
+      ['stdout', log.stdout, log.stdoutTruncated],
+      ['stderr', log.stderr, log.stderrTruncated],
+    ].filter(([, text]) => typeof text === 'string' && text.trim())
+    if (!streams.length) {
+      out('  ' + paint(STYLE.dim, '暂无输出。'))
+      return
+    }
+    for (const [name, text, truncated] of streams) {
+      const lines = clean(text).replace(/\r\n/gu, '\n').trimEnd().split('\n')
+      const shown = lines.length > tailLines ? lines.slice(-tailLines) : lines
+      out('  ' + paint(STYLE.bold, name)
+        + (lines.length > shown.length
+          ? paint(STYLE.dim, '  ·  仅显示最后 ' + shown.length + ' / ' + lines.length + ' 行')
+          : '')
+        + (truncated ? paint(STYLE.dim, '  ·  日志已截断，保留开头和结尾') : ''))
+      for (const line of shown) {
+        out(paint(STYLE.dim, '    │ ') + clean(clipLine(line)))
+      }
+    }
+  }
+
+  async function stopJob(argument) {
+    const id = argument.trim()
+    if (!id) throw new Error('用法：/stop <任务 ID>')
+    const session = sessions.get(key(t))
+    if (!session || typeof session.cancelJob !== 'function') {
+      throw new Error('当前会话尚未启动，或当前目标不支持停止本地后台任务')
+    }
+    const result = await session.cancelJob(id)
+    out('')
+    out('  ' + paint(STYLE.bold + STYLE.brightCyan, '已停止任务')
+      + paint(STYLE.dim, '  ·  ') + paint(STYLE.cyan, result.id.slice(0, 8))
+      + '  ' + paint(statusColor(result.status), result.status)
+      + (Number.isInteger(result.exitCode) ? paint(STYLE.dim, '  ·  exit ' + result.exitCode) : ''))
+    if (result.error) out('  ' + paint(STYLE.dim, padDisplay('原因', 8)) + '  ' + paint(STYLE.brightRed, clean(result.error)))
+  }
+
+  function reportTerminatedJobs(list) {
+    const ids = new Set()
+    for (const session of list) {
+      try {
+        for (const id of session.closedJobs ?? []) {
+          if (!reportedTerminations.has(id)) ids.add(id)
+        }
+      } catch {}
+    }
+    if (!ids.size) return
+    for (const id of ids) reportedTerminations.add(id)
+    out('  ' + paint(STYLE.dim, '已终止本地后台任务：' + [...ids].map(id => id.slice(0, 8)).join(', ')))
   }
 
   function echoUser(value, command = false) {
@@ -625,6 +754,7 @@ export async function terminal(initial, prompt, json) {
           next = null
         }
       } finally {
+        reportTerminatedJobs(task.session ? [task.session] : [])
         if (task.stop && !exiting) {
           out('  ' + paint(STYLE.brightYellow, '已中断当前回合'))
           const remaining = queues.get(task.key)?.length ?? 0
@@ -817,6 +947,14 @@ export async function terminal(initial, prompt, json) {
     }
     if (line === '/jobs' || line.startsWith('/jobs ')) {
       showJobs()
+      return
+    }
+    if (line === '/logs' || line.startsWith('/logs ')) {
+      showJobLog(line.slice('/logs'.length))
+      return
+    }
+    if (line === '/stop' || line.startsWith('/stop ')) {
+      await stopJob(line.slice('/stop'.length))
       return
     }
     if (line === '/queue' || line.startsWith('/queue ')) {
@@ -1055,5 +1193,6 @@ export async function terminal(initial, prompt, json) {
       teardownInput()
     }
     for (const session of sessions.values()) session.close()
+    reportTerminatedJobs([...sessions.values()])
   }
 }

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { afterEach, beforeEach } from 'node:test'
+import { promisify } from 'node:util'
 import { listSessionsForTarget, openSession } from './session.mjs'
 import { listProjectSessions, recordSession } from './sessions.mjs'
 import { localWorkspaceCwd } from './transport.mjs'
+
+const execFileAsync = promisify(execFile)
 
 let indexHome
 beforeEach(async () => {
@@ -18,7 +22,7 @@ afterEach(async () => {
 
 // Hold ACP prompts open until the test completes the turn. Codex finishes by event.
 async function conversation(t, options, replies = {}, openTunnel) {
-  const calls = [], stream = [], approvals = [], tools = [], outputs = [], thoughts = []
+  const calls = [], stream = [], approvals = [], tools = [], outputs = [], thoughts = [], reviewSummaries = []
   const prompt = Promise.withResolvers()
   let server
   const peer = {
@@ -45,9 +49,10 @@ async function conversation(t, options, replies = {}, openTunnel) {
     tool: label => tools.push(label),
     toolOutput: (label, output, status) => outputs.push({ label, output, status }),
     approve: async preview => { approvals.push(preview); return true },
+    reviewSummary: value => reviewSummaries.push(value),
   }, undefined, (_, handlers) => { server = handlers; return peer }, openTunnel)
   t.after(() => session.close())
-  return { session, calls, server, peer, prompt, stream, approvals, tools, outputs, thoughts }
+  return { session, calls, server, peer, prompt, stream, approvals, tools, outputs, thoughts, reviewSummaries }
 }
 
 test('DSH prefers resume and selects a grouped model by its unique label', async t => {
@@ -414,6 +419,57 @@ test('Codex review uses the native review target and displays the returned repor
   assert.deepEqual(stream, ['## Review\n\nLooks good.\n'])
 })
 
+test('local Codex review summarizes untracked coverage and enforces read-only local tools', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'vps-review-session-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  try {
+    await execFileAsync('git', ['init', '-q'], { cwd: root })
+  } catch {
+    t.skip('git is unavailable')
+    return
+  }
+  await mkdir(join(root, 'src'), { recursive: true })
+  await writeFile(join(root, 'base.txt'), 'old\n')
+  await execFileAsync('git', ['-C', root, 'add', 'base.txt'])
+  await execFileAsync('git', [
+    '-C', root, '-c', 'user.name=Review Test', '-c', 'user.email=review@example.invalid',
+    'commit', '-qm', 'init',
+  ])
+  await writeFile(join(root, 'src', 'new.js'), 'export const untracked = true\n')
+  await writeFile(join(root, '.env'), 'SECRET=1\n')
+  const { session, server, calls, reviewSummaries } = await conversation(t, {
+    agent: 'codex', host: 'dev', local: root, cwd: undefined,
+  }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } },
+    'review/start': { reviewThreadId: 'thread', turn: { id: 'turn' } },
+  })
+  const pending = session.review({})
+  for (let attempt = 0; attempt < 100 && !calls.some(([method]) => method === 'review/start'); attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  assert.equal(reviewSummaries.length, 1)
+  assert.match(reviewSummaries[0], /纳入 1/u)
+  assert.match(reviewSummaries[0], /跳过 1/u)
+  const read = await server.request('item/tool/call', {
+    ...active, tool: 'mac_read', arguments: { path: 'src/new.js' },
+  })
+  assert.equal(read.success, true)
+  assert.match(read.contentItems[0].text, /untracked = true/u)
+  const edit = await server.request('item/tool/call', {
+    ...active, tool: 'mac_edit', arguments: { path: 'src/new.js', before: 'true', after: 'false' },
+  })
+  assert.equal(edit.success, false)
+  assert.match(edit.contentItems[0].text, /Review is read-only/u)
+  const exec = await server.request('item/tool/call', {
+    ...active, tool: 'mac_exec', arguments: { command: 'rm base.txt' },
+  })
+  assert.equal(exec.success, false)
+  assert.match(exec.contentItems[0].text, /Review is read-only/u)
+  assert.equal(await readFile(join(root, 'src', 'new.js'), 'utf8'), 'export const untracked = true\n')
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await pending
+})
+
 test('ACP review falls back to a prompt, and invalid targets never start a turn', async t => {
   const { session, server, calls, prompt, stream } = await conversation(t, { agent: 'dsh' }, {
     initialize: { protocolVersion: 1 },
@@ -453,6 +509,43 @@ test('Codex tool events show the command and its bounded output', async t => {
   await pending
   assert.deepEqual(tools, ['$ echo hi'])
   assert.deepEqual(outputs, [{ label: '$ echo hi', output: 'hi\n', status: 'completed · exit 0' }])
+})
+
+test('Codex dynamic tool events summarize contentItems and failure exit codes', async t => {
+  const { session, server, tools, outputs } = await conversation(t, { agent: 'codex' }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } },
+  })
+  const pending = session.ask('run tools')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  server.notify('item/started', {
+    ...active, item: { id: 'read', type: 'dynamicToolCall', tool: 'mac_read', arguments: { path: 'notes.md' } },
+  })
+  server.notify('item/completed', {
+    ...active,
+    item: {
+      id: 'read', type: 'dynamicToolCall', tool: 'mac_read', arguments: { path: 'notes.md' },
+      status: 'completed', success: true,
+      contentItems: [{ type: 'inputText', text: 'a\nb\n' }],
+    },
+  })
+  server.notify('item/started', {
+    ...active, item: { id: 'exec', type: 'dynamicToolCall', tool: 'mac_exec', arguments: { command: 'npm test' } },
+  })
+  server.notify('item/completed', {
+    ...active,
+    item: {
+      id: 'exec', type: 'dynamicToolCall', tool: 'mac_exec', arguments: { command: 'npm test' },
+      status: 'completed', success: true,
+      contentItems: [{ type: 'inputText', text: JSON.stringify({ exitCode: 7, stdout: '', stderr: '', timedOut: false }) }],
+    },
+  })
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await pending
+  assert.deepEqual(tools, ['mac_read · notes.md', 'mac_exec · $ npm test'])
+  assert.deepEqual(outputs, [
+    { label: 'mac_read · notes.md', output: 'notes.md · 2 行 · 4 字符', status: 'completed' },
+    { label: 'mac_exec · $ npm test', output: 'exit 7 (no output)', status: 'completed · exit 7' },
+  ])
 })
 
 test('ACP tool updates show command labels and streamed result content', async t => {

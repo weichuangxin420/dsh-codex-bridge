@@ -1,3 +1,5 @@
+import { createOutputBuffer } from './output.mjs'
+
 const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const MAX_LABEL = 240
 const MAX_OUTPUT = 4000
@@ -14,8 +16,9 @@ function oneLine(value, max = MAX_LABEL) {
 
 export function clipOutput(value, max = MAX_OUTPUT) {
   const output = text(value).replace(/\r\n/gu, '\n')
-  if (output.length <= max) return output
-  return output.slice(0, max) + '\n… (truncated)'
+  const buffer = createOutputBuffer(max)
+  buffer.write(output)
+  return buffer.text()
 }
 
 function payload(value) {
@@ -63,7 +66,15 @@ export function codexToolLabel(item) {
     return 'web_search' + (query ? ' · ' + query : '')
   }
   if (item.type === 'dynamicToolCall' || item.type === 'toolCall') {
-    return oneLine(item.tool ?? item.name ?? item.type) || 'tool'
+    const name = oneLine(item.tool ?? item.name ?? item.type, 80) || 'tool'
+    const args = isRecord(item.arguments) ? item.arguments : isRecord(item.input) ? item.input : null
+    if (args && typeof args.command === 'string' && args.command.trim()) {
+      return name + ' · $ ' + oneLine(args.command, 200)
+    }
+    if (args && typeof args.path === 'string' && args.path.trim()) {
+      return name + ' · ' + oneLine(args.path, 200)
+    }
+    return name
   }
   return null
 }
@@ -73,12 +84,48 @@ export function codexToolOutput(item) {
   const label = codexToolLabel(item)
   if (!label) return null
   let output = ''
+  let exitCode = Number.isInteger(item.exitCode) ? item.exitCode : null
   if (item.type === 'commandExecution') output = text(item.aggregatedOutput)
   else if (item.type === 'mcpToolCall') output = payload(item.error ?? item.result)
-  else if (item.type === 'dynamicToolCall' || item.type === 'toolCall') output = payload(item.error ?? item.result ?? item.output)
+  else if (item.type === 'dynamicToolCall' || item.type === 'toolCall') {
+    const tool = text(item.tool ?? item.name).toLowerCase()
+    const chunks = []
+    const contentItems = item.contentItems
+      ?? (isRecord(item.result) && Array.isArray(item.result.contentItems) ? item.result.contentItems : undefined)
+    collectText(contentItems, chunks)
+    const content = chunks.join('\n')
+    const raw = content || payload(item.error ?? item.result ?? item.output)
+    if (/(?:^|[_:])read$/u.test(tool) && !item.error) {
+      const args = isRecord(item.arguments) ? item.arguments : isRecord(item.input) ? item.input : null
+      const path = args && typeof args.path === 'string' ? args.path : ''
+      const lines = content ? content.replace(/\n$/u, '').split('\n').length : 0
+      output = (path ? path + ' · ' : '') + lines + ' 行 · ' + content.length + ' 字符'
+    } else if (/(?:^|[_:])exec$/u.test(tool)) {
+      let parsed = null
+      try {
+        const value = JSON.parse(content)
+        if (isRecord(value)) parsed = value
+      } catch {}
+      if (parsed) {
+        if (Number.isInteger(parsed.exitCode)) exitCode = parsed.exitCode
+        const stdout = text(parsed.stdout)
+        const stderr = text(parsed.stderr)
+        const combined = [stdout, stderr].filter(Boolean).join(stdout && stderr ? '\n' : '')
+        if (parsed.timedOut) output = 'timedOut' + (combined ? '\n' + combined : '')
+        else if (combined.trim()) output = combined
+        else if (exitCode !== null) output = 'exit ' + exitCode + ' (no output)'
+        else output = raw
+      } else {
+        output = raw
+        if (exitCode !== null && output.trim()) output = 'exit ' + exitCode + '\n' + output
+      }
+    } else output = raw
+  }
   else if (item.type === 'fileChange' && (item.status === 'failed' || item.error)) output = payload(item.error ?? '')
-  if (!output.trim()) return null
-  const status = [item.status, Number.isInteger(item.exitCode) ? 'exit ' + item.exitCode : null]
+  if (!output.trim() && exitCode === null) return null
+  if (!output.trim() && exitCode !== null) output = 'exit ' + exitCode + ' (no output)'
+  const status = [item.status ?? (typeof item.success === 'boolean' ? (item.success ? 'completed' : 'failed') : null),
+    exitCode !== null ? 'exit ' + exitCode : null]
     .filter(Boolean).join(' · ')
   return { label, output: clipOutput(output), status: status || null }
 }
@@ -94,7 +141,8 @@ function collectText(value, out, depth = 0) {
     return
   }
   if (!isRecord(value)) return
-  if ((value.type === 'text' || value.type === undefined) && typeof value.text === 'string') {
+  if ((value.type === 'text' || value.type === 'inputText' || value.type === undefined)
+    && typeof value.text === 'string') {
     out.push(value.text)
     return
   }

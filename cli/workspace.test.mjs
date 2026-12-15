@@ -22,6 +22,7 @@ async function fixture(t, text = 'old') {
   workspace = await openWorkspace(root)
   return {
     root, src, file, call: workspace.call, close: workspace.close, listJobs: workspace.listJobs,
+    jobLog: workspace.jobLog, cancelJob: workspace.cancelJob,
   }
 }
 
@@ -204,6 +205,33 @@ test('background commands return a job and can be polled to completion', async t
   assert.equal(finished[0].status, 'completed')
   assert.equal(finished[0].exitCode, 0)
   assert.ok(finished[0].elapsedMs >= 0)
+})
+
+test('background job logs stay readable while running and short IDs can stop them', async t => {
+  const { call, listJobs, jobLog, cancelJob } = await fixture(t)
+  const command = nodeCommand(
+    "const fs=require('fs');const nl=String.fromCharCode(10);"
+    + "process.stdout.write('BEGIN'+nl+'x'.repeat(20000)+nl+'FINAL-LOG-LINE'+nl);"
+    + "const i=setInterval(()=>{if(fs.existsSync('stop.txt'))clearInterval(i)},50)",
+  )
+  const started = JSON.parse(await call('mac_exec', { command, background: true }, yes))
+  const shortId = started.id.slice(0, 8)
+  let log
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    log = jobLog(shortId)
+    if (log.stdout.includes('FINAL-LOG-LINE')) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.match(log.stdout, /^BEGIN\n/u)
+  assert.match(log.stdout, /FINAL-LOG-LINE\n$/u)
+  assert.equal(log.command, command)
+  assert.equal(log.status, 'running')
+  assert.equal(log.stdoutTruncated, false)
+  assert.equal(listJobs().find(job => job.id === started.id).status, 'running')
+  const cancelled = JSON.parse(await cancelJob(shortId))
+  assert.equal(cancelled.status, 'cancelled')
+  assert.equal(jobLog(started.id).status, 'cancelled')
+  assert.throws(() => jobLog('missing'), /Unknown background command/u)
 })
 
 test('background commands can be cancelled and reject unknown jobs or invalid waits', async t => {

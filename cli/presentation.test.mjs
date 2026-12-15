@@ -30,7 +30,50 @@ test('Codex tool output keeps status and formats errors, and skips empty results
   assert.match(error.output, /Unavailable/u)
   assert.equal(error.status, 'failed')
   assert.equal(codexToolOutput({ type: 'commandExecution', command: 'true', status: 'completed' }), null)
+  const exitSeven = codexToolOutput({
+    type: 'commandExecution', command: 'npm test', status: 'completed', exitCode: 7,
+  })
+  assert.equal(exitSeven.status, 'completed · exit 7')
+  assert.match(exitSeven.output, /exit 7 \(no output\)/u)
+  const large = codexToolOutput({
+    type: 'commandExecution', command: 'npm test', status: 'completed', exitCode: 7,
+    aggregatedOutput: 'start\n' + 'x'.repeat(5000) + '\nFINAL-FAILURE-LINE\n',
+  })
+  assert.equal(large.status, 'completed · exit 7')
+  assert.match(large.output, /^start\n/u)
+  assert.match(large.output, /FINAL-FAILURE-LINE\n$/u)
   assert.equal(codexToolOutput({ type: 'agentMessage', text: 'hello' }), null)
+})
+
+test('Codex dynamic tools parse contentItems and summarize read and exec results', () => {
+  const read = codexToolOutput({
+    type: 'dynamicToolCall', tool: 'mac_read', arguments: { path: 'src/a.js' },
+    status: 'completed', success: true,
+    contentItems: [{ type: 'inputText', text: 'line1\nline2\n' }],
+  })
+  assert.equal(read.label, 'mac_read · src/a.js')
+  assert.match(read.output, /src\/a\.js · 2 行 · 12 字符/u)
+  assert.doesNotMatch(read.output, /line1/u)
+  assert.equal(read.status, 'completed')
+
+  const exec = codexToolOutput({
+    type: 'dynamicToolCall', tool: 'mac_exec', arguments: { command: 'npm test' },
+    status: 'completed', success: true,
+    contentItems: [{ type: 'inputText', text: JSON.stringify({
+      exitCode: 7, stdout: '', stderr: '', timedOut: false, durationMs: 5,
+    }) }],
+  })
+  assert.equal(exec.label, 'mac_exec · $ npm test')
+  assert.equal(exec.status, 'completed · exit 7')
+  assert.match(exec.output, /exit 7 \(no output\)/u)
+
+  const custom = codexToolOutput({
+    type: 'dynamicToolCall', tool: 'lookup', success: true,
+    contentItems: [{ type: 'inputText', text: 'found result' }],
+  })
+  assert.equal(custom.label, 'lookup')
+  assert.equal(custom.output, 'found result')
+  assert.equal(custom.status, 'completed')
 })
 
 test('ACP tool labels include command or path input and outputs read nested content', () => {
@@ -49,5 +92,9 @@ test('ACP tool labels include command or path input and outputs read nested cont
     status: 'completed',
   })
   assert.equal(acpToolOutput({ title: 'bash', status: 'completed', content: [] }), null)
-  assert.equal(clipOutput('x'.repeat(5000)).length, 4014)
+  const clipped = clipOutput('x'.repeat(5000))
+  assert.match(clipped, /bytes omitted/u)
+  assert.ok(clipped.length > 4000)
+  assert.match(clipped, /^x+/u)
+  assert.match(clipped, /x+$/u)
 })

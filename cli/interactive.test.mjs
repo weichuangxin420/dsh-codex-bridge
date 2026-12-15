@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { promisify } from 'node:util'
 
 const bin = fileURLToPath(new URL('./vps-codex.mjs', import.meta.url))
+const execFileAsync = promisify(execFile)
 
 function peerSource({ delay = 1200, steerUnsupported = false, steerAmbiguous = false } = {}) {
   return `
@@ -72,8 +74,8 @@ function localJobPeerSource({ delay = 3000 } = {}) {
     const threadId = 's'
     const turnId = 't'
     const command = process.platform === 'win32'
-      ? 'ping -n 30 127.0.0.1 | Out-Null'
-      : 'sleep 30'
+      ? "Write-Output 'JOB-OUTPUT-LINE'; Start-Sleep -Seconds 30"
+      : 'echo JOB-OUTPUT-LINE; sleep 30'
     let timer = null
     const finish = () => {
       if (timer) { clearTimeout(timer); timer = null }
@@ -315,5 +317,56 @@ test('interactive /jobs lists a local workspace background command', async t => 
   await cli.waitFor(({ stderr }) => stderr.slice(mark).includes('本地后台任务'), '/jobs header')
   await cli.waitFor(({ stderr }) => stderr.includes(jobId.slice(0, 8)), '/jobs job id')
   assert.match(cli.stderr.slice(mark), /running/u)
+  cli.write('/logs\r')
+  await cli.waitFor(({ stderr }) => stderr.includes('后台任务日志'), '/logs header')
+  await cli.waitFor(({ stderr }) => stderr.includes('JOB-OUTPUT-LINE'), '/logs output')
+  cli.write('/stop ' + jobId.slice(0, 8) + '\r')
+  await cli.waitFor(({ stderr }) => stderr.includes('已停止任务'), '/stop receipt')
+  assert.match(cli.stderr, /cancelled/u)
+  assert.equal(await cli.exit(), 0)
+})
+
+test('interactive exit reports local background jobs it terminates', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'vps-interactive-local-exit-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const cli = await session(t, {
+    args: ['codex', '-H', 'demo', '--local', root],
+    peer: localJobPeerSource({ delay: 3000 }),
+  })
+  await cli.waitFor(({ stderr }) => stderr.includes('❯'), 'startup prompt')
+  cli.write('start background job\r')
+  await cli.waitFor(({ stdout }) => stdout.includes('JOB:'), 'job delta')
+  const jobId = /JOB:([0-9a-f-]+)/u.exec(cli.stdout)?.[1]
+  assert.ok(jobId)
+  const mark = cli.stderr.length
+  assert.equal(await cli.exit(), 0)
+  assert.match(cli.stderr.slice(mark), /已终止本地后台任务/u)
+  assert.match(cli.stderr.slice(mark), new RegExp(jobId.slice(0, 8), 'u'))
+})
+
+test('interactive review reports no reviewable content without calling the model', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'vps-interactive-review-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  try {
+    await execFileAsync('git', ['init', '-q'], { cwd: root })
+  } catch {
+    t.skip('git is unavailable')
+    return
+  }
+  await writeFile(join(root, 'base.txt'), 'clean\n')
+  await execFileAsync('git', ['-C', root, 'add', 'base.txt'])
+  await execFileAsync('git', [
+    '-C', root, '-c', 'user.name=Review Test', '-c', 'user.email=review@example.invalid',
+    'commit', '-qm', 'init',
+  ])
+  const cli = await session(t, {
+    args: ['codex', '-H', 'demo', '--local', root],
+    peer: localJobPeerSource({ delay: 3000 }),
+  })
+  await cli.waitFor(({ stderr }) => stderr.includes('❯'), 'startup prompt')
+  cli.write('/review\r')
+  await cli.waitFor(({ stderr }) => stderr.includes('没有可审查内容'), 'empty review summary')
+  assert.match(cli.stderr, /审查材料/u)
+  assert.doesNotMatch(cli.stdout, /JOB:/u)
   assert.equal(await cli.exit(), 0)
 })

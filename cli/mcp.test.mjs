@@ -10,7 +10,7 @@ const tool = {
   },
 }
 
-async function fixture(t, { active = true, approve = async () => true, instructions } = {}) {
+async function fixture(t, { active = true, approve = async () => true, instructions, readOnly } = {}) {
   const calls = []
   const controller = new AbortController()
   const workspace = {
@@ -29,6 +29,7 @@ async function fixture(t, { active = true, approve = async () => true, instructi
     approve,
     activeSignal: () => active ? controller.signal : undefined,
     instructions,
+    readOnly,
   })
   t.after(() => server.close())
   const request = async (body, { token = server.token, method = 'POST' } = {}) => {
@@ -74,6 +75,15 @@ test('MCP initialize returns the supplied local project context', async t => {
   assert.match(initialized.result.instructions, /local computer workspace/u)
   assert.match(initialized.result.instructions, /Local project context/u)
   assert.match(initialized.result.instructions, /Project rule: keep tests green\./u)
+})
+
+test('MCP read-only mode rejects modifying local tools', async t => {
+  const { request } = await fixture(t, { readOnly: () => true })
+  const refused = await (await request({
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { text: 'x' } },
+  })).json()
+  assert.equal(refused.result.isError, true)
+  assert.match(refused.result.content[0].text, /Review is read-only/u)
 })
 
 test('MCP tools report declined calls as tool errors and reject calls without a turn', async t => {

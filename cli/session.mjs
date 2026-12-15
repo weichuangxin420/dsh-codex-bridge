@@ -1,11 +1,11 @@
 import { connect, localWorkspaceCwd } from './transport.mjs'
-import { openWorkspace } from './workspace.mjs'
+import { isReadOnlyLocalTool, openWorkspace } from './workspace.mjs'
 import { buildWorkspaceContext } from './context.mjs'
 import { mcpInstructions, startMcpServer } from './mcp.mjs'
 import { openReverseTunnel } from './tunnel.mjs'
 import { acpToolLabel, acpToolOutput, codexToolLabel, codexToolOutput } from './presentation.mjs'
 import {
-  codexReviewTarget, formatReview, localReviewInstructions, normalizeReview, reviewPrompt,
+  codexReviewTarget, formatReview, localReviewMaterial, normalizeReview, reviewPrompt,
 } from './review.mjs'
 import { bindingFor, findSessionRecord, recordSession, sameBinding } from './sessions.mjs'
 import { normalizeAccount, normalizeAcpUsageToStandard, normalizeRateLimits, normalizeUsage } from './status.mjs'
@@ -215,8 +215,16 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
   let mcpServer, tunnel
   let mcpServers = []
   let mcpPrefix
+  let closedJobs = []
 
   function closeSidecars() {
+    if (localWorkspace?.listJobs) {
+      try {
+        const running = localWorkspace.listJobs()
+          .filter(job => job.status === 'running').map(job => job.id)
+        if (running.length) closedJobs = [...new Set([...closedJobs, ...running])]
+      } catch {}
+    }
     if (tunnel) {
       const closing = tunnel.close()
       closing?.catch?.(() => {})
@@ -242,6 +250,7 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
         approve: (preview, approvalSignal) => ui.approve(preview, approvalSignal),
         activeSignal: () => turn?.signal,
         instructions: mcpInstructions(workspaceContext),
+        readOnly: () => turn?.reviewOnly === true,
       })
       let url = mcpServer.url
       if (target.host) {
@@ -424,6 +433,9 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     if (method === 'item/tool/call') {
       try {
         if (!active || !localWorkspace) throw new Error('No active local workspace')
+        if (turn.reviewOnly && !isReadOnlyLocalTool(p.tool)) {
+          throw new Error('Review is read-only; modifying local tools are disabled')
+        }
         const { signal } = turn
         const value = await localWorkspace.call(p.tool, p.arguments, preview =>
           ui.approve(localWorkspace.root + '\n' + preview, signal), signal)
@@ -463,12 +475,15 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     signal?.removeEventListener('abort', stop)
   }
 
-  async function runCodexTurn(method, params, signal = new AbortController().signal) {
+  async function runCodexTurn(method, params, signal = new AbortController().signal, options = {}) {
     if (turn) throw new Error('上一轮仍在进行中')
     signal.throwIfAborted()
     const controller = new AbortController()
     const done = Promise.withResolvers()
-    const thisTurn = { signal: controller.signal, done, items: new Map(), streamed: new Set(), early: [] }
+    const thisTurn = {
+      signal: controller.signal, done, items: new Map(), streamed: new Set(), early: [],
+      reviewOnly: options.reviewOnly === true,
+    }
     turn = thisTurn
     signal.addEventListener('abort', stop, { once: true })
     try {
@@ -488,12 +503,15 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     return thisTurn
   }
 
-  async function runAcpTurn(prompt, signal = new AbortController().signal) {
+  async function runAcpTurn(prompt, signal = new AbortController().signal, options = {}) {
     if (turn) throw new Error('上一轮仍在进行中')
     signal.throwIfAborted()
     const controller = new AbortController()
     const done = Promise.withResolvers()
-    const thisTurn = { signal: controller.signal, done, items: new Map(), streamed: new Set() }
+    const thisTurn = {
+      signal: controller.signal, done, items: new Map(), streamed: new Set(),
+      reviewOnly: options.reviewOnly === true,
+    }
     turn = thisTurn
     signal.addEventListener('abort', stop, { once: true })
     try {
@@ -607,19 +625,24 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     const selected = normalizeReview(options)
     const recording = recordSession({ target, id }).catch(() => {})
     try {
+      const material = localWorkspace
+        ? await localReviewMaterial(localWorkspace.root, selected, { signal })
+        : null
+      if (material) {
+        ui.reviewSummary?.(material.hasContent
+          ? material.summaryText
+          : '没有可审查内容；' + material.summaryText)
+        if (!material.hasContent) return
+      }
       if (!codex) {
-        const prompt = localWorkspace
-          ? await localReviewInstructions(localWorkspace.root, selected, { signal })
-          : reviewPrompt(selected)
-        await runAcpTurn(prompt, signal)
+        await runAcpTurn(material ? material.instructions : reviewPrompt(selected), signal, { reviewOnly: true })
         return
       }
       let reviewTargetOptions = codexReviewTarget(selected)
-      if (localWorkspace) {
-        const instructions = await localReviewInstructions(localWorkspace.root, selected, { signal })
-        reviewTargetOptions = { type: 'custom', instructions }
-      }
-      const completed = await runCodexTurn('review/start', { threadId: id, target: reviewTargetOptions }, signal)
+      if (material) reviewTargetOptions = { type: 'custom', instructions: material.instructions }
+      const completed = await runCodexTurn(
+        'review/start', { threadId: id, target: reviewTargetOptions }, signal, { reviewOnly: true },
+      )
       if (completed.review !== undefined) {
         const report = formatReview(completed.review)
         if (report) ui.delta(report + (report.endsWith('\n') ? '' : '\n'))
@@ -633,6 +656,12 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     id, canResume,
     context: workspaceContext,
     jobs: () => localWorkspace?.listJobs?.() ?? null,
+    jobLog: id => localWorkspace?.jobLog?.(id) ?? null,
+    cancelJob: async id => {
+      if (!localWorkspace?.cancelJob) throw new Error('当前目标不支持停止本地后台任务')
+      return JSON.parse(await localWorkspace.cancelJob(id))
+    },
+    get closedJobs() { return closedJobs },
     get info() { return status },
     get closed() { return peer.closed },
     close: () => {

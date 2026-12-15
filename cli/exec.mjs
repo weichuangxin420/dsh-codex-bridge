@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
+import { createOutputBuffer } from './output.mjs'
 
 export const defaultTimeoutMs = 0
 export const maxTimeoutMs = 7 * 24 * 60 * 60 * 1000
@@ -78,39 +79,34 @@ function sweepWindowsChildren(parentPid) {
   killer.on('error', () => {})
 }
 
-function decode(chunks) {
-  if (!chunks.length) return ''
-  return new TextDecoder('utf-8', { fatal: false }).decode(Buffer.concat(chunks))
-}
-
 export async function runLocalCommand({
   command, cwd, timeoutMs = defaultTimeoutMs, signal, platform = process.platform, env = process.env,
-  maxBytes = maxOutputBytes,
+  maxBytes = maxOutputBytes, onOutput,
 }) {
   signal?.throwIfAborted()
   const child = await spawnShell(command, { cwd, platform, env })
 
   const startedAt = Date.now()
-  const out = { stdout: [], stderr: [] }
-  const captured = { stdout: 0, stderr: 0 }
-  let truncated = false
-  const collect = name => chunk => {
-    const remaining = maxBytes - captured[name]
-    if (remaining <= 0) {
-      truncated = true
-      return
-    }
-    if (chunk.length > remaining) {
-      truncated = true
-      out[name].push(chunk.subarray(0, remaining))
-      captured[name] = maxBytes
-    } else {
-      out[name].push(chunk)
-      captured[name] += chunk.length
+  const out = {
+    stdout: createOutputBuffer(maxBytes),
+    stderr: createOutputBuffer(maxBytes),
+  }
+  const decoders = {
+    stdout: new TextDecoder('utf-8', { fatal: false }),
+    stderr: new TextDecoder('utf-8', { fatal: false }),
+  }
+  const emitOutput = (name, chunk) => {
+    const value = decoders[name].decode(chunk, { stream: true })
+    if (!value) return
+    out[name].write(value)
+    if (typeof onOutput === 'function') {
+      try {
+        onOutput(name, value)
+      } catch {}
     }
   }
-  child.stdout.on('data', collect('stdout'))
-  child.stderr.on('data', collect('stderr'))
+  child.stdout.on('data', chunk => emitOutput('stdout', chunk))
+  child.stderr.on('data', chunk => emitOutput('stderr', chunk))
 
   let timedOut = false
   let aborted = false
@@ -155,14 +151,25 @@ export async function runLocalCommand({
         resolve({ code, signal: exitSignal })
       })
     })
+    for (const name of ['stdout', 'stderr']) {
+      const remaining = decoders[name].decode()
+      if (remaining) {
+        out[name].write(remaining)
+        if (typeof onOutput === 'function') {
+          try {
+            onOutput(name, remaining)
+          } catch {}
+        }
+      }
+    }
     if (aborted || signal?.aborted) throw signal.reason ?? new Error('已取消')
     return {
       exitCode: code,
       signal: exitSignal ?? null,
       timedOut,
-      stdout: decode(out.stdout),
-      stderr: decode(out.stderr),
-      truncated,
+      stdout: out.stdout.text(),
+      stderr: out.stderr.text(),
+      truncated: out.stdout.truncated || out.stderr.truncated,
       durationMs: Date.now() - startedAt,
     }
   } finally {

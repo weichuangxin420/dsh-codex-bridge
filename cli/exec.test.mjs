@@ -35,8 +35,33 @@ test('local command output is capped and marked truncated', async () => {
   })
   assert.equal(result.exitCode, 0)
   assert.equal(result.truncated, true)
-  assert.equal(result.stdout.length, maxOutputBytes)
-  assert.match(result.stdout, /^x+$/)
+  assert.match(result.stdout, /^x{100,}/u)
+  assert.match(result.stdout, /bytes omitted/u)
+  assert.ok(Buffer.byteLength(result.stdout) < maxOutputBytes + 200)
+})
+
+test('large command output keeps the last failure line even with a nonzero exit code', async () => {
+  const result = await runLocalCommand({
+    command: nodeCommand("const nl=String.fromCharCode(10);process.stdout.write('BEGIN'+nl+'x'.repeat(20000)+nl+'FINAL-FAILURE: exit 7'+nl);process.exitCode=7"),
+    cwd: process.cwd(),
+  })
+  assert.equal(result.exitCode, 7)
+  assert.equal(result.truncated, true)
+  assert.match(result.stdout, /^BEGIN\n/u)
+  assert.match(result.stdout, /FINAL-FAILURE: exit 7\n$/u)
+})
+
+test('local commands stream decoded chunks to onOutput', async () => {
+  const chunks = []
+  const result = await runLocalCommand({
+    command: nodeCommand("process.stdout.write('out-chunk');process.stderr.write('err-chunk')"),
+    cwd: process.cwd(),
+    onOutput: (name, text) => chunks.push([name, text]),
+  })
+  assert.equal(result.stdout, 'out-chunk')
+  assert.equal(result.stderr, 'err-chunk')
+  assert.ok(chunks.some(([name, text]) => name === 'stdout' && text.includes('out-chunk')))
+  assert.ok(chunks.some(([name, text]) => name === 'stderr' && text.includes('err-chunk')))
 })
 
 test('a timed-out local command is terminated and keeps partial output', async () => {
