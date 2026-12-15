@@ -7,6 +7,7 @@ import { acpToolLabel, acpToolOutput, codexToolLabel, codexToolOutput } from './
 import {
   codexReviewTarget, formatReview, localReviewInstructions, normalizeReview, reviewPrompt,
 } from './review.mjs'
+import { bindingFor, findSessionRecord, recordPrompt, recordSession, sameBinding } from './sessions.mjs'
 import { normalizeAccount, normalizeAcpUsageToStandard, normalizeRateLimits, normalizeUsage } from './status.mjs'
 import pkg from './package.json' with { type: 'json' }
 
@@ -55,6 +56,24 @@ export async function probe(target, dial = connect) {
   }
 }
 
+async function applyAcpModel(peer, sessionId, state, model) {
+  const picker = state?.configOptions?.find(option => option.category === 'model' || option.id === 'model')
+  if (picker) {
+    const list = picker.options.flatMap(option => option.options ?? [option])
+    const matches = list.filter(option => option.value === model || option.name === model)
+    if (matches.length !== 1) throw new Error('请指定唯一模型 ' + list.map(option => option.value).join(', '))
+    const updated = await peer.request('session/set_config_option', {
+      sessionId, configId: picker.id, value: matches[0].value,
+    })
+    return Array.isArray(updated?.configOptions) ? updated : state
+  }
+  if (state?.models?.availableModels?.some(entry => entry.modelId === model)) {
+    await peer.request('session/set_model', { sessionId, modelId: model })
+    return state
+  }
+  throw new Error('此 ACP 会话未提供指定模型，请检查模型 ID 或使用默认配置')
+}
+
 async function openAcp(peer, target, info, mcpServers = []) {
   if (info.protocolVersion !== 1) throw new Error('需要 ACP v1')
   const { agentCapabilities: caps = {} } = info
@@ -74,20 +93,9 @@ async function openAcp(peer, target, info, mcpServers = []) {
   const sessionId = target.resume || state.sessionId
   if (!sessionId) throw new Error('ACP 未返回会话 ID')
   if (target.model) {
-    const picker = state.configOptions?.find(o => o.category === 'model' || o.id === 'model')
-    if (picker) {
-      const list = picker.options.flatMap(o => o.options ?? [o])
-      const matches = list.filter(o => o.value === target.model || o.name === target.model)
-      if (matches.length !== 1) throw new Error('请指定唯一模型 ' + list.map(o => o.value).join(', '))
-      const updated = await peer.request('session/set_config_option', { sessionId, configId: picker.id, value: matches[0].value })
-      if (Array.isArray(updated?.configOptions)) state = updated
-    } else if (state.models?.availableModels?.some(m => m.modelId === target.model)) {
-      await peer.request('session/set_model', { sessionId, modelId: target.model })
-    } else {
-      throw new Error('此 ACP 会话未提供指定模型，请检查模型 ID 或使用默认配置')
-    }
+    state = await applyAcpModel(peer, sessionId, state, target.model)
   }
-  return { id: sessionId, model: modelFromConfig(state) ?? target.model ?? null }
+  return { id: sessionId, model: modelFromConfig(state) ?? target.model ?? null, state }
 }
 
 async function openCodex(peer, t, localWorkspace, workspaceContext = '') {
@@ -135,6 +143,7 @@ export async function listSessionsForTarget(target, signal, dial = connect) {
     if (codex) {
       const response = await requestWithTimeout(peer, 'thread/list', {
         limit: 50, sortKey: 'updated_at', sortDirection: 'desc',
+        ...(target.cwd ? { cwd: target.cwd } : {}),
       })
       const sessions = []
       for (const thread of Array.isArray(response?.data) ? response.data : []) {
@@ -185,6 +194,14 @@ const approvalTypes = ['item/commandExecution/requestApproval', 'item/fileChange
 // re-sent to another agent, including when switching targets in the terminal.
 export async function openSession(target, ui, signal, dial = connect, openTunnel = openReverseTunnel) {
   signal?.throwIfAborted()
+  const binding = bindingFor(target)
+  if (target.resume) {
+    const record = await findSessionRecord(target.resume, { agent: target.agent, host: target.host ?? null })
+    if (record && !sameBinding(record, binding)) {
+      throw new Error('会话 ' + target.resume + ' 属于另一个项目（' + record.project + '），不能在 '
+        + binding.project + ' 恢复；请切换到原项目或新建会话')
+    }
+  }
   const codex = target.agent === 'codex'
   const localWorkspace = target.local ? await openWorkspace(target.local) : null
   const workspaceContext = localWorkspace
@@ -192,7 +209,8 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     : ''
   signal?.throwIfAborted()
   const status = { model: null, usage: null, rateLimits: null, account: null }
-  let id, turn, canResume
+  let id, turn, canResume, acpState
+  let codexModel = target.model ?? null
   let peer
   let mcpServer, tunnel
   let mcpServers = []
@@ -434,6 +452,7 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
     const opened = codex ? await openCodex(peer, target, localWorkspace, workspaceContext)
       : await openAcp(peer, target, initialized, mcpServers)
     id = opened.id
+    acpState = opened.state
     status.model = opened.model
     if (codex) void refreshCodexMeta()
   } catch (e) {
@@ -491,28 +510,64 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
   }
 
   async function ask(prompt, signal) {
-    if (codex) await runCodexTurn('turn/start', { threadId: id, input: [text(prompt)] }, signal)
-    else await runAcpTurn(prompt, signal)
+    signal?.throwIfAborted()
+    const recording = recordPrompt({
+      target, id, prompt, model: status.model ?? undefined,
+    }).catch(() => {})
+    try {
+      if (codex) {
+        await runCodexTurn('turn/start', {
+          threadId: id, input: [text(prompt)], ...(codexModel ? { model: codexModel } : {}),
+        }, signal)
+      } else await runAcpTurn(prompt, signal)
+    } finally {
+      await recording
+    }
+  }
+
+  async function setModel(model, signal) {
+    signal?.throwIfAborted()
+    if (turn) throw new Error('当前回合仍在进行，结束后再切换模型')
+    if (peer.closed) throw new Error('会话已关闭')
+    if (typeof model !== 'string' || !model.trim()) throw new Error('需要指定模型 ID')
+    const next = model.trim()
+    if (codex) {
+      codexModel = next
+      status.model = next
+    } else {
+      if (!acpState) throw new Error('ACP 会话尚未就绪')
+      acpState = await applyAcpModel(peer, id, acpState, next)
+      status.model = modelFromConfig(acpState) ?? next
+    }
+    await recordSession({ target, id, model: status.model }).catch(() => {})
+    return status.model
   }
 
   async function review(options, signal = new AbortController().signal) {
     const selected = normalizeReview(options)
-    if (!codex) {
-      const prompt = localWorkspace
-        ? await localReviewInstructions(localWorkspace.root, selected, { signal })
-        : reviewPrompt(selected)
-      await runAcpTurn(prompt, signal)
-      return
-    }
-    let reviewTargetOptions = codexReviewTarget(selected)
-    if (localWorkspace) {
-      const instructions = await localReviewInstructions(localWorkspace.root, selected, { signal })
-      reviewTargetOptions = { type: 'custom', instructions }
-    }
-    const completed = await runCodexTurn('review/start', { threadId: id, target: reviewTargetOptions }, signal)
-    if (completed.review !== undefined) {
-      const report = formatReview(completed.review)
-      if (report) ui.delta(report + (report.endsWith('\n') ? '' : '\n'))
+    const recording = recordSession({
+      target, id, title: '审查：' + selected.label, model: status.model ?? undefined,
+    }).catch(() => {})
+    try {
+      if (!codex) {
+        const prompt = localWorkspace
+          ? await localReviewInstructions(localWorkspace.root, selected, { signal })
+          : reviewPrompt(selected)
+        await runAcpTurn(prompt, signal)
+        return
+      }
+      let reviewTargetOptions = codexReviewTarget(selected)
+      if (localWorkspace) {
+        const instructions = await localReviewInstructions(localWorkspace.root, selected, { signal })
+        reviewTargetOptions = { type: 'custom', instructions }
+      }
+      const completed = await runCodexTurn('review/start', { threadId: id, target: reviewTargetOptions }, signal)
+      if (completed.review !== undefined) {
+        const report = formatReview(completed.review)
+        if (report) ui.delta(report + (report.endsWith('\n') ? '' : '\n'))
+      }
+    } finally {
+      await recording
     }
   }
 
@@ -525,6 +580,6 @@ export async function openSession(target, ui, signal, dial = connect, openTunnel
       peer.close()
       closeSidecars()
     },
-    ask, review,
+    ask, review, setModel,
   }
 }

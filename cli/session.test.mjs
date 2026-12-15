@@ -2,9 +2,19 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { afterEach, beforeEach } from 'node:test'
 import { listSessionsForTarget, openSession } from './session.mjs'
+import { listProjectSessions, recordSession } from './sessions.mjs'
 import { localWorkspaceCwd } from './transport.mjs'
+
+let indexHome
+beforeEach(async () => {
+  indexHome = await mkdtemp(join(tmpdir(), 'vps-session-index-'))
+  process.env.VPS_CODEX_HOME = indexHome
+})
+afterEach(async () => {
+  if (indexHome) await rm(indexHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+})
 
 // Hold ACP prompts open until the test completes the turn. Codex finishes by event.
 async function conversation(t, options, replies = {}, openTunnel) {
@@ -204,6 +214,75 @@ test('Codex reports model, token usage, account and quota through session info',
   })
   assert.equal(session.info.usage.last.totalTokens, 1234)
   assert.equal(session.info.usage.contextWindow, 10000)
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await pending
+})
+
+test('prompts bind the session and are recorded in the local project index', async t => {
+  const { session, server } = await conversation(t, { agent: 'codex' }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' } },
+  })
+  const target = { agent: 'codex', cwd: '/project' }
+  let records = await listProjectSessions(target)
+  assert.deepEqual(records, [])
+  const pending = session.ask('remember this prompt')
+  await Promise.resolve()
+  server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
+  await pending
+  records = await listProjectSessions(target)
+  assert.deepEqual(records.map(record => record.id), ['thread'])
+  assert.equal(records[0].lastPrompt, 'remember this prompt')
+  assert.equal(records[0].title, 'remember this prompt')
+})
+
+test('cross-project resume is rejected before the engine is dialed', async t => {
+  await recordSession({
+    target: { agent: 'codex', host: 'dev', cwd: '/project-a' }, id: 'shared-thread',
+  })
+  let dialed = false
+  await assert.rejects(openSession(
+    { agent: 'codex', host: 'dev', cwd: '/project-b', resume: 'shared-thread' },
+    { delta() {}, approve: async () => true },
+    undefined,
+    () => { dialed = true; throw new Error('must not dial') },
+  ), /属于另一个项目/u)
+  assert.equal(dialed, false)
+})
+
+test('ACP sessions switch model in place without replacing the session', async t => {
+  const configOptions = [{
+    category: 'model', id: 'model', currentValue: 'm1',
+    options: [{ group: 'mock', options: [
+      { value: 'm1', name: 'M1' }, { value: 'm2', name: 'M2' },
+    ] }],
+  }]
+  const { session, calls } = await conversation(t, { agent: 'dsh' }, {
+    initialize: { protocolVersion: 1 },
+    'session/new': { sessionId: 's', configOptions },
+    'session/set_config_option': {
+      configOptions: [{ ...configOptions[0], currentValue: 'm2' }],
+    },
+  })
+  assert.equal(session.info.model, 'M1')
+  const model = await session.setModel('m2')
+  assert.equal(model, 'M2')
+  assert.equal(session.info.model, 'M2')
+  assert.deepEqual(calls.at(-1), ['session/set_config_option', {
+    sessionId: 's', configId: 'model', value: 'm2',
+  }])
+})
+
+test('Codex sessions carry a model switch into the next turn without a new thread', async t => {
+  const { session, calls, server } = await conversation(t, { agent: 'codex' }, {
+    initialize: {}, 'thread/start': { thread: { id: 'thread' }, model: 'gpt-5' },
+  })
+  await session.setModel('gpt-6')
+  assert.equal(session.info.model, 'gpt-6')
+  const pending = session.ask('hello')
+  await Promise.resolve()
+  const turnStart = calls.find(([method]) => method === 'turn/start')
+  assert.equal(turnStart[1].threadId, 'thread')
+  assert.equal(turnStart[1].model, 'gpt-6')
   server.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } })
   await pending
 })
@@ -455,6 +534,12 @@ test('session listing reads Codex threads and ACP sessions without creating a se
     { id: 'thread-2', title: 'Preview text', model: null, cwd: null, updatedAt: null },
     { id: 'thread-3', title: '', model: null, cwd: null, updatedAt: null },
   ])
+  const filteredCalls = []
+  const filteredPeer = listingPeer(filteredCalls, { initialize: {}, 'thread/list': { data: [] } })
+  await listSessionsForTarget({ agent: 'codex', cwd: '/srv/app' }, undefined, () => filteredPeer)
+  assert.deepEqual(filteredCalls[1][1], {
+    limit: 50, sortKey: 'updated_at', sortDirection: 'desc', cwd: '/srv/app',
+  })
 
   const acpCwd = localWorkspaceCwd('/projects/app')
   const acpCalls = []

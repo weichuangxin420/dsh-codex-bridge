@@ -2,6 +2,10 @@ import { createInterface } from 'node:readline/promises'
 import { stdin, stdout, stderr } from 'node:process'
 import { target } from './transport.mjs'
 import { listSessionsForTarget, openSession } from './session.mjs'
+import {
+  allSessionRecords, bindingFor, findSessionRecord, listProjectSessions,
+  mergeSessionListings, sameBinding,
+} from './sessions.mjs'
 import { parseReviewCommand } from './review.mjs'
 import { infoLines, promptStatus } from './status.mjs'
 import pkg from './package.json' with { type: 'json' }
@@ -24,12 +28,12 @@ const helpSections = [
     ['/local [目录]', '在本机运行，默认当前目录'],
     ['/ssh 别名 /绝对路径', '在 VPS 上的远程工作区运行'],
     ['/client 别名 本地目录', '云端引擎使用本地工作区（/mac 旧名）'],
-    ['/model [ID]', '选择模型，不带 ID 恢复默认'],
+    ['/model [ID]', '选择模型；会话中切换会保留线程'],
   ]],
   ['会话', [
     ['/new', '为当前目标新开会话'],
     ['/resume ID', '在当前目标恢复指定会话'],
-    ['/sessions [数量]', '列出当前目标可恢复的会话'],
+    ['/sessions [数量] [--all]', '列出当前项目会话；--all 显示其他项目和未绑定'],
     ['/status', '查看目标、会话、模型、额度与上下文'],
     ['/context', '查看当前会话注入的本地项目上下文'],
   ]],
@@ -114,7 +118,7 @@ export function switchTarget(t, line) {
   const same = { ...t, resume: undefined }
   if (action === '/use' && arg) return target({ ...same, agent: arg, model: undefined })
   if (action === '/local') return target({ agent: t.agent, cwd: arg || undefined, model: t.model })
-  if (action === '/model') return target({ ...same, model: arg || undefined })
+  if (action === '/model') return target({ ...t, model: arg || undefined })
   if (action === '/new' && !arg) return target(same)
   if (action === '/resume' && arg) return target({ ...t, resume: arg })
   if (action === '/ssh' || action === '/client' || action === '/mac') {
@@ -139,8 +143,9 @@ export async function terminal(initial, prompt, json) {
   const out = (...parts) => stderr.write(parts.join('') + '\n')
   const sessions = new Map()
   const exit = new AbortController()
-  const key = t => JSON.stringify([t.agent, t.host, t.cwd, t.local, t.model])
+  const key = t => JSON.stringify([t.agent, t.host, t.cwd, t.local])
   let t = initial, running, exiting = false, newline = false, thinking = false
+  let pendingResume = null
   function event(type, data) {
     stdout.write(JSON.stringify({ type, ...data }) + '\n')
   }
@@ -258,7 +263,17 @@ export async function terminal(initial, prompt, json) {
     const session = sessions.get(key(t))
     const id = session?.id || t.resume
     out('  ' + paint(STYLE.dim, padDisplay('目标', 8)) + '  ' + styledTarget(t))
-    out('  ' + paint(STYLE.dim, padDisplay('会话', 8)) + '  ' + paint('', id ?? '新会话'))
+    const resuming = !session && pendingResume?.id === t.resume ? pendingResume : null
+    if (resuming) {
+      out('  ' + paint(STYLE.dim, padDisplay('会话', 8)) + '  ' + paint('', id) + paint(STYLE.dim, '  （上次会话）'))
+      if (resuming.lastPrompt) {
+        out('  ' + paint(STYLE.dim, padDisplay('上次', 8)) + '  ' + paint('', oneLine(resuming.lastPrompt, 120)))
+      }
+      out('  ' + paint(STYLE.dim, padDisplay('说明', 8)) + '  ' + paint(STYLE.dim, '发送消息后恢复；完整历史由引擎上下文提供'))
+    } else {
+      out('  ' + paint(STYLE.dim, padDisplay('会话', 8)) + '  ' + paint('', id ?? '新会话')
+        + (!session && t.resume ? paint(STYLE.dim, '  （待恢复）') : ''))
+    }
     out('  ' + paint(STYLE.dim, padDisplay('审批', 8)) + '  ' + paint(STYLE.brightYellow, '自动批准'))
     for (const line of infoLines(session?.info)) {
       const index = line.indexOf('：')
@@ -308,6 +323,7 @@ export async function terminal(initial, prompt, json) {
         session = await openSession({ ...t, resume: session?.id || t.resume }, ui, running.signal)
         sessions.set(k, session)
         t.resume = undefined
+        pendingResume = null
         if (interactive) out('  ' + paint(STYLE.dim, padDisplay('会话', 8)) + '  ' + paint('', session.id))
       }
       if (json) event('session', { agent: t.agent, host: t.host ?? null, id: session.id })
@@ -333,24 +349,76 @@ export async function terminal(initial, prompt, json) {
     })
   }
 
+  async function prepareResume() {
+    if (t.resume) {
+      let record = null
+      try {
+        record = await findSessionRecord(t.resume, { agent: t.agent, host: t.host ?? null })
+      } catch {
+        return
+      }
+      if (record && !sameBinding(record, bindingFor(t))) {
+        throw new Error('会话 ' + t.resume + ' 属于另一个项目（' + record.project
+          + '），不能在这里恢复；请切换到原项目或新建会话')
+      }
+      if (record) pendingResume = record
+      return
+    }
+    try {
+      const records = await listProjectSessions(t)
+      const last = records.find(record => record.lastPrompt || record.title) ?? null
+      if (last) {
+        t.resume = last.id
+        pendingResume = last
+      }
+    } catch {}
+  }
+
   async function showSessions(argument) {
-    const text = argument.trim()
-    if (text && !/^\d+$/u.test(text)) throw new Error('用法：/sessions [数量]')
-    const limit = text ? Number(text) : 20
+    const tokens = argument.trim().split(/\s+/u).filter(Boolean)
+    let all = false
+    let limit = 20
+    for (const token of tokens) {
+      if (token === 'all' || token === '--all') all = true
+      else if (/^\d+$/u.test(token)) limit = Number(token)
+      else throw new Error('用法：/sessions [数量] [--all]')
+    }
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new Error('数量需要在 1 到 50 之间')
     running = new AbortController()
     try {
-      const list = await listSessionsForTarget({ ...t, resume: undefined }, running.signal)
-      const shown = list.slice(0, limit)
+      let engine = []
+      let engineError
+      try {
+        engine = await listSessionsForTarget({ ...t, resume: undefined }, running.signal)
+      } catch (error) {
+        if (running.signal.aborted) throw error
+        engineError = error
+      }
+      const records = await allSessionRecords()
+      if (engineError && !records.length) throw engineError
+      const entries = mergeSessionListings({
+        target: { ...t, resume: undefined }, engineSessions: engine, records, all, limit: 50,
+      })
+      const shown = entries.slice(0, limit)
       if (!shown.length) {
         out('')
-        out(paint(STYLE.dim, '  没有找到可恢复的会话'))
+        out(paint(STYLE.dim, all
+          ? '  没有找到可恢复的会话'
+          : '  当前项目没有可恢复的会话；输入 /sessions --all 查看其他项目或来源待确认的会话'))
         return
       }
       out('')
-      out('  ' + paint(STYLE.bold + STYLE.brightCyan, '可恢复会话') + paint(STYLE.dim, '  ·  ') + styledTarget(t))
-      for (const entry of shown) out('  ' + formatSessionEntry(entry, sessionStyles))
-      if (list.length > shown.length) out(paint(STYLE.dim, '  … 共 ' + list.length + ' 个会话'))
+      if (engineError) {
+        out('  ' + paint(STYLE.bold + STYLE.brightYellow, '提示') + '  '
+          + paint(STYLE.dim, '引擎会话列表不可用，仅显示本地记录：' + clean(engineError.message)))
+      }
+      out('  ' + paint(STYLE.bold + STYLE.brightCyan, all ? '所有会话' : '可恢复会话')
+        + paint(STYLE.dim, '  ·  ') + styledTarget(t))
+      for (const entry of shown) {
+        out('  ' + formatSessionEntry(entry, sessionStyles)
+          + (entry.note ? paint(STYLE.dim, '  ·  ' + entry.note) : ''))
+      }
+      if (entries.length > shown.length) out(paint(STYLE.dim, '  … 还有更多会话，可用 /sessions --all 查看'))
     } finally {
       running = undefined
     }
@@ -372,6 +440,7 @@ export async function terminal(initial, prompt, json) {
       await send(prompt)
       return
     }
+    await prepareResume()
     banner()
     status()
     while (!exiting) {
@@ -393,8 +462,35 @@ export async function terminal(initial, prompt, json) {
         else if (line === '/review' || line.startsWith('/review ')) {
           await review(line.slice('/review'.length))
         }
+        else if (line === '/model' || line.startsWith('/model ')) {
+          const activeSession = sessions.get(key(t))
+          const next = switchTarget(t, line)
+          if (activeSession && !activeSession.closed) {
+            if (!next.model) throw new Error('当前会话已建立；恢复默认模型请先 /new 新开会话')
+            if (typeof activeSession.setModel !== 'function') throw new Error('当前引擎不支持在会话内切换模型')
+            if (next.model !== t.model) await activeSession.setModel(next.model)
+          }
+          t = next
+          status()
+        }
         else {
-          t = switchTarget(t, line)
+          const next = switchTarget(t, line)
+          if (line.startsWith('/resume ')) {
+            const record = await findSessionRecord(next.resume, { agent: next.agent, host: next.host ?? null })
+            if (record && !sameBinding(record, bindingFor(next))) {
+              throw new Error('会话 ' + next.resume + ' 属于另一个项目（' + record.project
+                + '），不能在这里恢复；请切换到原项目或新建会话')
+            }
+            pendingResume = record
+            if (!record) {
+              out('')
+              out('  ' + paint(STYLE.bold + STYLE.brightYellow, '提示') + '  '
+                + paint(STYLE.dim, '该会话没有本地绑定信息（来源待确认）；将在当前项目恢复并记录绑定'))
+            }
+          } else if (line === '/new' || /^\/(use|local|ssh|client|mac)(\s|$)/.test(line)) {
+            pendingResume = null
+          }
+          t = next
           if (/^\/(new|resume)(\s|$)/.test(line)) {
             sessions.get(key(t))?.close()
             sessions.delete(key(t))

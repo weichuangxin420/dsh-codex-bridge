@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url'
 import { join, resolve } from 'node:path'
 import { target } from './transport.mjs'
 import { clean, describe, formatSessionEntry, switchTarget } from './terminal.mjs'
+
+const sessionHome = await mkdtemp(join(tmpdir(), 'vps-terminal-home-'))
+process.env.VPS_CODEX_HOME = sessionHome
+after(() => rm(sessionHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 test('session listings keep identity, title, model and time on one line', () => {
   const line = formatSessionEntry({ id: 'id-1', title: 'Fix\nbuild', model: 'gpt-5', updatedAt: 1700000000 })
@@ -51,7 +55,11 @@ test('switches preserve the selected filesystem without sharing sessions or mode
   t = switchTarget(t, '/ssh box /project')
   assert.equal(t.local, undefined)
   assert.equal(t.cwd, '/project')
-  assert.equal(switchTarget(t, '/resume 123').resume, '123')
+  const resumed = switchTarget(t, '/resume 123')
+  assert.equal(resumed.resume, '123')
+  const retuned = switchTarget(resumed, '/model gpt-5')
+  assert.equal(retuned.resume, '123')
+  assert.equal(retuned.model, 'gpt-5')
   assert.throws(() => switchTarget(t, '/ssh box'))
   assert.throws(() => switchTarget(t, '/unknown'))
   assert.equal(clean('a\u001b\u0007b\u202ec\n你好'), 'abc\n你好')
