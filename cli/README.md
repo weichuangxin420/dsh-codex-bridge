@@ -10,7 +10,7 @@
 
 ```sh
 # 从下载的独立安装包安装
-npm install -g ./vps-codex-0.7.1.tgz
+npm install -g ./vps-codex-0.8.0.tgz
 vps-codex --help
 
 # 或者在本仓库根目录从源码安装
@@ -35,7 +35,7 @@ vps-codex doctor dsh
 vps-codex dsh
 ```
 
-直接输入问题即可开始。提示符会显示引擎、主机和工作目录。所有审批请求默认自动批准，不再询问 `yes`；交互模式会在自动批准时打印操作预览。切换命令只改变下一次对话的目标，发送第一条消息才启动进程。
+直接输入问题即可开始。提示符会显示引擎、主机和工作目录。所有审批请求默认自动批准，不再询问 `yes`；交互模式会在自动批准时打印操作预览。切换命令只改变下一次对话的目标，发送第一条消息才启动进程。交互界面使用 ANSI 配色、对齐的状态块和工具/审批分隔线；设置 `NO_COLOR=1` 或 `TERM=dumb` 可关闭颜色，`FORCE_COLOR=1` 可强制开启。
 
 ```text
 /use codex
@@ -71,7 +71,7 @@ vps-codex dsh
 
 ## 工具与输出
 
-交互模式在工具开始时显示摘要：Codex 的 `commandExecution` 显示 `$ 命令`，`fileChange` 显示项目路径摘要，MCP 和联网搜索显示服务、工具或查询；DSH ACP 的 tool call 显示工具名以及其中的命令或路径。工具完成后显示结果，单次最多 4,000 字符，终端最多显示前 30 行。所有审批请求默认自动批准；交互模式会打印 `自动批准` 及命令、路径、变更预览或上游请求详情，预览最多 4,000 字符，不再等待输入。推理内容以 `思考：` 开头流式写入 stderr：Codex 通过 `model_reasoning_summary=auto` 的 summary 增量，DSH 通过 ACP 的 `agent_thought_chunk`；这些内容不会混入回答正文。
+交互模式在工具开始时显示摘要：Codex 的 `commandExecution` 显示 `$ 命令`，`fileChange` 显示项目路径摘要，MCP 和联网搜索显示服务、工具或查询；DSH ACP 的 tool call 显示工具名以及其中的命令或路径。工具完成后显示结果，单次最多 4,000 字符，终端最多显示前 30 行。所有审批请求默认自动批准；交互模式会打印 `自动批准` 及命令、路径、变更预览或上游请求详情，预览最多 4,000 字符，不再等待输入。推理内容以 `✻ 思考` 开头流式写入 stderr：Codex 通过 `model_reasoning_summary=auto` 的 summary 增量，DSH 通过 ACP 的 `agent_thought_chunk`；这些内容不会混入回答正文。
 
 ## 代码审查
 

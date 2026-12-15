@@ -6,6 +6,19 @@ import { probe } from './session.mjs'
 import { terminal, clean, describe } from './terminal.mjs'
 import pkg from './package.json' with { type: 'json' }
 
+const ANSI = {
+  reset: '\x1b[0m', bold: '\x1b[1m', dim: '\x1b[2m',
+  red: '\x1b[31m', green: '\x1b[32m', cyan: '\x1b[36m', brightCyan: '\x1b[96m',
+}
+function useColor(stream) {
+  const forced = process.env.FORCE_COLOR === '1' || process.env.FORCE_COLOR === 'true'
+  return Boolean(stream?.isTTY) && (forced || (!('NO_COLOR' in process.env)
+    && process.env.FORCE_COLOR !== '0' && process.env.TERM !== 'dumb'))
+}
+function paint(stream, styles, value) {
+  return useColor(stream) && styles ? styles + clean(value) + ANSI.reset : clean(value)
+}
+
 const help = [
   'VPS Codex ' + pkg.version,
   '',
@@ -32,6 +45,18 @@ const help = [
   '  连接 -H 时省略 -C 和 --local 会使用本地当前目录作为工作区。',
 ].join('\n')
 
+function printHelp() {
+  if (!useColor(process.stdout)) return console.log(help)
+  const lines = help.split('\n').map((line, index) => {
+    if (index === 0) return paint(process.stdout, ANSI.bold + ANSI.brightCyan, line)
+    const option = /^(\s{2,})((?:-[^\s]+, )?--[^\s]+)(\s+)(.*)$/u.exec(line)
+    if (!option) return line
+    return option[1] + paint(process.stdout, ANSI.cyan, option[2])
+      + option[3] + paint(process.stdout, ANSI.dim, option[4])
+  })
+  console.log(lines.join('\n'))
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -43,7 +68,7 @@ async function main() {
       version: { type: 'boolean', short: 'v' },
     },
   })
-  if (values.help) return console.log(help)
+  if (values.help) return printHelp()
   if (values.version) return console.log(pkg.version)
   const doctor = positionals[0] === 'doctor'
   if (doctor) positionals.shift()
@@ -57,9 +82,9 @@ async function main() {
     for (const name of agent ? [agent] : names) {
       const t = target({ ...values, agent: name })
       try {
-        console.log('✓', describe(t), clean(await probe(t)))
+        console.log(paint(process.stdout, ANSI.green, '✓') + ' ' + describe(t) + ' ' + clean(await probe(t)))
       } catch (e) {
-        console.error('✗', describe(t), clean(e.message))
+        console.error(paint(process.stderr, ANSI.red, '✗') + ' ' + describe(t) + ' ' + clean(e.message))
         process.exitCode = 1
       }
     }
@@ -76,6 +101,6 @@ async function main() {
 }
 
 main().catch(e => {
-  console.error('vps-codex · ' + clean(e.message))
+  console.error(paint(process.stderr, ANSI.bold + ANSI.red, 'vps-codex') + ' · ' + clean(e.message))
   process.exitCode = 1
 })

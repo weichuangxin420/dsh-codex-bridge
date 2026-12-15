@@ -15,6 +15,15 @@ test('session listings keep identity, title, model and time on one line', () => 
   assert.equal(formatSessionEntry({ id: 'id-3', title: 'line\u2028break\u2029title' }), 'id-3 · linebreaktitle')
 })
 
+test('session listings truncate long fields and accept caller styles', () => {
+  const styled = formatSessionEntry({ id: 'x'.repeat(120), title: 'Fix', model: 'm' }, {
+    id: value => '[' + value + ']',
+    separator: () => ' | ',
+  })
+  assert.equal(styled, '[' + 'x'.repeat(100) + '…] | Fix | m')
+  assert.equal(formatSessionEntry({ id: 'id', title: 'y'.repeat(200) }), 'id · ' + 'y'.repeat(120) + '…')
+})
+
 test('terminal output drops control, format and separator characters', () => {
   assert.equal(clean('a\u2028b\u2029c\u001b[31md\t\n e'), 'abc[31md\t\n e')
 })
@@ -54,6 +63,7 @@ test('the public executable explains usage and rejects ambiguous input before co
   const run = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', timeout: 5000 })
   assert.match(run('-h').stdout, /antigravity/)
   assert.match(run('-h').stdout, /自动批准/u)
+  assert.doesNotMatch(run('-h').stdout, /\x1b\[/u)
   for (const args of [['dsh', 'agy'], ['codex', '-H', 'server'],
     ['-H', 'test', '--local', '.', '-C', '/srv', '-p', 'message'],
     ['-p', ' '], ['bogus'], ['--json'], []]) {
