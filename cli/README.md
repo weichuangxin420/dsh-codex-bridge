@@ -10,7 +10,7 @@
 
 ```sh
 # 从下载的独立安装包安装
-npm install -g ./vps-codex-0.6.0.tgz
+npm install -g ./vps-codex-0.7.0.tgz
 vps-codex --help
 
 # 或者在本仓库根目录从源码安装
@@ -120,11 +120,11 @@ vps-codex codex -H dev-vps --local .
 vps-codex dsh -H dev-vps --local .
 ```
 
-试着输入「列一下项目目录」「概括 README.md」或「运行项目测试」。每次列目录、读取、修改或执行命令都会自动批准，并在交互模式打印操作预览；编辑时显示路径和变更，执行命令时显示完整命令、工作目录和超时。读取的内容、工具结果和消息会发送至远端。文件留在本机，无需把整个仓库上传或开放监听端口。工具名中的 `mac_` 只是 Codex 动态工具沿用的名称，操作实际发生在本机。
+试着输入「列一下项目目录」「概括 README.md」或「运行项目测试」。每次列目录、读取、修改或执行命令都会自动批准，并在交互模式打印操作预览；编辑时显示路径和变更，执行命令时显示完整命令、工作目录和超时/后台等待设置。读取的内容、工具结果和消息会发送至远端。文件留在本机，无需把整个仓库上传或开放监听端口。工具名中的 `mac_` 只是 Codex 动态工具沿用的名称，操作实际发生在本机。
 
 - 同一套本地工具供 Codex 和 DSH 使用：`mac_list`（DSH 为 `mcp__local__list`）最多显示 200 项；`mac_read`（`mcp__local__read`）读取 UTF-8 文本；`mac_edit`（`mcp__local__edit`）用精确且唯一的片段替换，或在已有目录中创建文件；`mac_exec`（`mcp__local__exec`）在项目内的工作目录运行非交互命令。每个文件最多 128 KiB。
-- 长命令可以用 `mac_exec` 的 `background: true`（DSH 为 `mcp__local__exec` 的同名字段）启动，立即得到任务 ID；`mac_job_status`（`mcp__local__job_status`）可立即查询或等待最多 45 秒，`mac_job_cancel`（`mcp__local__job_cancel`）取消任务。任务自身超时由 `timeoutSeconds` 控制（最多 600 秒），会话关闭时会取消所有未完成任务。
-- `mac_exec` 使用本机 shell（macOS/Linux 为 bash，Windows 为 PowerShell）。默认超时 180 秒，最多 600 秒；stdout 与 stderr 各保留最多 12 KiB，超出时标记截断。命令以当前用户身份执行，可能访问项目目录之外的文件和网络；自动审批不会拦截这些操作。DSH 的 MCP 客户端默认对单次工具调用限时 60 秒；长命令应使用后台任务并轮询，单次状态等待最多 45 秒。
+- `mac_exec` 默认不设任务超时；可选 `timeoutSeconds`（1–604800 秒，最多 7 天）。前台调用最多同步等待 `waitSeconds` 秒（默认 40，可设 1–45）；如果命令仍在运行，它继续作为后台任务并返回任务 ID。`background: true`（DSH 为 `mcp__local__exec` 的同名字段）立即返回任务 ID。`mac_job_status`（`mcp__local__job_status`）可立即查询或等待最多 45 秒，`mac_job_cancel`（`mcp__local__job_cancel`）取消任务；会话关闭时会取消所有未完成任务。
+- `mac_exec` 使用本机 shell（macOS/Linux 为 bash，Windows 为 PowerShell）。stdout 与 stderr 各保留最多 12 KiB，超出时标记截断。命令以当前用户身份执行，可能访问项目目录之外的文件和网络；自动审批不会拦截这些操作。DSH 的 MCP 客户端默认对单次工具调用限时 60 秒；CLI 在前台等待 40 秒后自动转后台，长任务本身不受这个单次调用限制，模型需轮询任务状态直到完成。
 - 工作区只接受项目相对路径，拒绝隐藏路径、常见凭据文件名、链接和越界访问。写入前重新检查原文。文件名规则无法识别正文中的敏感信息，请只选可信项目；自动审批不会补充人工判断。
 - Codex 本地工作区模式会给远端请求只读沙箱并关闭 SSH 主机上的 shell 工具，本机命令通过本地动态工具自动批准后执行；VPS 侧的 shell/文件变更请求仍被拒绝。DSH 则通过本地 MCP 服务（随机令牌 + 临时 SSH 反向隧道）访问工作区；CLI 会在云端临时叠加 `--patch` 禁用 DSH 自带的 shell 与文件读写/搜索工具，并自动放行本地 MCP 工具在 ACP 层的权限请求。
 - 本地工作区模式不能与 `-C` 同时指定。审批已默认自动通过，因此 `-p` 也可用于本地工作区。切换到其他引擎或工作区前，用 `/local`、`/ssh` 或 `/client` 明确选择。

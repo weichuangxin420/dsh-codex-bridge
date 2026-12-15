@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { link, lstat, open, opendir, realpath, rename, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { defaultTimeoutMs, maxTimeoutMs, runLocalCommand } from './exec.mjs'
+import { maxTimeoutMs, runLocalCommand } from './exec.mjs'
 
 const maxBytes = 128 * 1024
 const maxEntries = 200
 const maxCommandBytes = 8 * 1024
+const foregroundWaitSeconds = 40
+const maxWaitSeconds = 45
 const commandControls = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cf}\u2028\u2029]|\r(?!\n)/u
 
 function tool(name, description, fields = ['path']) {
@@ -23,19 +25,23 @@ const tools = [
   tool('mac_edit', 'In a project-relative UTF-8 file, replace the one exact occurrence of before with after. Use an empty before only to create a new file in an existing directory.', ['path', 'before', 'after']),
   {
     name: 'mac_exec',
-    description: 'Run a non-interactive shell command in a local project directory. Use syntax for the computer running this CLI (bash on macOS/Linux, PowerShell on Windows). The user approves the exact command and directory. Interactive commands are unsupported. Set background=true for long commands and poll with mac_job_status.',
+    description: 'Run a non-interactive shell command in a local project directory. Use syntax for the computer running this CLI (bash on macOS/Linux, PowerShell on Windows). Operations are auto-approved. Interactive commands are unsupported. Commands run until completion by default; if a foreground command is still running after waitSeconds it continues as a background job and returns a job ID. Poll with mac_job_status and stop with mac_job_cancel. Set background=true to return a job ID immediately.',
     inputSchema: {
       type: 'object',
       properties: {
         command: { type: 'string', description: 'The exact command to run locally.' },
         path: { type: 'string', description: 'A project-relative working directory. Defaults to ".".' },
         timeoutSeconds: {
-          type: 'integer', minimum: 1, maximum: 600,
-          description: 'Timeout from 1 to 600 seconds. Defaults to 180.',
+          type: 'integer', minimum: 1, maximum: 7 * 24 * 60 * 60,
+          description: 'Optional timeout from 1 to 604800 seconds. Omit for no timeout.',
         },
         background: {
           type: 'boolean',
-          description: 'Run in the background and return a job ID. Poll with mac_job_status or stop with mac_job_cancel.',
+          description: 'Return a job ID immediately instead of waiting for the foreground window. Poll with mac_job_status or stop with mac_job_cancel.',
+        },
+        waitSeconds: {
+          type: 'integer', minimum: 1, maximum: 45,
+          description: 'How long a foreground command waits before continuing as a background job. Defaults to 40.',
         },
       },
       required: ['command'],
@@ -44,7 +50,7 @@ const tools = [
   },
   {
     name: 'mac_job_status',
-    description: 'Check a background command started by mac_exec with background=true. Waits up to 45 seconds for completion and returns its status, output and exit code.',
+    description: 'Check a background command from mac_exec, including one that continued after its wait window. Waits up to 45 seconds for completion and returns its status, output and exit code.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -60,7 +66,7 @@ const tools = [
   },
   {
     name: 'mac_job_cancel',
-    description: 'Cancel a background command started by mac_exec with background=true and return its final status.',
+    description: 'Cancel a background command from mac_exec and return its final status.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -78,7 +84,7 @@ function allowed(part) {
     && !/\.(pem|key|p12|pfx|jks|keystore|env|keychain-db)$/i.test(part)
 }
 
-// Keep terminal controls and line breaks from changing the approval prompt.
+// Keep terminal controls and line breaks from changing the approval preview.
 function quote(value) {
   return JSON.stringify(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, c =>
     '\\u{' + c.codePointAt(0).toString(16) + '}')
@@ -200,26 +206,39 @@ export async function openWorkspace(dir) {
     return { id: job.id, status: job.result.timedOut ? 'timedOut' : 'completed', ...job.result }
   }
 
-  async function jobStatus(id, waitSeconds) {
+  function waitForJob(job, seconds, signal, { abortOnCancel = false } = {}) {
+    return new Promise((resolve, reject) => {
+      let done = false
+      let timer
+      const finish = (callback, value) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        callback(value)
+      }
+      const onAbort = () => {
+        if (abortOnCancel && !job.settled) {
+          job.cancelled = true
+          job.controller.abort()
+        }
+        finish(reject, signal.reason ?? new Error('已取消'))
+      }
+      timer = setTimeout(() => finish(resolve, false), seconds * 1000)
+      timer.unref?.()
+      job.promise.then(() => finish(resolve, true))
+      if (signal?.aborted) onAbort()
+      else signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  async function jobStatus(id, waitSeconds, signal) {
     if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 45) {
       throw new Error('waitSeconds must be a whole number from 0 to 45')
     }
     const job = jobs.get(id)
     if (!job) throw new Error('Unknown background command')
-    if (!job.settled && waitSeconds > 0) {
-      let timer
-      try {
-        await Promise.race([
-          job.promise,
-          new Promise(resolve => {
-            timer = setTimeout(resolve, waitSeconds * 1000)
-            timer.unref?.()
-          }),
-        ])
-      } finally {
-        clearTimeout(timer)
-      }
-    }
+    if (!job.settled && waitSeconds > 0) await waitForJob(job, waitSeconds, signal)
     return JSON.stringify(jobSnapshot(job))
   }
 
@@ -250,7 +269,7 @@ export async function openWorkspace(dir) {
       if (kind === 'boolean' && typeof value !== 'boolean') throw new Error('Invalid local tool or arguments')
     }
     signal?.throwIfAborted()
-    if (name === 'mac_job_status') return jobStatus(args.id, args.waitSeconds ?? 0)
+    if (name === 'mac_job_status') return jobStatus(args.id, args.waitSeconds ?? 0, signal)
     if (name === 'mac_job_cancel') return jobCancel(args.id)
     if (closed) throw new Error('Local workspace is closed')
     const { before, after } = args
@@ -271,42 +290,53 @@ export async function openWorkspace(dir) {
       if (!command.trim() || Buffer.byteLength(command) > maxCommandBytes || commandControls.test(command)) {
         throw new Error('Use a visible shell command of at most 8 KiB')
       }
-      const timeoutSeconds = args.timeoutSeconds ?? defaultTimeoutMs / 1000
-      if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > maxTimeoutMs / 1000) {
-        throw new Error('Use a whole-number timeout from 1 to 600 seconds')
+      const timeoutSeconds = args.timeoutSeconds
+      if (timeoutSeconds !== undefined
+        && (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > maxTimeoutMs / 1000)) {
+        throw new Error('Use a whole-number timeout from 1 to 604800 seconds, or omit it')
       }
       const background = args.background === true
+      const waitSeconds = args.waitSeconds ?? foregroundWaitSeconds
+      if (!Number.isInteger(waitSeconds) || waitSeconds < 1 || waitSeconds > maxWaitSeconds) {
+        throw new Error('Use a whole-number wait from 1 to 45 seconds')
+      }
       const directory = () => checkDirectory(root, parts)
       const workdir = await directory()
-      const preview = 'Run command in ' + quote(path) + (background ? ' in background' : '')
-        + ' (timeout ' + timeoutSeconds + 's)\n$ ' + quote(command)
+      const timeoutLabel = timeoutSeconds === undefined ? 'no timeout' : 'timeout ' + timeoutSeconds + 's'
+      const preview = 'Run command in ' + quote(path) + ' (' + timeoutLabel + ', '
+        + (background ? 'in background' : 'background after ' + waitSeconds + 's') + ')\n$ ' + quote(command)
       await confirm(approve, preview, signal)
       await directory()
       signal?.throwIfAborted()
-      if (background) {
-        const job = {
-          id: randomUUID(), controller: new AbortController(), startedAt: Date.now(),
-          settled: false, result: null, error: null, cancelled: false,
-        }
-        job.promise = (async () => {
-          try {
-            job.result = await runLocalCommand({
-              command, cwd: workdir, timeoutMs: timeoutSeconds * 1000, signal: job.controller.signal,
-            })
-          } catch (error) {
-            job.error = error
-          } finally {
-            job.settled = true
-          }
-        })()
-        jobs.set(job.id, job)
-        pruneJobs()
-        return JSON.stringify({ id: job.id, status: 'running' })
+      const job = {
+        id: randomUUID(), controller: new AbortController(), startedAt: Date.now(),
+        settled: false, result: null, error: null, cancelled: false,
       }
-      const result = await runLocalCommand({
-        command, cwd: workdir, timeoutMs: timeoutSeconds * 1000, signal,
+      job.promise = (async () => {
+        try {
+          job.result = await runLocalCommand({
+            command, cwd: workdir,
+            timeoutMs: timeoutSeconds === undefined ? 0 : timeoutSeconds * 1000,
+            signal: job.controller.signal,
+          })
+        } catch (error) {
+          job.error = error
+        } finally {
+          job.settled = true
+        }
+      })()
+      jobs.set(job.id, job)
+      pruneJobs()
+      if (background) return JSON.stringify({ id: job.id, status: 'running' })
+      await waitForJob(job, waitSeconds, signal, { abortOnCancel: true })
+      if (job.settled) {
+        if (job.error) throw job.error
+        return JSON.stringify(job.result)
+      }
+      return JSON.stringify({
+        id: job.id, status: 'running',
+        message: 'Command is still running. Poll the job status tool with this ID and waitSeconds until it finishes, or cancel it with the job cancel tool.',
       })
-      return JSON.stringify(result)
     }
     const filename = parts.pop()
     const directory = () => checkDirectory(root, parts)

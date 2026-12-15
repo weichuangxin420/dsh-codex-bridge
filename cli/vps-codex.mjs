@@ -12,6 +12,7 @@ const help = [
   '  vps-codex [codex|dsh|antigravity] [选项]',
   '  vps-codex doctor [引擎] [-H SSH别名 -C /项目路径]',
   '  默认自动批准所有审批请求，不再逐次询问。',
+  '  本地命令默认无超时；前台等待 40 秒后自动转后台。',
   '',
   '  -C, --cwd 目录       本机工作目录；连接 VPS 时为远程工作区绝对路径',
   '  -H, --host 别名      用 OpenSSH 在 VPS 上启动引擎',

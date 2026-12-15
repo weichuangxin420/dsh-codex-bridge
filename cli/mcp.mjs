@@ -9,8 +9,8 @@ const OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platfor
 const INSTRUCTIONS = [
   'This MCP server exposes the user’s local computer workspace for this session.',
   'Use these tools for project files, commands, tests and edits; the agent runs on the SSH host, not in this workspace.',
-  'Use project-relative paths. The user approves each write and each command and its working directory.',
-  'Long-running commands can run in the background and return a job ID for polling; keep individual tool calls under 60 seconds.',
+  'Use project-relative paths. Each write and command is auto-approved; there is no interactive confirmation.',
+  'Commands have no default timeout; long foreground commands may continue as background jobs and return a job ID. Poll the job status tool and keep each MCP call under 60 seconds.',
   'The local operating system is ' + OS + '. Use command syntax for its shell.',
 ].join(' ')
 

@@ -136,7 +136,7 @@ test('mac_exec previews the exact command, directory and timeout, then returns i
     preview = value
     return true
   })
-  assert.match(preview, /^Run command in "src" \(timeout 180s\)\n\$ /)
+  assert.match(preview, /^Run command in "src" \(no timeout, background after 40s\)\n\$ /)
   assert.match(preview, /exec-ok/)
   const result = JSON.parse(output)
   assert.equal(result.exitCode, 3)
@@ -161,8 +161,11 @@ test('mac_exec requires approval and rejects unsafe or malformed arguments', asy
     { command, path: '..' },
     { command, path: '/tmp' },
     { command, timeoutSeconds: 0 },
-    { command, timeoutSeconds: 601 },
+    { command, timeoutSeconds: 604801 },
     { command, timeoutSeconds: '60' },
+    { command, waitSeconds: 0 },
+    { command, waitSeconds: 46 },
+    { command, waitSeconds: '5' },
     { command: 'echo \u001b[31m' },
   ]) {
     await assert.rejects(call('mac_exec', args, yes), `arguments ${JSON.stringify(args)}`)
@@ -214,4 +217,32 @@ test('background commands enforce their own timeout without blocking the poller'
   const result = JSON.parse(await call('mac_job_status', { id: started.id, waitSeconds: 5 }))
   assert.equal(result.status, 'timedOut')
   assert.equal(result.timedOut, true)
+})
+
+test('foreground commands continue as background jobs after their wait window', async t => {
+  const { call, root } = await fixture(t)
+  const command = nodeCommand(
+    "const fs=require('fs');const i=setInterval(()=>{if(fs.existsSync('go.txt')){clearInterval(i);process.stdout.write('fg-bg-done')}},50)",
+  )
+  const started = JSON.parse(await call('mac_exec', { command, waitSeconds: 1 }, yes))
+  assert.equal(started.status, 'running')
+  assert.equal(typeof started.id, 'string')
+  assert.match(started.message, /job status/u)
+  await writeFile(join(root, 'go.txt'), '')
+  const done = JSON.parse(await call('mac_job_status', { id: started.id, waitSeconds: 5 }))
+  assert.equal(done.status, 'completed')
+  assert.equal(done.stdout, 'fg-bg-done')
+})
+
+test('job status waits respect cancellation without stopping the background job', async t => {
+  const { call } = await fixture(t)
+  const started = JSON.parse(await call('mac_exec', {
+    command: nodeCommand('setInterval(() => {}, 1000)'), background: true,
+  }, yes))
+  const controller = new AbortController()
+  const waiting = call('mac_job_status', { id: started.id, waitSeconds: 5 }, yes, controller.signal)
+  setTimeout(() => controller.abort(), 100)
+  await assert.rejects(waiting)
+  assert.equal(JSON.parse(await call('mac_job_status', { id: started.id })).status, 'running')
+  await call('mac_job_cancel', { id: started.id })
 })

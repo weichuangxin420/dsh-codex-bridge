@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 
-export const defaultTimeoutMs = 180 * 1000
-export const maxTimeoutMs = 600 * 1000
+export const defaultTimeoutMs = 0
+export const maxTimeoutMs = 7 * 24 * 60 * 60 * 1000
 export const maxOutputBytes = 12 * 1024
 
 const ENCODING_PREAMBLE =
@@ -134,11 +134,13 @@ export async function runLocalCommand({
       forceTimer.unref?.()
     }
   }
-  const timeoutTimer = setTimeout(() => {
-    timedOut = true
-    terminate()
-  }, timeoutMs)
-  timeoutTimer.unref?.()
+  const timeoutTimer = timeoutMs > 0
+    ? setTimeout(() => {
+        timedOut = true
+        terminate()
+      }, timeoutMs)
+    : undefined
+  timeoutTimer?.unref?.()
   const onAbort = () => {
     aborted = true
     terminate()

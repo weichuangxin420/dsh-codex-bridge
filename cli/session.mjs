@@ -95,7 +95,7 @@ async function openCodex(peer, t, localWorkspace) {
   if (localWorkspace) {
     params.approvalPolicy = 'never'
     params.sandbox = 'read-only'
-    params.developerInstructions = 'The project is on the user’s local computer. Only use mac_list, mac_read, mac_edit, mac_exec, mac_job_status and mac_job_cancel for project work. Never operate on the SSH host project. Use relative paths. mac_exec runs commands on the local computer after the user approves the exact command; set background=true for long commands and poll mac_job_status.'
+    params.developerInstructions = 'The project is on the user’s local computer. Only use mac_list, mac_read, mac_edit, mac_exec, mac_job_status and mac_job_cancel for project work. Never operate on the SSH host project. Use relative paths. Operations are auto-approved. Commands run until completion by default; a foreground command may return a background job ID after its wait window, so poll mac_job_status until it finishes or cancel it with mac_job_cancel.'
     if (!t.resume) params.dynamicTools = localWorkspace.tools.map(tool => ({ type: 'function', ...tool }))
   }
   if (t.resume) params.threadId = t.resume
