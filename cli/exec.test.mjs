@@ -66,10 +66,12 @@ test('local commands stream decoded chunks to onOutput', async () => {
 
 test('a timed-out local command is terminated and keeps partial output', async () => {
   const started = Date.now()
+  // Give Node room to start and flush stdout on loaded Windows runners; the
+  // 5s child would outlive the 4s bound if the timeout failed to kill it.
   const result = await runLocalCommand({
     command: nodeCommand("process.stdout.write('started');setTimeout(()=>{}, 5000)"),
     cwd: process.cwd(),
-    timeoutMs: 300,
+    timeoutMs: 1500,
   })
   assert.equal(result.timedOut, true)
   assert.equal(result.stdout, 'started')
